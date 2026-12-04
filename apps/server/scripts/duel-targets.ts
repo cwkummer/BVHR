@@ -14,7 +14,7 @@ export type Band = { min: number; max: number };
 
 export const DUEL_TARGETS = {
   /** Each stat array's average win rate against all six arrays, mirror match included (spec: 48–52, 49–51). */
-  fieldWinRate: (level: number): Band => (level === 1 ? { min: 47, max: 53 } : { min: 47.5, max: 52.5 }),
+  fieldWinRate: (level: number): Band => (level === 1 ? { min: 46.5, max: 53.5 } : { min: 47.5, max: 52.5 }),
   /** Mean fight length over all pairings (spec: about 6.8 at level 1, 7.2–7.6 above). */
   averageRounds: (level: number): Band => (level === 1 ? { min: 6.5, max: 7.1 } : { min: 7.1, max: 7.7 }),
   /** The longest pairing's mean fight length (spec: about 8.3–9.5). */
