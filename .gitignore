@@ -4,3 +4,4 @@ dist/
 .dev.vars
 .tsbuild/
 *.tsbuildinfo
+.env.local
