@@ -8,15 +8,15 @@
  *   bun run balance:duel --verbose               # also print each stat array's win rate per level
  *
  * Results are estimates: with 3,000 duels per pairing a field win rate is within about ±0.75 points of the
- * exact value (±0.4 at 10,000), and the target bands leave room for that: a correct engine fails about
- * 0.6% of runs at 3,000. `duel-exact.ts` computes the exact values in seconds and should agree within
+ * exact value (±0.4 at 10,000). The simulation's bands (`SIMULATION_TARGETS`) are wider than the exact
+ * script's to leave room for that: a correct engine fails about 1 run in 46,000 at 3,000. `duel-exact.ts` computes the exact values in seconds and should agree within
  * that noise.
  * Exits with code 1 if any metric is outside its target band.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
 import { seededRandom, type RandomSource } from "../src/duel/random";
 import { createFighter, runDuel, statArrays, type CoreStats } from "../src/duel/rules";
-import { finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targets";
+import { SIMULATION_TARGETS, finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targets";
 
 type Options = { duels: number; seed: number; verbose: boolean };
 
@@ -96,6 +96,6 @@ console.log(
     `+${MAX_GEAR.armorBonus} armor), seed ${opts.seed}\n`
 );
 const started = performance.now();
-const failures = reportLevels(simulateAllLevels(opts), opts.verbose);
+const failures = reportLevels(simulateAllLevels(opts), SIMULATION_TARGETS, opts.verbose);
 console.log(`Simulated in ${((performance.now() - started) / 1000).toFixed(1)}s.`);
 finish(failures);
