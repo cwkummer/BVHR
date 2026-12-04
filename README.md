@@ -107,8 +107,10 @@ apps/
     src/auth.ts              Google ID token verification, session JWTs, WS tickets
     src/user-provisioning.ts first-sign-in user creation and username allocation
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
+    src/duel/                new duel rules engine (not yet used by the game): config, rules, random sources
     src/__tests__/           unit tests
     integration/             integration tests against a real local Worker (see its README)
+    scripts/                 duel balance checks (simulation and exact probabilities)
     drizzle-d1/, drizzle-do/ generated migrations
     wrangler.jsonc           Worker, D1, Durable Object, rate-limit and asset config
 shared/
@@ -189,6 +191,22 @@ CI (`.github/workflows/ci.yml`) runs the typecheck, unit tests and integration t
 
 ---
 
+### Duel balance
+
+The new duel rules in `apps/server/src/duel/` (see below) have two balance checks. They compare every
+pairing of the six stat arrays at levels 1 to 10, at max gear, with the targets in
+`apps/server/scripts/duel-targets.ts`:
+
+| Command | What it does | Time |
+|---|---|---|
+| `bun run balance:duel:exact` | Exact probabilities, no sampling noise. Use this while tuning. | seconds |
+| `bun run balance:duel` | Simulates 10,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`) | about 70 seconds |
+
+Both exit with code 1 if a metric misses its target. With the current rules the field win rates miss the
+spec's bands by up to about 0.35 points (see the note in `duel-targets.ts`); everything else is within target.
+
+---
+
 ## Database migrations
 
 Schemas are defined with Drizzle in `apps/server/src/db/`. After changing one:
@@ -248,6 +266,9 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 - **Gameplay:** XP and gold accumulate, but levels and stats don't change yet. Any two players in a building
   battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
   every join.
+- **Duel rules not wired in:** `apps/server/src/duel/` implements the Attack/Defense/Stamina duel rules
+  (all tunable numbers in `duel/config.ts`), with tests and balance checks, but battles in the game still use
+  the older ATTACK/HEAL/FLEE turns in `combat.ts` and `room/turns.ts`.
 - **Client tests:** the client has no automated tests yet.
 - **Shard counts:** matchmaking uses a short per-isolate cache of shard counts. A per-region allocator would be
   more accurate under heavy load.
