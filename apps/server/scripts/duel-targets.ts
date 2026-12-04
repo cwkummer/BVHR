@@ -3,8 +3,8 @@
  * probabilities). Win rates are percentages; lengths are rounds. Both fighters are at the same level and
  * max gear, over all 36 pairings of the six stat arrays.
  *
- * These are the combat spec's targets, loosened slightly so the current rules pass with room for
- * simulation noise (a 10,000-duel field win rate can be off by about ±0.5 points). The spec's original
+ * These are the combat spec's targets, loosened so the current rules pass with room for simulation noise
+ * (a field win rate can be off by about ±0.4 points at 10,000 duels per pairing, ±0.75 at 3,000). The spec's original
  * bands are in the comments. Exact values with the current rules, for reference:
  *   field win rate 47.70–52.27% (level 1), 48.78–51.35% (levels 2–10); average rounds 6.81 (level 1),
  *   7.25–7.57 (levels 2–10); longest pairing 8.30–9.45; one less armor 37.70–38.90%; one less weapon
@@ -14,7 +14,7 @@ export type Band = { min: number; max: number };
 
 export const DUEL_TARGETS = {
   /** Each stat array's average win rate against all six arrays, mirror match included (spec: 48–52, 49–51). */
-  fieldWinRate: (level: number): Band => (level === 1 ? { min: 47, max: 53 } : { min: 48, max: 52 }),
+  fieldWinRate: (level: number): Band => (level === 1 ? { min: 47, max: 53 } : { min: 47.5, max: 52.5 }),
   /** Mean fight length over all pairings (spec: about 6.8 at level 1, 7.2–7.6 above). */
   averageRounds: (level: number): Band => (level === 1 ? { min: 6.5, max: 7.1 } : { min: 7.1, max: 7.7 }),
   /** The longest pairing's mean fight length (spec: about 8.3–9.5). */
