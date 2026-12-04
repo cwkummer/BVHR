@@ -3,12 +3,14 @@
  * fighters at the same level and max gear, using the real engine (`src/duel/rules.ts`), and compares the
  * results with the targets in `duel-targets.ts`.
  *
- *   bun run balance:duel                       # 10,000 duels per pairing, levels 1–10 (about 70 seconds)
- *   bun run balance:duel --duels 2000 --seed 7 # faster, noisier
- *   bun run balance:duel --verbose             # also print each stat array's win rate per level
+ *   bun run balance:duel                         # 3,000 duels per pairing, levels 1–10 (about 25 seconds)
+ *   bun run balance:duel --duels 10000 --seed 7  # slower, less noise (about 75 seconds)
+ *   bun run balance:duel --verbose               # also print each stat array's win rate per level
  *
- * Results are estimates: with 10,000 duels per pairing a field win rate is within about ±0.4 points of the
- * exact value. `duel-exact.ts` computes the exact values in seconds and should agree within that noise.
+ * Results are estimates: with 3,000 duels per pairing a field win rate is within about ±0.75 points of the
+ * exact value (±0.4 at 10,000), and the target bands leave room for that: a correct engine fails about
+ * 0.6% of runs at 3,000. `duel-exact.ts` computes the exact values in seconds and should agree within
+ * that noise.
  * Exits with code 1 if any metric is outside its target band.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
@@ -19,7 +21,7 @@ import { finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targe
 type Options = { duels: number; seed: number; verbose: boolean };
 
 function parseArgs(argv: string[]): Options {
-  const opts: Options = { duels: 10_000, seed: 1, verbose: false };
+  const opts: Options = { duels: 3_000, seed: 1, verbose: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--duels") opts.duels = Number(argv[++i]);
