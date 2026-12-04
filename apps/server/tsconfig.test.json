@@ -1,5 +1,5 @@
 {
-  // Typechecks the Bun test files (unit tests and the integration suite), which the main server project
+  // Typechecks the Bun test files (unit tests and the integration suite) and Bun scripts, which the main server project
   // excludes because they need Bun's types. The Worker code they import is checked here as well.
   "compilerOptions": {
     "target": "ES2022",
@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["bun", "@cloudflare/workers-types"]
   },
-  "include": ["./src/**/*.ts", "./src/**/*.d.ts", "./integration/**/*.ts", "../../shared/**/*.ts"]
+  "include": ["./src/**/*.ts", "./src/**/*.d.ts", "./integration/**/*.ts", "./scripts/**/*.ts", "../../shared/**/*.ts"]
 }
