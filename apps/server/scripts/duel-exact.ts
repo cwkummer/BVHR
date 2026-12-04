@@ -16,11 +16,11 @@
  *    curve is a 1-D chain over damage taken.
  *  - With the bonus (both Attack 3), the coin couples the two, so a 2-D chain over (damage to A, damage
  *    to B) is used.
- * Exits with code 1 if any metric is outside its target band.
+ * Checks against the strict `EXACT_TARGETS`. Exits with code 1 if any metric is outside its target band.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
 import { attackTotal, damageReductionHalf, defenseTotal, maxHp, statArrays, type DuelStats } from "../src/duel/rules";
-import { finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targets";
+import { EXACT_TARGETS, finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targets";
 
 /** Probability mass below which a chain is treated as finished. */
 const EPSILON = 1e-13;
@@ -194,6 +194,6 @@ console.log(
     `max gear (+${DUEL_CONFIG.WEAPON_MAX} weapon, +${DUEL_CONFIG.ARMOR_MAX} armor)\n`
 );
 const started = performance.now();
-const failures = reportLevels(exactAllLevels(), verbose);
+const failures = reportLevels(exactAllLevels(), EXACT_TARGETS, verbose);
 console.log(`Computed in ${((performance.now() - started) / 1000).toFixed(1)}s.`);
 finish(failures);

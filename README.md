@@ -202,8 +202,9 @@ pairing of the six stat arrays at levels 1 to 10, at max gear, with the targets 
 | `bun run balance:duel:exact` | Exact probabilities, no sampling noise. Use this while tuning. | seconds |
 | `bun run balance:duel` | Simulates 3,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`) | about 25 seconds |
 
-Both exit with code 1 if a metric misses its target. The targets are the combat spec's, loosened slightly
-so the current rules pass with room for simulation noise; `duel-targets.ts` lists the spec's original bands.
+Both exit with code 1 if a metric misses its target. Each has its own bands in `duel-targets.ts`: the exact
+check is strict (close to the combat spec, which lists slightly tighter field win rates than the current
+rules produce), and the simulation's bands are wider so sampling noise does not fail a correct engine.
 
 ---
 
