@@ -8,7 +8,10 @@
  *
  * Balance-tested only for one-on-one duels. Characters have no level: nothing here reads one.
  */
-import { DUEL_CONFIG, type DuelConfig } from "./config";
+import { DUEL_CONFIG, type CoreStats, type DuelConfig } from "./config";
+import { isValidStatArray, statArrays } from "shared/duel-config";
+
+export { isValidStatArray, statArrays };
 import type { RandomSource } from "./random";
 
 /** A character's combat stats. Attack, Defense and Stamina are a permutation of one of `STAT_ARRAYS`. */
@@ -20,7 +23,7 @@ export type DuelStats = {
   armorBonus: number;
 };
 
-export type CoreStats = Pick<DuelStats, "attack" | "defense" | "stamina">;
+export type { CoreStats };
 
 /** A fighter in a duel, with gear clamped and derived values computed once. */
 export type Fighter = {
@@ -74,36 +77,6 @@ export type DuelResult = {
 // ---------------------------------------------------------------------------------------------------------
 // Character creation and derived values
 // ---------------------------------------------------------------------------------------------------------
-
-/**
- * Every build: the distinct ways to assign each of `STAT_ARRAYS` to Attack, Defense and Stamina, in config
- * order (six for 5/4/3, then one for 4/4/4).
- */
-export function statArrays(config: DuelConfig = DUEL_CONFIG): CoreStats[] {
-  const seen = new Set<string>();
-  const result: CoreStats[] = [];
-  for (const [a, b, c] of config.STAT_ARRAYS) {
-    const orders: [number, number, number][] = [
-      [a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]
-    ];
-    for (const [attack, defense, stamina] of orders) {
-      const key = `${attack}/${defense}/${stamina}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push({ attack, defense, stamina });
-    }
-  }
-  return result;
-}
-
-/** True when Attack, Defense and Stamina use each value of one of `STAT_ARRAYS` exactly once. */
-export function isValidStatArray(stats: CoreStats, config: DuelConfig = DUEL_CONFIG): boolean {
-  const chosen = [stats.attack, stats.defense, stats.stamina].sort((x, y) => x - y);
-  return config.STAT_ARRAYS.some((array) => {
-    const allowed = [...array].sort((x, y) => x - y);
-    return chosen.length === allowed.length && chosen.every((v, i) => v === allowed[i]);
-  });
-}
 
 /** maxHP = HP_BASE + HP_PER_STAMINA × Stamina. */
 export function maxHp(stamina: number, config: DuelConfig = DUEL_CONFIG): number {

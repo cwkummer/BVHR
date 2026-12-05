@@ -1,13 +1,12 @@
 /**
- * Unit tests covering core shared physics, combat formulas,
+ * Unit tests covering core shared physics, player rows from D1,
  * JWT scope isolation between session tokens and WebSocket tickets, and JWKS cache TTL clamping.
  */
-import { parseCombatStats, parsePlayerIdHeader, parsePlayerRecord } from "../player-identity";
+import { parseDuelStats, parsePlayerIdHeader, parsePlayerRecord } from "../player-identity";
 import { canReconnectToShard, pickFirstOpenShard } from "../shard-routing";
 import { pickEncounterPairs, type EncounterCandidate } from "../encounters";
 import { describe, expect, test } from "bun:test";
 import { stepMovement, MAP_WIDTH, MAP_HEIGHT, PLAYER_RADIUS, WALLS } from "shared/map-zones";
-import { computeBasicAttackDamage, computeHealedHp } from "../combat";
 import {
   mintSessionToken,
   mintWsTicket,
@@ -33,18 +32,6 @@ describe("movement and collision physics", () => {
     const startY = rock.y + rock.h / 2;
     const moved = stepMovement(startX, startY, 1, 0, 0.2);
     expect(moved.x).toBeLessThanOrEqual(rock.x - PLAYER_RADIUS + 0.01);
-  });
-});
-
-describe("combat math and timeout rules", () => {
-  test("computes basic attack damage with minimum 1 DMG floor", () => {
-    expect(computeBasicAttackDamage(15, 6)).toBe(12);
-    expect(computeBasicAttackDamage(2, 20)).toBe(1);
-  });
-
-  test("caps healing at maxHp", () => {
-    expect(computeHealedHp(70, 100)).toBe(90);
-    expect(computeHealedHp(95, 100)).toBe(100);
   });
 });
 
@@ -222,12 +209,12 @@ describe("player id header validation", () => {
 });
 
 describe("player record rows from D1", () => {
-  const row = { username: "Alice", maxHp: 100, attack: 15, defense: 6 };
+  const row = { username: "Alice", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 };
 
   test("accepts a valid row, takes the id from the caller and drops unknown columns", () => {
     expect(parsePlayerRecord("u1", { ...row, email: "a@x.com", id: "someone-else" })).toEqual({
       identity: { id: "u1", username: "Alice" },
-      stats: { maxHp: 100, attack: 15, defense: 6 }
+      stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 }
     });
   });
 
@@ -236,28 +223,42 @@ describe("player record rows from D1", () => {
     expect(parsePlayerRecord("u1", { ...row, username: "" })).toBeNull();
     expect(parsePlayerRecord("u1", { ...row, username: "x".repeat(33) })).toBeNull();
     expect(parsePlayerRecord("u1", { ...row, username: 5 })).toBeNull();
-    expect(parsePlayerRecord("u1", { maxHp: 100, attack: 15, defense: 6 })).toBeNull();
-    expect(parsePlayerRecord("u1", { ...row, maxHp: 0 })).toBeNull();
+    const { username, ...noName } = row;
+    expect(parsePlayerRecord("u1", noName)).toBeNull();
+    expect(parsePlayerRecord("u1", { ...row, stamina: 9 })).toBeNull();
   });
 });
 
-describe("combat stats rows from D1", () => {
-  const ok = { maxHp: 100, attack: 15, defense: 6 };
+describe("duel stats rows from D1", () => {
+  const ok = { attack: 4, defense: 3, stamina: 5, weaponBonus: 7, armorBonus: 5 };
 
   test("accepts a valid row and drops unknown columns", () => {
-    expect(parseCombatStats({ ...ok, email: "a@x.com" })).toEqual(ok);
+    expect(parseDuelStats({ ...ok, email: "a@x.com" })).toEqual(ok);
   });
 
-  test("rejects absent rows and impossible values", () => {
-    expect(parseCombatStats(undefined)).toBeNull();
-    expect(parseCombatStats(null)).toBeNull();
-    expect(parseCombatStats({ ...ok, maxHp: 0 })).toBeNull();
-    expect(parseCombatStats({ ...ok, maxHp: 1e9 })).toBeNull();
-    expect(parseCombatStats({ ...ok, attack: -1 })).toBeNull();
-    expect(parseCombatStats({ ...ok, attack: 1.5 })).toBeNull();
-    expect(parseCombatStats({ ...ok, defense: Number.NaN })).toBeNull();
-    expect(parseCombatStats({ ...ok, defense: "6" })).toBeNull();
-    const { maxHp, ...missing } = ok;
-    expect(parseCombatStats(missing)).toBeNull();
+  test("accepts every build, including 4/4/4", () => {
+    for (const [attack, defense, stamina] of [[5, 4, 3], [5, 3, 4], [4, 5, 3], [4, 3, 5], [3, 5, 4], [3, 4, 5], [4, 4, 4]]) {
+      expect(parseDuelStats({ ...ok, attack, defense, stamina })).not.toBeNull();
+    }
+  });
+
+  test("rejects 0/0/0 (stats not chosen yet), other arrays, impossible values and absent rows", () => {
+    expect(parseDuelStats(undefined)).toBeNull();
+    expect(parseDuelStats(null)).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: 0, defense: 0, stamina: 0 })).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: 5, defense: 5, stamina: 3 })).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: 15, defense: 6, stamina: 0 })).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: 4.5, defense: 4, stamina: 3.5 })).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: Number.NaN })).toBeNull();
+    expect(parseDuelStats({ ...ok, attack: "4" })).toBeNull();
+    const { stamina, ...missing } = ok;
+    expect(parseDuelStats(missing)).toBeNull();
+  });
+
+  test("rejects gear outside 0–7 weapon and 0–5 armor", () => {
+    expect(parseDuelStats({ ...ok, weaponBonus: 8 })).toBeNull();
+    expect(parseDuelStats({ ...ok, armorBonus: 6 })).toBeNull();
+    expect(parseDuelStats({ ...ok, weaponBonus: -1 })).toBeNull();
+    expect(parseDuelStats({ ...ok, armorBonus: 1.5 })).toBeNull();
   });
 });

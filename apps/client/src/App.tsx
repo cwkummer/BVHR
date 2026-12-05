@@ -11,6 +11,8 @@ import { useGameRoom } from "./hooks/useGameRoom";
 // Loaded on demand so the sign-in screen does not download PixiJS until a player is in a room.
 const GameCanvas = lazy(() => import("./components/GameCanvas").then((m) => ({ default: m.GameCanvas })));
 import { BattleModal } from "./components/BattleModal";
+import { StatChoiceScreen } from "./components/StatChoiceScreen";
+import type { CoreStats } from "shared/duel-config";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BattleResultModal } from "./components/BattleResultModal";
 import {
@@ -374,14 +376,18 @@ export default function App() {
    * Only forces sign-out on explicit 401; transient errors keep the current session intact.
    */
   const signedIn = auth !== null;
+  // null until `/api/me` answers; the world is joined only once the stats are known to be chosen.
+  const [statsChosen, setStatsChosen] = useState<boolean | null>(null);
   useEffect(() => {
+    if (!signedIn) setStatsChosen(null);
     if (!signedIn) return;
     let cancelled = false;
 
     authedRequest((token) => createApiClient(token).api.me.$get())
       .then(async (res) => {
         if (cancelled || !res.ok) return;
-        await res.json();
+        const data = await res.json();
+        if (!cancelled) setStatsChosen(data.profile.statsChosen);
       })
       .catch(() => {
         // Expiry is handled inside authedRequest; keep the session on any transient failure.
@@ -424,7 +430,7 @@ export default function App() {
 
   // Automatically join a regional shard once authenticated or when the user clicks Retry World Join.
   useEffect(() => {
-    if (!signedIn) {
+    if (!signedIn || statsChosen !== true) {
       inFlightJoinRef.current = null;
       return;
     }
@@ -435,7 +441,24 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [signedIn, runJoinRequest, retryNonce]);
+  }, [signedIn, statsChosen, runJoinRequest, retryNonce]);
+
+  /** Sends the one-time stat choice; on success the join effect above starts. */
+  const chooseStats = useCallback(
+    async (stats: CoreStats) => {
+      const res = await authedRequest((token) =>
+        fetch("/api/stats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify(stats)
+        })
+      );
+      // 409 means the choice was already saved (another tab); carry on as if we had just saved it.
+      if (!res.ok && res.status !== 409) throw new Error(await readApiError(res, "Could not save your stats"));
+      setStatsChosen(true);
+    },
+    [authedRequest]
+  );
 
   /**
    * Triggered by `useGameRoom` when repeated initial WebSocket connection attempts fail,
@@ -460,10 +483,8 @@ export default function App() {
     battle,
     battleResult,
     dismissBattleResult,
-    combatLog,
     notice,
     sendWASD,
-    sendBattleAction,
     reconnectNow
   } = useGameRoom(
     session?.roomId ?? null,
@@ -595,16 +616,14 @@ export default function App() {
         </ErrorBoundary>
       )}
 
-      {/* Turn-based encounter modal displayed whenever the player is participating in an active battle */}
+      {/* Duel playback shown whenever the player is in an active duel */}
+      {signedIn && statsChosen === false && <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} />}
+
       {battle && selfId && (
         <BattleModal
           myId={selfId}
-          connected={connected}
           battle={battle}
           clockOffsetMs={clockOffsetMs}
-          roster={roster}
-          combatLog={combatLog}
-          onAction={sendBattleAction}
         />
       )}
 

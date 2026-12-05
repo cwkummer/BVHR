@@ -41,9 +41,11 @@ describe("authentication", () => {
     });
     expect(res.status).toBe(200);
     const { profile } = (await res.json()) as { profile: Record<string, unknown> };
-    expect(profile).toMatchObject({ id: "a", username: "A", level: 1, maxHp: 100 });
+    expect(profile).toMatchObject({
+      id: "a", username: "A", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, statsChosen: true
+    });
     expect(Object.keys(profile).sort()).toEqual(
-      ["attack", "defense", "gold", "id", "level", "maxHp", "username", "xp"]
+      ["armorBonus", "attack", "defense", "gold", "id", "stamina", "statsChosen", "username", "weaponBonus", "xp"]
     );
   });
 

@@ -5,12 +5,14 @@
 import { describe, expect, test } from "bun:test";
 import { findZoneId, BUILDINGS } from "shared/map-zones";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
-import { resolveTurn } from "../room/turns";
 import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { KeyedSerialQueue } from "../room/keyed-queue";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
 import { INITIAL_REWARD_RETRY_MS, nextRewardRetry } from "../room/reward-outbox";
-import { toHpPercent } from "../room/snapshots";
+import { toBattleState } from "../room/snapshots";
+import { duelConfigFromEnv, playDuel } from "../room/duels";
+import { DUEL_CONFIG } from "../duel/config";
+import { seededRandom } from "../duel/random";
 
 describe("zones", () => {
   test("findZoneId matches building bounds inclusively and returns null outside", () => {
@@ -101,61 +103,56 @@ describe("movement", () => {
   });
 });
 
-describe("turn resolution", () => {
-  const actor = { id: "a", username: "Alice", attack: 15, hp: 100, maxHp: 100 };
-  const opp = { id: "b", defense: 6, hp: 100 };
-  const battle = { player1Id: "a", turnNumber: 3, p1Timeouts: 1, p2Timeouts: 1 };
-  const base = { actor, opponent: opp, battle, isTimeout: false, now: 1000 };
+describe("duels for the room", () => {
+  const first = { id: "a", username: "Alice", stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 } };
+  const second = { id: "b", username: "Bob", stats: { attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5 } };
 
-  test("attack deals damage and passes the turn", () => {
-    const r = resolveTurn({ ...base, action: "ATTACK" });
-    expect(r.ended).toBe(false);
-    if (r.ended) return;
-    expect(r.opponentHp).toBe(88);
-    expect(r.actorHp).toBe(100);
-    expect(r.nextTurnNumber).toBe(4);
-    expect(r.turnDeadlineAt).toBeGreaterThan(1000);
-    expect(r.log).toBe("Alice strikes for 12 DMG!");
+  test("plays a whole duel: a winner, every round, and an end time one round length per round after the start", () => {
+    const played = playDuel(first, second, seededRandom(1), 10_000);
+    expect(["a", "b"]).toContain(played.winnerId);
+    expect(played.loserId).not.toBe(played.winnerId);
+    expect(played.reveal.winnerId).toBe(played.winnerId);
+    expect(played.reveal.fighters.map((f) => f.id)).toEqual(["a", "b"]);
+    expect(played.startedAt).toBe(10_000);
+    expect(played.roundMs).toBe(DUEL_CONFIG.ROUND_MS);
+    expect(played.endsAt).toBe(10_000 + played.reveal.rounds.length * DUEL_CONFIG.ROUND_MS);
+    expect(played.reveal.fighters[0]).toMatchObject({ maxHpHalf: 38, drHalf: 1 });
+    expect(played.reveal.fighters[1]).toMatchObject({ maxHpHalf: 50, drHalf: 3, weaponBonus: 7, armorBonus: 5 });
   });
 
-  test("a killing blow ends the battle with the attacker as winner", () => {
-    const r = resolveTurn({ ...base, opponent: { ...opp, hp: 5 }, action: "ATTACK" });
-    expect(r).toEqual({ ended: true, winnerId: "a", log: "Alice strikes for 12 DMG!" });
+  test("the same seed gives the same duel, and a different seed can give another", () => {
+    const run = (seed: number) => playDuel(first, second, seededRandom(seed), 0);
+    expect(run(5)).toEqual(run(5));
+    expect(new Set([1, 2, 3, 4, 5, 6].map((s) => JSON.stringify(run(s).reveal.rounds))).size).toBeGreaterThan(1);
   });
 
-  test("fleeing ends the battle with the opponent as winner", () => {
-    const r = resolveTurn({ ...base, action: "FLEE" });
-    expect(r).toEqual({ ended: true, winnerId: "b", log: "Alice fled the battle!" });
+  test("the loser, and only the loser, is at 0 HP or below at the end", () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const played = playDuel(first, second, seededRandom(seed), 0);
+      const last = played.reveal.rounds.at(-1)!.attacks.at(-1)!;
+      expect(last.defenderId).toBe(played.loserId);
+      expect(last.defenderHpHalf).toBeLessThanOrEqual(0);
+    }
   });
 
-  test("healing restores HP up to max and does not touch the opponent", () => {
-    const r = resolveTurn({ ...base, actor: { ...actor, hp: 90 }, action: "HEAL" });
-    if (r.ended) throw new Error("should not end");
-    expect(r.actorHp).toBe(100);
-    expect(r.opponentHp).toBe(100);
+  test("round length can be changed with DUEL_ROUND_MS and bad values are ignored", () => {
+    expect(duelConfigFromEnv("300").ROUND_MS).toBe(300);
+    for (const bad of [undefined, "", "abc", "10", "100000", "1.5", "-300"]) {
+      expect(duelConfigFromEnv(bad).ROUND_MS).toBe(DUEL_CONFIG.ROUND_MS);
+    }
+    const played = playDuel(first, second, seededRandom(1), 0, duelConfigFromEnv("500"));
+    expect(played.roundMs).toBe(500);
+    expect(played.endsAt).toBe(played.reveal.rounds.length * 500);
   });
 
-  test("an acting player's timeout counter resets; the other's is unchanged", () => {
-    const r = resolveTurn({ ...base, action: "ATTACK" });
-    if (r.ended) throw new Error("should not end");
-    expect([r.p1Timeouts, r.p2Timeouts]).toEqual([0, 1]);
-  });
-
-  test("a timed-out turn increments only the actor's counter and uses timeout wording", () => {
-    const r = resolveTurn({ ...base, action: "ATTACK", isTimeout: true });
-    if (r.ended) throw new Error("should not end");
-    expect([r.p1Timeouts, r.p2Timeouts]).toEqual([2, 1]);
-    expect(r.log).toBe("Alice timed out and used a basic attack for 12 DMG!");
-    const p2 = resolveTurn({ ...base, actor: { ...actor, id: "b" }, opponent: { ...opp, id: "a" }, action: "ATTACK", isTimeout: true });
-    if (p2.ended) throw new Error("should not end");
-    expect([p2.p1Timeouts, p2.p2Timeouts]).toEqual([1, 2]);
-  });
-
-  test("missing many turns in a row never ends the battle: a timed-out attack just keeps counting", () => {
-    const r = resolveTurn({ ...base, battle: { ...base.battle, p1Timeouts: 7 }, action: "ATTACK", isTimeout: true });
-    if (r.ended) throw new Error("should not end");
-    expect(r.p1Timeouts).toBe(8);
-    expect(r.log).toBe("Alice timed out and used a basic attack for 12 DMG!");
+  test("toBattleState sends the stored duel, with the round length worked out from its own times", () => {
+    const played = playDuel(first, second, seededRandom(2), 1_000, duelConfigFromEnv("400"));
+    const state = toBattleState({
+      id: "battle-1", zoneId: "tavern", player1Id: "a", player2Id: "b", startedAt: played.startedAt,
+      endsAt: played.endsAt, revealJson: JSON.stringify(played.reveal), status: "ACTIVE"
+    });
+    expect(state).toMatchObject({ id: "battle-1", zoneId: "tavern", roundMs: 400, startedAt: 1_000, endsAt: played.endsAt });
+    expect(state.reveal).toEqual(played.reveal);
   });
 });
 
@@ -258,15 +255,5 @@ describe("reward retry backoff", () => {
     const delays = [1, 2, 3, 4, 5, 6, 7].map((a) => nextRewardRetry(a, 0).nextRetryAt);
     expect(delays).toEqual([...delays].sort((x, y) => x - y));
     expect(nextRewardRetry(40, 1000).nextRetryAt).toBe(1000 + 300_000);
-  });
-});
-
-describe("hp percent", () => {
-  test("rounds and clamps", () => {
-    expect(toHpPercent(50, 100)).toBe(50);
-    expect(toHpPercent(1, 3)).toBe(33);
-    expect(toHpPercent(-5, 100)).toBe(0);
-    expect(toHpPercent(500, 100)).toBe(100);
-    expect(toHpPercent(10, 0)).toBe(0);
   });
 });

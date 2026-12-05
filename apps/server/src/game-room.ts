@@ -1,12 +1,11 @@
 /**
  * Stateful regional shard Durable Object (`GameRoom`): the orchestrator that wires real-time movement,
- * zone encounters, serialized turn-based combat and the reward outbox to the Durable Object runtime
- * (sockets, SQLite, alarms). The logic that does not need the runtime lives in `./room/*` so it can be
- * unit tested on its own:
- *   movement.ts, turns.ts, rate-limit.ts, snapshots.ts  - pure game rules
+ * zone encounters, duels and the reward outbox to the Durable Object runtime (sockets, SQLite, alarms).
+ * The logic that does not need the runtime lives in `./room/*` so it can be unit tested on its own:
+ *   movement.ts, duels.ts, rate-limit.ts, snapshots.ts  - pure game rules
  *   encounters.ts                                       - who fights whom
  *   keyed-queue.ts                                      - per-battle serialization
- *   recovery.ts, reward-outbox.ts, combat-stats.ts      - SQLite / D1 persistence
+ *   recovery.ts, reward-outbox.ts, duel-stats.ts        - SQLite / D1 persistence
  *   socket-hub.ts, alarm-schedule.ts                    - runtime wrappers
  *
  * Concurrency & durability guarantees:
@@ -14,8 +13,9 @@
  *    prunes orphaned rows, and arms the next alarm.
  *  - Movement runs on a 50ms on-demand loop while players hold non-zero WASD vectors and flushes
  *    dirty coordinates to DO SQLite at most once per second or when movement stops.
- *  - A per-battle queue serializes player actions and timeout resolutions so turns never race or
- *    double-apply.
+ *  - A duel is decided in full when it starts (`room/duels.ts`), stored with its round log, revealed to the
+ *    two players on a timer and settled by the alarm at its end time; a per-battle queue makes sure it is
+ *    settled exactly once.
  *  - Battle rewards are recorded in DO `pending_rewards` and idempotently credited to D1, retrying with
  *    exponential backoff via `alarm()` on failure (never dropped).
  */
@@ -25,28 +25,28 @@ import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { and, eq, lte, min } from "drizzle-orm";
 import migrations from "../drizzle-do/migrations/migrations";
 import { players, battles, type PlayerRow } from "./db/do-schema";
-import { parsePlayerIdHeader, type CombatStats, type PlayerIdentity } from "./player-identity";
+import { parsePlayerIdHeader, type PlayerDuelStats, type PlayerIdentity } from "./player-identity";
 import { ROOM_HARD_CAP, ROOM_SOFT_CAP } from "shared/shard-config";
-import type { ClientMessage, ServerMessage, BattleAction, BattleState } from "shared/protocol";
+import type { BattleState, ClientMessage, DuelReveal, ServerMessage } from "shared/protocol";
 import type { Env } from "./index";
-import { BATTLE_REWARD_GOLD, BATTLE_REWARD_XP, POST_BATTLE_IMMUNITY_MS, TURN_TIMEOUT_MS } from "./combat";
+import { BATTLE_REWARD_GOLD, BATTLE_REWARD_XP, POST_BATTLE_IMMUNITY_MS } from "./combat";
+import { cryptoRandom, type RandomSource } from "./duel/random";
 import { pickEncounterPairs } from "./encounters";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
-import { loadCombatStats, loadPlayerRecord } from "./room/combat-stats";
+import { duelConfigFromEnv, playDuel, type Duelist } from "./room/duels";
+import { loadDuelStats, loadPlayerRecord } from "./room/duel-stats";
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
 import { RewardOutbox } from "./room/reward-outbox";
-import { toHpPercent, toPlayerSnapshot } from "./room/snapshots";
+import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
-import { resolveTurn } from "./room/turns";
 
 const ENCOUNTER_RETRY_MS = 2_000;
 const MOVEMENT_TICK_MS = 50;
 const POSITION_FLUSH_MS = 1_000;
-const VALID_BATTLE_ACTIONS = new Set<BattleAction>(["ATTACK", "HEAL", "FLEE"]);
 
 export class GameRoom extends DurableObject<Env> {
   db: DrizzleSqliteDODatabase;
@@ -61,6 +61,8 @@ export class GameRoom extends DurableObject<Env> {
   private lastPositionFlushAt = 0;
   // Earliest time a failed encounter start (D1 stats unavailable) may be retried; null when not backing off.
   private encounterRetryAt: number | null = null;
+  // Where duel dice and initiative come from. Real randomness; only a test would replace it.
+  private readonly rng: RandomSource = cryptoRandom;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -118,7 +120,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!record) {
       return Response.json({ error: "Player not found" }, { status: 404 });
     }
-    const { identity: profile, stats } = record;
+    const { identity: profile } = record;
 
     const existingPlayer = this.state.get(profile.id);
     // Reject brand-new joins once the shard reaches ROOM_HARD_CAP; allow existing players to reconnect.
@@ -133,7 +135,7 @@ export class GameRoom extends DurableObject<Env> {
     this.hub.accept(server, profile.id);
     this.hub.closeSuperseded(profile.id, server);
 
-    const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile, stats);
+    const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile);
     this.sendInitialSync(server, profile.id, player, isNewJoin);
 
     return new Response(null, { status: 101, webSocket: client });
@@ -165,10 +167,7 @@ export class GameRoom extends DurableObject<Env> {
    * Re-syncs an existing `LivePlayer` on reconnect (resetting movement/dirty state and refreshing
    * D1 stats when outside combat) or inserts and registers a brand-new player row.
    */
-  private hydrateOrCreatePlayer(
-    profile: PlayerIdentity,
-    stats: CombatStats
-  ): { player: LivePlayer; isNewJoin: boolean } {
+  private hydrateOrCreatePlayer(profile: PlayerIdentity): { player: LivePlayer; isNewJoin: boolean } {
     const existing = this.state.get(profile.id);
 
     if (existing) {
@@ -177,24 +176,10 @@ export class GameRoom extends DurableObject<Env> {
       existing.dy = 0;
       existing.dirty = false;
 
-      // Sync username and stats from D1 when reconnecting outside of an active battle.
+      // Sync the username from D1 when reconnecting outside of an active battle.
       if (!existing.battleId) {
         existing.username = profile.username;
-        existing.maxHp = stats.maxHp;
-        existing.hp = Math.min(existing.hp, stats.maxHp);
-        existing.attack = stats.attack;
-        existing.defense = stats.defense;
-        this.db
-          .update(players)
-          .set({
-            username: existing.username,
-            maxHp: existing.maxHp,
-            hp: existing.hp,
-            attack: existing.attack,
-            defense: existing.defense
-          })
-          .where(eq(players.id, existing.id))
-          .run();
+        this.db.update(players).set({ username: existing.username }).where(eq(players.id, existing.id)).run();
       }
       return { player: existing, isNewJoin: false };
     }
@@ -204,10 +189,6 @@ export class GameRoom extends DurableObject<Env> {
       username: profile.username,
       x: 120,
       y: 120,
-      hp: stats.maxHp,
-      maxHp: stats.maxHp,
-      attack: stats.attack,
-      defense: stats.defense,
       currentZoneId: null,
       battleId: null,
       battleCooldownUntil: 0
@@ -219,19 +200,13 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Sends the initial `SYNC_STATE` snapshot (including active battle HP percentages if mid-fight)
-   * to the newly connected socket and broadcasts `PLAYER_JOINED` to other players on fresh joins.
+   * Sends the initial `SYNC_STATE` snapshot (including the active duel and its full round log if the
+   * player reconnects mid-duel, so their client can pick the playback up at the right round) to the newly
+   * connected socket and broadcasts `PLAYER_JOINED` to other players on fresh joins.
    */
   private sendInitialSync(server: WebSocket, selfId: string, player: LivePlayer, isNewJoin: boolean): void {
-    // Re-hydrate active battle state (with server-computed HP percentages) if reconnecting mid-fight.
     const rawBattle = player.battleId
       ? this.db.select().from(battles).where(eq(battles.id, player.battleId)).get() ?? null
-      : null;
-    const activeBattle: BattleState | null = rawBattle
-      ? {
-          ...rawBattle,
-          hpPercentByPlayerId: this.buildHpPercentMap([rawBattle.player1Id, rawBattle.player2Id])
-        }
       : null;
 
     const syncMsg: ServerMessage = {
@@ -239,7 +214,7 @@ export class GameRoom extends DurableObject<Env> {
       serverNow: Date.now(),
       selfId,
       players: Array.from(this.state.values(), toPlayerSnapshot),
-      battle: activeBattle
+      battle: rawBattle ? toBattleState(rawBattle) : null
     };
     server.send(JSON.stringify(syncMsg));
 
@@ -249,27 +224,8 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Builds a map of player ID to server-computed HP percentage for a list of battle participants.
-   */
-  private buildHpPercentMap(playerIds: string[]): Record<string, number> {
-    const result: Record<string, number> = {};
-    for (const id of playerIds) {
-      const live = this.state.get(id);
-      if (live) {
-        result[id] = toHpPercent(live.hp, live.maxHp);
-        continue;
-      }
-      const row = this.db.select().from(players).where(eq(players.id, id)).get();
-      if (row) {
-        result[id] = toHpPercent(row.hp, row.maxHp);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Removes a player who has no open socket and is not in a battle (in-battle players stay so combat and
-   * timeout alarms can still resolve), notifying the room via `PLAYER_LEFT`. Always stops their movement.
+   * Removes a player who has no open socket and is not in a duel (a player in a duel stays until it is
+   * settled), notifying the room via `PLAYER_LEFT`. Always stops their movement.
    */
   private removeIfDisconnected(playerId: string): void {
     const p = this.state.get(playerId);
@@ -324,7 +280,7 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Processes incoming client WebSocket frames (`WASD` movement vectors and `BATTLE_ACTION` turns),
+   * Processes incoming client WebSocket frames (`WASD` movement vectors; duels take no input),
    * enforcing per-player token-bucket rate limiting (allowing stop `{ dx: 0, dy: 0 }` inputs through).
    */
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
@@ -352,19 +308,6 @@ export class GameRoom extends DurableObject<Env> {
       }
     }
 
-    if (
-      msg.type === "BATTLE_ACTION" &&
-      p.battleId &&
-      msg.battleId === p.battleId &&
-      typeof msg.turnNumber === "number" &&
-      VALID_BATTLE_ACTIONS.has(msg.action)
-    ) {
-      const action = msg.action;
-      const expectedTurn = msg.turnNumber;
-      await this.battleQueue.run(p.battleId, async () => {
-        await this.resolveTurnLocked(p.id, action, false, expectedTurn);
-      });
-    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -475,16 +418,16 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Reads both players' combat stats from D1, re-checks that the pair is still eligible after the await,
-   * then starts the battle at full HP. D1 is the only source of combat stats, so if either player's stats
-   * cannot be read (outage, missing user, invalid values) no battle starts: the players stay where they
-   * are and the match is retried after `ENCOUNTER_RETRY_MS` via the alarm.
+   * Reads both players' duel stats from D1, re-checks that the pair is still eligible after the await, then
+   * plays the duel and starts it. D1 is the only source of stats, so if either player's stats cannot be read
+   * (outage, missing user, invalid values) no duel starts: the players stay where they are and the match is
+   * retried after `ENCOUNTER_RETRY_MS` via the alarm.
    */
   private async beginEncounter(first: LivePlayer, second: LivePlayer, zoneId: string): Promise<void> {
     try {
-      let fresh: Map<string, CombatStats>;
+      let fresh: Map<string, PlayerDuelStats>;
       try {
-        fresh = await loadCombatStats(this.env.DB, [first.id, second.id]);
+        fresh = await loadDuelStats(this.env.DB, [first.id, second.id]);
       } catch (err) {
         console.error("Battle not started: could not read stats from D1:", err);
         await this.deferEncounterRetry([first, second]);
@@ -510,9 +453,11 @@ export class GameRoom extends DurableObject<Env> {
 
       first.startFailureNotified = false;
       second.startFailureNotified = false;
-      Object.assign(first, firstStats, { hp: firstStats.maxHp });
-      Object.assign(second, secondStats, { hp: secondStats.maxHp });
-      this.startBattle(first, second, zoneId);
+      this.startBattle(
+        { id: first.id, username: first.username, stats: firstStats },
+        { id: second.id, username: second.username, stats: secondStats },
+        zoneId
+      );
       await this.syncNextAlarm();
     } finally {
       first.encounterPending = false;
@@ -538,174 +483,115 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Creates an active `battles` record, assigns `battleId` to both participants, and sends `BATTLE_STARTED`.
+   * Plays the duel in full, stores it as an active `battles` record, marks both participants as in it and
+   * sends `BATTLE_STARTED` with the whole result. It is settled by the alarm at `endsAt`.
    */
-  private startBattle(p1: LivePlayer, p2: LivePlayer, zoneId: string) {
+  private startBattle(p1: Duelist, p2: Duelist, zoneId: string) {
     this.flushDirtyPositions();
     const now = Date.now();
-    const battleId = crypto.randomUUID();
+    const played = playDuel(p1, p2, this.rng, now, duelConfigFromEnv(this.env.DUEL_ROUND_MS));
     const battle = {
-      id: battleId,
+      id: crypto.randomUUID(),
       zoneId,
       player1Id: p1.id,
       player2Id: p2.id,
-      activeTurnPlayerId: p1.id,
-      turnNumber: 1,
-      turnDeadlineAt: now + TURN_TIMEOUT_MS,
-      p1Timeouts: 0,
-      p2Timeouts: 0,
+      winnerId: played.winnerId,
+      startedAt: played.startedAt,
+      endsAt: played.endsAt,
+      revealJson: JSON.stringify(played.reveal),
       status: "ACTIVE" as const
     };
 
-    p1.battleId = battleId;
-    p2.battleId = battleId;
-
     this.ctx.storage.transactionSync(() => {
       this.db.insert(battles).values(battle).run();
-      for (const p of [p1, p2]) {
-        // Persist the stats just read from D1 together with the battle assignment.
-        this.db
-          .update(players)
-          .set({ battleId, maxHp: p.maxHp, hp: p.hp, attack: p.attack, defense: p.defense })
-          .where(eq(players.id, p.id))
-          .run();
+      for (const id of [p1.id, p2.id]) {
+        const p = this.state.get(id);
+        if (p) p.battleId = battle.id;
+        this.db.update(players).set({ battleId: battle.id }).where(eq(players.id, id)).run();
       }
     });
 
     this.hub.sendToPlayers([p1.id, p2.id], {
       type: "BATTLE_STARTED",
       serverNow: now,
-      battle: { ...battle, hpPercentByPlayerId: this.buildHpPercentMap([p1.id, p2.id]) }
+      battle: toBattleState(battle)
     });
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Battle turns
+  // Settling duels
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Executes a single turn (`ATTACK`, `HEAL`, or `FLEE`) or timeout resolution inside the battle queue.
-   * Validates battle status, active turn owner, and optional `expectedTurnNumber`, asks `resolveTurn`
-   * for the outcome, then persists it: either settling the battle (reset players, immunity, reward
-   * outbox) or advancing the turn and arming the next deadline alarm.
+   * Settles a duel whose last round has been shown, inside the battle queue so it happens exactly once:
+   * removes the battle, frees both players with post-battle immunity and enqueues the winner's reward in one
+   * transaction, then tells the two players and credits the reward in D1 (retried from the outbox on failure).
    */
-  private async resolveTurnLocked(
-    actorId: string,
-    action: BattleAction,
-    isTimeout = false,
-    expectedTurnNumber?: number
-  ) {
-    const actor = this.state.get(actorId);
-    if (!actor?.battleId) return;
-
-    const battle = this.db.select().from(battles).where(eq(battles.id, actor.battleId)).get();
-    if (!battle || battle.status !== "ACTIVE" || battle.activeTurnPlayerId !== actor.id) return;
-    if (expectedTurnNumber !== undefined && battle.turnNumber !== expectedTurnNumber) return;
+  private async settleDuelLocked(battleId: string) {
+    const battle = this.db.select().from(battles).where(eq(battles.id, battleId)).get();
+    if (!battle || battle.status !== "ACTIVE" || battle.endsAt > Date.now()) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
-    const opponentId = battle.player1Id === actor.id ? battle.player2Id : battle.player1Id;
-    const opponent = this.state.get(opponentId);
+    const present = participantIds
+      .map((id) => this.state.get(id))
+      .filter((p): p is LivePlayer => p !== undefined);
     const now = Date.now();
 
-    if (!opponent) {
+    if (present.length < 2) {
+      // A participant vanished from the room (this should not happen while a duel is running). The one still
+      // here wins by default, with no reward.
       this.ctx.storage.transactionSync(() => {
         this.db.delete(battles).where(eq(battles.id, battle.id)).run();
-        resetParticipantsAfterBattle(this.db, [actor], now + POST_BATTLE_IMMUNITY_MS);
-        this.db.delete(players).where(eq(players.id, opponentId)).run();
+        resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
       });
-      try {
-        await this.syncNextAlarm();
-      } finally {
-        this.hub.sendToPlayers([actor.id], {
-          type: "BATTLE_ENDED",
-          winnerId: actor.id,
-          participantIds,
-          log: "Opponent was unavailable; battle ended.",
-          reward: null
-        });
-        this.pruneDisconnectedPlayers([actor.id, opponentId]);
-      }
+      this.hub.sendToPlayers(participantIds, {
+        type: "BATTLE_ENDED",
+        winnerId: present[0]?.id ?? battle.winnerId,
+        participantIds,
+        log: "Opponent was unavailable; battle ended.",
+        reward: null
+      });
+      this.pruneDisconnectedPlayers(participantIds);
       return;
     }
 
-    const outcome = resolveTurn({ actor, opponent, battle, action, isTimeout, now });
+    const reveal = JSON.parse(battle.revealJson) as DuelReveal;
+    const winner = reveal.fighters.find((f) => f.id === battle.winnerId);
+    const loser = reveal.fighters.find((f) => f.id !== battle.winnerId);
+    const reward = {
+      id: crypto.randomUUID(),
+      userId: battle.winnerId,
+      xp: BATTLE_REWARD_XP,
+      gold: BATTLE_REWARD_GOLD
+    };
 
-    if (outcome.ended) {
-      const reward = {
-        id: crypto.randomUUID(),
-        userId: outcome.winnerId,
-        xp: BATTLE_REWARD_XP,
-        gold: BATTLE_REWARD_GOLD
-      };
-
-      // Atomically remove the battle, reset player battle/HP/immunity state, and enqueue the reward.
-      this.ctx.storage.transactionSync(() => {
-        this.db.delete(battles).where(eq(battles.id, battle.id)).run();
-        resetParticipantsAfterBattle(this.db, [actor, opponent], now + POST_BATTLE_IMMUNITY_MS);
-        this.outbox.enqueue(reward, now);
-      });
-
-      // Tell players the battle is over before touching D1 so a slow D1 call never delays the result.
-      try {
-        await this.syncNextAlarm();
-      } finally {
-        this.hub.sendToPlayers([actor.id, opponent.id], {
-          type: "BATTLE_ENDED",
-          winnerId: outcome.winnerId,
-          participantIds,
-          log: outcome.log,
-          reward: { xp: reward.xp, gold: reward.gold }
-        });
-        this.pruneDisconnectedPlayers([actor.id, opponent.id]);
-      }
-
-      try {
-        await this.outbox.apply(reward);
-      } catch (err) {
-        console.error("Failed to award D1 battle rewards; retained in outbox for retry:", err);
-      }
-      await this.syncNextAlarm().catch((err) => console.error("Failed to resync alarm:", err));
-      return;
-    }
-
-    actor.hp = outcome.actorHp;
-    opponent.hp = outcome.opponentHp;
-
+    // Atomically remove the battle, free the players with their immunity, and enqueue the reward.
     this.ctx.storage.transactionSync(() => {
-      if (action === "ATTACK") {
-        this.db.update(players).set({ hp: opponent.hp }).where(eq(players.id, opponent.id)).run();
-      } else if (action === "HEAL") {
-        this.db.update(players).set({ hp: actor.hp }).where(eq(players.id, actor.id)).run();
-      }
-      this.db
-        .update(battles)
-        .set({
-          activeTurnPlayerId: opponent.id,
-          turnNumber: outcome.nextTurnNumber,
-          turnDeadlineAt: outcome.turnDeadlineAt,
-          p1Timeouts: outcome.p1Timeouts,
-          p2Timeouts: outcome.p2Timeouts
-        })
-        .where(eq(battles.id, battle.id))
-        .run();
+      this.db.delete(battles).where(eq(battles.id, battle.id)).run();
+      resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
+      this.outbox.enqueue(reward, now);
     });
 
-    await this.syncNextAlarm();
+    // Tell players the duel is over before touching D1 so a slow D1 call never delays the result.
+    try {
+      await this.syncNextAlarm();
+    } finally {
+      this.hub.sendToPlayers(participantIds, {
+        type: "BATTLE_ENDED",
+        winnerId: battle.winnerId,
+        participantIds,
+        log: `${winner?.username ?? "The winner"} defeated ${loser?.username ?? "their opponent"} in ${reveal.rounds.length} rounds!`,
+        reward: { xp: reward.xp, gold: reward.gold }
+      });
+      this.pruneDisconnectedPlayers(participantIds);
+    }
 
-    this.hub.sendToPlayers([actor.id, opponent.id], {
-      type: "TURN_RESOLVED",
-      serverNow: now,
-      turnNumber: outcome.nextTurnNumber,
-      nextTurnPlayerId: opponent.id,
-      turnDeadlineAt: outcome.turnDeadlineAt,
-      p1Timeouts: outcome.p1Timeouts,
-      p2Timeouts: outcome.p2Timeouts,
-      hpPercentByPlayerId: {
-        [actor.id]: toHpPercent(actor.hp, actor.maxHp),
-        [opponent.id]: toHpPercent(opponent.hp, opponent.maxHp)
-      },
-      log: outcome.log
-    });
+    try {
+      await this.outbox.apply(reward);
+    } catch (err) {
+      console.error("Failed to award D1 battle rewards; retained in outbox for retry:", err);
+    }
+    await this.syncNextAlarm().catch((err) => console.error("Failed to resync alarm:", err));
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -713,19 +599,19 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Arms (or clears) the alarm for the earliest of: an active battle's turn deadline, a due reward retry,
-   * a standing player's post-battle immunity expiry, or a pending encounter retry.
+   * Arms (or clears) the alarm for the earliest of: an active duel's end time, a due reward retry, a
+   * standing player's post-battle immunity expiry, or a pending encounter retry.
    */
   private async syncNextAlarm() {
     const battleRow = this.db
-      .select({ nextDeadline: min(battles.turnDeadlineAt) })
+      .select({ nextEnd: min(battles.endsAt) })
       .from(battles)
       .where(eq(battles.status, "ACTIVE"))
       .get();
 
     await this.alarms.schedule(
       earliestTime([
-        battleRow?.nextDeadline,
+        battleRow?.nextEnd,
         this.outbox.nextRetryAt(),
         earliestCooldownExpiry(this.state.values(), Date.now()),
         this.encounterRetryAt
@@ -734,37 +620,24 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Durable Object alarm handler: resolves expired active battle turn deadlines (an automatic attack for
-   * the player who did not act, however many turns they have missed), retries due rewards, prunes disconnected players,
-   * starts any encounter that became possible, and schedules the next alarm.
+   * Durable Object alarm handler: settles duels whose last round has been shown, retries due rewards,
+   * prunes disconnected players, starts any encounter that became possible, and schedules the next alarm.
    */
   async alarm() {
     this.alarms.reset();
     const now = Date.now();
-    const expiredBattles = this.db
+    const finishedBattles = this.db
       .select()
       .from(battles)
-      .where(and(eq(battles.status, "ACTIVE"), lte(battles.turnDeadlineAt, now)))
+      .where(and(eq(battles.status, "ACTIVE"), lte(battles.endsAt, now)))
       .all();
 
     const participantIds = new Set<string>();
     await Promise.allSettled(
-      expiredBattles.map(async (b) => {
+      finishedBattles.map(async (b) => {
         participantIds.add(b.player1Id);
         participantIds.add(b.player2Id);
-        const afkPlayer = this.state.get(b.activeTurnPlayerId);
-        await this.battleQueue.run(b.id, async () => {
-          const current = this.db.select().from(battles).where(eq(battles.id, b.id)).get();
-          if (!current || current.status !== "ACTIVE") return;
-          if (current.turnDeadlineAt > Date.now()) return;
-
-          if (afkPlayer) {
-            if (current.activeTurnPlayerId !== afkPlayer.id) return;
-            await this.resolveTurnLocked(afkPlayer.id, "ATTACK", true);
-          } else {
-            this.endBattleForMissingPlayer(current);
-          }
-        });
+        await this.battleQueue.run(b.id, () => this.settleDuelLocked(b.id));
       })
     );
 
@@ -772,28 +645,5 @@ export class GameRoom extends DurableObject<Env> {
     this.pruneDisconnectedPlayers(Array.from(participantIds));
     await this.startDueEncounters(Date.now());
     await this.syncNextAlarm();
-  }
-
-  /**
-   * Ends a battle whose timed-out player is no longer tracked in the room: the other player wins by
-   * default (no reward), and any participants still present get full HP and post-battle immunity.
-   */
-  private endBattleForMissingPlayer(battle: { id: string; player1Id: string; player2Id: string; activeTurnPlayerId: string }) {
-    const winnerId = battle.player1Id === battle.activeTurnPlayerId ? battle.player2Id : battle.player1Id;
-    const present = [battle.player1Id, battle.player2Id]
-      .map((id) => this.state.get(id))
-      .filter((p): p is LivePlayer => p !== undefined);
-
-    this.ctx.storage.transactionSync(() => {
-      this.db.delete(battles).where(eq(battles.id, battle.id)).run();
-      resetParticipantsAfterBattle(this.db, present, Date.now() + POST_BATTLE_IMMUNITY_MS);
-    });
-    this.hub.sendToPlayers([battle.player1Id, battle.player2Id], {
-      type: "BATTLE_ENDED",
-      winnerId,
-      participantIds: [battle.player1Id, battle.player2Id],
-      log: "Opponent disconnected unexpectedly; battle ended.",
-      reward: null
-    });
   }
 }

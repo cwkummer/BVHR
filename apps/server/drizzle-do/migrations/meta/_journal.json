@@ -15,6 +15,13 @@
       "when": 1795204023188,
       "tag": "0001_hard_betty_ross",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796462030311,
+      "tag": "0002_special_sphinx",
+      "breakpoints": true
     }
   ]
 }

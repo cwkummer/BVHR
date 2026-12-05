@@ -1,8 +1,9 @@
 /**
  * Drizzle SQLite schema for each `GameRoom` Durable Object instance.
  * Holds per-shard ephemeral/active runtime state so a room can survive hibernation or restarts:
- *  - `players`: currently active or in-battle players in this shard and their last persisted coordinates/HP.
- *  - `battles`: active turn-based encounters and turn deadlines.
+ *  - `players`: currently active or in-duel players in this shard and their last persisted coordinates.
+ *  - `battles`: active duels. A duel is resolved in full when it starts and stored here with its round log,
+ *    then revealed to the two players on a timer and settled at `endsAt`.
  *  - `pending_rewards`: transactional outbox of D1 XP/gold grants awaiting confirmation.
  */
 import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
@@ -13,10 +14,6 @@ export const players = sqliteTable("players", {
   username: text("username").notNull(),
   x: real("x").notNull().default(120),
   y: real("y").notNull().default(120),
-  hp: integer("hp").notNull().default(100),
-  maxHp: integer("max_hp").notNull().default(100),
-  attack: integer("attack").notNull().default(15),
-  defense: integer("defense").notNull().default(6),
   currentZoneId: text("current_zone_id"),
   battleId: text("battle_id"),
   // Post-battle encounter immunity deadline (epoch ms), persisted atomically with battle settlement.
@@ -30,14 +27,15 @@ export const battles = sqliteTable(
     zoneId: text("zone_id").notNull(),
     player1Id: text("player1_id").notNull(),
     player2Id: text("player2_id").notNull(),
-    activeTurnPlayerId: text("active_turn_player_id").notNull(),
-    turnNumber: integer("turn_number").notNull().default(1),
-    turnDeadlineAt: integer("turn_deadline_at").notNull(),
-    p1Timeouts: integer("p1_timeouts").notNull().default(0),
-    p2Timeouts: integer("p2_timeouts").notNull().default(0),
+    winnerId: text("winner_id").notNull(),
+    startedAt: integer("started_at").notNull(),
+    // When the last round has been shown and the duel is settled (epoch ms).
+    endsAt: integer("ends_at").notNull(),
+    // The duel's two fighters and rounds as JSON (`DuelReveal` in shared/protocol.ts).
+    revealJson: text("reveal_json").notNull(),
     status: text("status", { enum: BATTLE_STATUSES }).notNull().default("ACTIVE")
   },
-  (table) => [index("idx_battles_status_deadline").on(table.status, table.turnDeadlineAt)]
+  (table) => [index("idx_battles_status_ends").on(table.status, table.endsAt)]
 );
 
 export const pendingRewards = sqliteTable(
