@@ -1,26 +1,33 @@
 /**
  * Duel balance check by exact probability: the same metrics as `duel-balance.ts`, computed as Markov
- * chains instead of simulated, so there is no sampling noise and it runs in seconds. Use it while tuning
- * `DUEL_CONFIG`; use the simulation to confirm the engine itself.
+ * chains instead of simulated, so there is no sampling noise and it runs in seconds. It also checks the
+ * combat spec's gear tables (win rate by gear gap, fight length by weapon − armor), which would take far
+ * too long to simulate. Use it while tuning `DUEL_CONFIG`; use the simulation to confirm the engine itself.
  *
  *   bun run balance:duel:exact
- *   bun run balance:duel:exact --verbose
+ *   bun run balance:duel:exact --verbose   # also print every pairing's win rate and length
  *
  * It shares only the formulas (HP, DR, attack and defense totals) with the engine, not its round logic, so
  * agreement between the two scripts also checks `resolveRound`.
  *
- * How it works: a round's damage to each fighter depends only on the dice and the three-attack bonus coin.
- * The order of the two attacks only matters when both fighters would drop in the same round, and then the
- * first attacker wins (the defender never strikes back), which is a fair coin. So:
- *  - Without the bonus, damage to A and to B are independent each round, and each fighter's survival
- *    curve is a 1-D chain over damage taken.
- *  - With the bonus (both Attack 3), the coin couples the two, so a 2-D chain over (damage to A, damage
- *    to B) is used.
- * Checks against the strict `EXACT_TARGETS`. Exits with code 1 if any metric is outside its target band.
+ * How it works: a round's damage to each fighter depends only on that fighter's defense roll and the
+ * other's attack roll, so damage to A and damage to B are independent, and each fighter's survival curve is
+ * a 1-D chain over damage taken. The order of the two attacks only matters when both would drop in the
+ * same round, and then the first attacker wins (the defender never strikes back), which is a fair coin.
+ * Exits with code 1 if any metric is outside its target band.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
 import { attackTotal, damageReductionHalf, defenseTotal, maxHp, statArrays, type DuelStats } from "../src/duel/rules";
-import { EXACT_TARGETS, finish, reportLevels, statLabel, type LevelMetrics } from "./duel-targets";
+import {
+  Checker,
+  EXACT_TARGETS,
+  GEAR_TABLE_TARGETS,
+  collectMetrics,
+  finish,
+  reportMetrics,
+  type Gear,
+  type PairingResult
+} from "./duel-targets";
 
 /** Probability mass below which a chain is treated as finished. */
 const EPSILON = 1e-13;
@@ -43,13 +50,11 @@ function diceDifference(): [number, number][] {
 }
 const DICE_DIFFERENCE = diceDifference();
 
-/** P(damage = k half-points) for k = 0.. when `attacker` hits `defender` with `bonus` added to attack. */
-function damageDistribution(attacker: DuelStats, defender: DuelStats, bonus: number): Float64Array {
-  const base = attackTotal(attacker, 0, bonus) - defenseTotal(defender, 0);
-  const dr = damageReductionHalf(defender.stamina);
+/** P(damage = k half-points) for k = 0.. per attack, given (attack total − defense total) before dice. */
+function damageDistribution(base: number, drHalf: number): Float64Array {
   const out: number[] = [];
   for (const [d, p] of DICE_DIFFERENCE) {
-    const dmg = Math.max(0, 2 * (d + base) - dr);
+    const dmg = Math.max(0, 2 * (d + base) - drHalf);
     out[dmg] = (out[dmg] ?? 0) + p;
   }
   return Float64Array.from(out, (p) => p ?? 0);
@@ -73,21 +78,22 @@ function survivalCurve(damage: Float64Array, hp: number): number[] {
   return survival;
 }
 
-/** Exact P(a wins) and expected number of rounds for a duel of `a` against `b`. */
-function exactDuel(a: DuelStats, b: DuelStats): { winRate: number; meanRounds: number } {
-  const hpA = 2 * maxHp(a.stamina, a.level);
-  const hpB = 2 * maxHp(b.stamina, b.level);
-  const bonusApplies = a.attack === DUEL_CONFIG.LOW_ATTACK_BONUS_STAT && b.attack === DUEL_CONFIG.LOW_ATTACK_BONUS_STAT;
-  if (!bonusApplies) return independentDuel(survivalCurve(damageDistribution(b, a, 0), hpA), survivalCurve(damageDistribution(a, b, 0), hpB));
-
-  const bonus = DUEL_CONFIG.LOW_ATTACK_BONUS;
-  return coupledDuel(hpA, hpB, [
-    { toA: damageDistribution(b, a, 0), toB: damageDistribution(a, b, bonus) }, // a wins the bonus coin
-    { toA: damageDistribution(b, a, bonus), toB: damageDistribution(a, b, 0) } // b wins it
-  ]);
+/** The defender's survival curve against this attacker. Cached: the gear tables reuse each curve often. */
+const curves = new Map<string, number[]>();
+function survivalAgainst(attacker: DuelStats, defender: DuelStats): number[] {
+  const base = attackTotal(attacker, defender, 0) - defenseTotal(defender, 0);
+  const drHalf = damageReductionHalf(defender.stamina);
+  const hpHalf = 2 * maxHp(defender.stamina);
+  const key = `${base}|${drHalf}|${hpHalf}`;
+  let curve = curves.get(key);
+  if (!curve) curves.set(key, (curve = survivalCurve(damageDistribution(base, drHalf), hpHalf)));
+  return curve;
 }
 
-function independentDuel(survivalA: number[], survivalB: number[]): { winRate: number; meanRounds: number } {
+/** Exact P(a wins) and expected number of rounds for a duel of `a` against `b`. */
+function exactDuel(a: DuelStats, b: DuelStats): PairingResult {
+  const survivalA = survivalAgainst(b, a);
+  const survivalB = survivalAgainst(a, b);
   const at = (s: number[], t: number) => (t < s.length ? s[t] : 0);
   let winRate = 0;
   let meanRounds = 0;
@@ -103,97 +109,99 @@ function independentDuel(survivalA: number[], survivalB: number[]): { winRate: n
   return { winRate, meanRounds };
 }
 
-function coupledDuel(
-  hpA: number,
-  hpB: number,
-  coinOutcomes: { toA: Float64Array; toB: Float64Array }[]
-): { winRate: number; meanRounds: number } {
-  // alive[i * hpB + j] = P(both standing, a has taken i and b has taken j half-points of damage)
-  let alive = new Float64Array(hpA * hpB);
-  alive[0] = 1;
+// ---------------------------------------------------------------------------------------------------------
+// Gear tables
+// ---------------------------------------------------------------------------------------------------------
+
+const BUILDS = statArrays();
+
+/** The pairing averaged over every ordered pair of builds, with fixed gear on each side. */
+function overAllBuilds(gearA: Gear, gearB: Gear): PairingResult {
   let winRate = 0;
   let meanRounds = 0;
-  const share = 1 / coinOutcomes.length;
-
-  for (let mass = 1; mass > EPSILON; mass = alive.reduce((s, p) => s + p, 0)) {
-    meanRounds += mass;
-    const next = new Float64Array(hpA * hpB);
-    for (const { toA, toB } of coinOutcomes) {
-      // Damage to b first, remembering per row how much mass dropped b.
-      const afterB = new Float64Array(hpA * hpB);
-      const bDropped = new Float64Array(hpA);
-      for (let i = 0; i < hpA; i++) {
-        for (let j = 0; j < hpB; j++) {
-          const p = alive[i * hpB + j] * share;
-          if (p === 0) continue;
-          for (let d = 0; d < toB.length; d++) {
-            if (j + d < hpB) afterB[i * hpB + j + d] += p * toB[d];
-            else bDropped[i] += p * toB[d];
-          }
-        }
-      }
-      // Then damage to a.
-      for (let i = 0; i < hpA; i++) {
-        let aStands = 0;
-        for (let d = 0; d < toA.length && i + d < hpA; d++) aStands += toA[d];
-        // b dropped: a wins if a stands, or half the time if both would drop.
-        winRate += bDropped[i] * (aStands + 0.5 * (1 - aStands));
-        for (let j = 0; j < hpB; j++) {
-          const p = afterB[i * hpB + j];
-          if (p === 0) continue;
-          for (let d = 0; d < toA.length && i + d < hpA; d++) next[(i + d) * hpB + j] += p * toA[d];
-        }
-      }
-    }
-    alive = next;
-  }
-  return { winRate, meanRounds };
-}
-
-function exactLevel(level: number): LevelMetrics {
-  const arrays = statArrays();
-  const n = arrays.length;
-  const gear = { weaponBonus: DUEL_CONFIG.WEAPON_MAX, armorBonus: DUEL_CONFIG.ARMOR_MAX };
-  const field = Array<number>(n).fill(0);
-  let totalRounds = 0;
-  let longest = { label: "", meanRounds: 0 };
-  let armorDown = 0;
-  let weaponDown = 0;
-
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      const a: DuelStats = { ...arrays[i], level, ...gear };
-      const b: DuelStats = { ...arrays[j], level, ...gear };
-      const even = exactDuel(a, b);
-      field[i] += even.winRate / n;
-      totalRounds += even.meanRounds;
-      if (even.meanRounds > longest.meanRounds) {
-        longest = { label: `${statLabel(arrays[i])} v ${statLabel(arrays[j])}`, meanRounds: even.meanRounds };
-      }
-      armorDown += exactDuel({ ...a, armorBonus: a.armorBonus - 1 }, b).winRate;
-      weaponDown += exactDuel({ ...a, weaponBonus: a.weaponBonus - 1 }, b).winRate;
+  for (const x of BUILDS) {
+    for (const y of BUILDS) {
+      const r = exactDuel({ ...x, ...gearA }, { ...y, ...gearB });
+      winRate += r.winRate;
+      meanRounds += r.meanRounds;
     }
   }
-  return {
-    level,
-    fieldWinRates: arrays.map((s, i) => ({ label: statLabel(s), winRate: field[i] })),
-    meanRounds: totalRounds / (n * n),
-    longest,
-    oneLessArmor: armorDown / (n * n),
-    oneLessWeapon: weaponDown / (n * n)
-  };
+  const pairs = BUILDS.length ** 2;
+  return { winRate: winRate / pairs, meanRounds: meanRounds / pairs };
 }
 
-function* exactAllLevels(): Generator<LevelMetrics> {
-  for (let level = DUEL_CONFIG.MIN_LEVEL; level <= DUEL_CONFIG.MAX_LEVEL; level++) yield exactLevel(level);
+function allGear(): Gear[] {
+  const gear: Gear[] = [];
+  for (let weaponBonus = 0; weaponBonus <= DUEL_CONFIG.WEAPON_MAX; weaponBonus++) {
+    for (let armorBonus = 0; armorBonus <= DUEL_CONFIG.ARMOR_MAX; armorBonus++) gear.push({ weaponBonus, armorBonus });
+  }
+  return gear;
+}
+
+const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+
+function reportGearTables(checker: Checker): void {
+  const t = GEAR_TABLE_TARGETS;
+  const gear = allGear();
+  const total = (g: Gear) => g.weaponBonus + g.armorBonus;
+  const byGap = new Map<number, number[]>();
+  const weaponOnly: number[] = [];
+  const armorOnly: number[] = [];
+  for (const weak of gear) {
+    for (const strong of gear) {
+      const gap = total(strong) - total(weak);
+      if (gap <= 0) continue;
+      const winRate = overAllBuilds(weak, strong).winRate * 100;
+      byGap.set(gap, [...(byGap.get(gap) ?? []), winRate]);
+      if (gap === 3 && weak.armorBonus === strong.armorBonus) weaponOnly.push(winRate);
+      if (gap === 3 && weak.weaponBonus === strong.weaponBonus) armorOnly.push(winRate);
+    }
+  }
+  const near = (expected: number, tolerance: number) => ({
+    min: Number((expected - tolerance).toFixed(2)),
+    max: Number((expected + tolerance).toFixed(2))
+  });
+
+  console.log(`\nUnder-geared fighter's win % by total gear gap (any two gear sets that far apart, all builds):`);
+  console.log(`  Gap  Win %   Spec`);
+  for (const [gap, rates] of [...byGap].sort(([a], [b]) => a - b)) {
+    const expected = t.winRateByGearGap[gap];
+    const value =
+      expected === undefined
+        ? `${mean(rates).toFixed(1)} `
+        : checker.check(mean(rates), near(expected, t.winRateTolerance), `gear gap ${gap} win rate`, 1);
+    console.log(`  ${String(gap).padStart(3)}  ${value.padEnd(6)}  ${expected?.toFixed(1) ?? "—"}`);
+  }
+  const weaponValue = checker.check(mean(weaponOnly), near(t.weaponOnlyGap3, t.winRateTolerance), "weapon-only gap 3 win rate", 1);
+  const armorValue = checker.check(mean(armorOnly), near(t.armorOnlyGap3, t.winRateTolerance), "armor-only gap 3 win rate", 1);
+  console.log(`  Gap 3, weapon only: ${weaponValue} (spec ${t.weaponOnlyGap3}); armor only: ${armorValue} (spec ${t.armorOnlyGap3})`);
+
+  console.log(`\nMean rounds with equal gear, by weapon − armor (all gear with that difference, all builds):`);
+  console.log(`  W−A  Rounds  Spec`);
+  const byDifference = new Map<number, number[]>();
+  for (const g of gear) {
+    const diff = g.weaponBonus - g.armorBonus;
+    byDifference.set(diff, [...(byDifference.get(diff) ?? []), overAllBuilds(g, g).meanRounds]);
+  }
+  for (const [diff, lengths] of [...byDifference].sort(([a], [b]) => a - b)) {
+    const expected = t.roundsByWeaponMinusArmor[diff];
+    const value =
+      expected === undefined
+        ? `${mean(lengths).toFixed(1)} `
+        : checker.check(mean(lengths), near(expected, t.roundsTolerance), `weapon − armor ${diff} mean rounds`, 1);
+    const sign = diff > 0 ? "+" : "";
+    console.log(`  ${`${sign}${diff}`.padStart(3)}  ${value.padEnd(6)}  ${expected?.toFixed(1) ?? "—"}`);
+  }
 }
 
 const verbose = process.argv.includes("--verbose");
 console.log(
-  `Duel balance (exact): ${statArrays().length ** 2} pairings, levels ${DUEL_CONFIG.MIN_LEVEL}–${DUEL_CONFIG.MAX_LEVEL}, ` +
-    `max gear (+${DUEL_CONFIG.WEAPON_MAX} weapon, +${DUEL_CONFIG.ARMOR_MAX} armor)\n`
+  `Duel balance (exact): ${BUILDS.length} builds, ${BUILDS.length ** 2} pairings, full gear ` +
+    `(+${DUEL_CONFIG.WEAPON_MAX} weapon, +${DUEL_CONFIG.ARMOR_MAX} armor)\n`
 );
 const started = performance.now();
-const failures = reportLevels(exactAllLevels(), EXACT_TARGETS, verbose);
-console.log(`Computed in ${((performance.now() - started) / 1000).toFixed(1)}s.`);
-finish(failures);
+const checker = new Checker();
+reportMetrics(collectMetrics(exactDuel), EXACT_TARGETS, checker, verbose);
+reportGearTables(checker);
+console.log(`\nComputed in ${((performance.now() - started) / 1000).toFixed(1)}s.`);
+finish(checker);

@@ -6,18 +6,16 @@
  * Hit points and damage are whole **half-points** (`hpHalf = HP × 2`), because damage reduction can be
  * fractional (Stamina 3 gives DR 0.5). No floating point is used in the rules; `hpForDisplay` converts back.
  *
- * Balance-tested only for one-on-one duels at levels 1 to 10 with both fighters at the same level. The
- * engine accepts a level gap, but its balance there is unknown.
+ * Balance-tested only for one-on-one duels. Characters have no level: nothing here reads one.
  */
 import { DUEL_CONFIG, type DuelConfig } from "./config";
 import type { RandomSource } from "./random";
 
-/** A character's combat stats. Attack, Defense and Stamina are a permutation of `STAT_ARRAY`. */
+/** A character's combat stats. Attack, Defense and Stamina are a permutation of one of `STAT_ARRAYS`. */
 export type DuelStats = {
   attack: number;
   defense: number;
   stamina: number;
-  level: number;
   weaponBonus: number;
   armorBonus: number;
 };
@@ -40,7 +38,7 @@ export type AttackResult = {
   /** The raw dice sums (DICE_COUNT × dDICE_SIDES). */
   attackRoll: number;
   defenseRoll: number;
-  /** The three-attack bonus added to this attack: 0 or LOW_ATTACK_BONUS. */
+  /** Added to this attack's total: ATTACK_ROLL_BONUS when the defender's armor is at the threshold, else 0. */
   attackBonus: number;
   attackTotal: number;
   defenseTotal: number;
@@ -52,8 +50,6 @@ export type AttackResult = {
 export type RoundResult = {
   round: number;
   firstAttackerId: string;
-  /** Who won the three-attack bonus flip this round, or null when it did not apply. */
-  bonusWinnerId: string | null;
   /** One attack if the first one defeated the defender, otherwise two. */
   attacks: AttackResult[];
   /** The fighter defeated this round, or null if both are still standing. */
@@ -79,33 +75,39 @@ export type DuelResult = {
 // Character creation and derived values
 // ---------------------------------------------------------------------------------------------------------
 
-/** The distinct ways to assign `STAT_ARRAY` to Attack, Defense and Stamina (six for 5/4/3). */
+/**
+ * Every build: the distinct ways to assign each of `STAT_ARRAYS` to Attack, Defense and Stamina, in config
+ * order (six for 5/4/3, then one for 4/4/4).
+ */
 export function statArrays(config: DuelConfig = DUEL_CONFIG): CoreStats[] {
-  const [a, b, c] = config.STAT_ARRAY;
-  const orders: [number, number, number][] = [
-    [a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]
-  ];
   const seen = new Set<string>();
   const result: CoreStats[] = [];
-  for (const [attack, defense, stamina] of orders) {
-    const key = `${attack}/${defense}/${stamina}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push({ attack, defense, stamina });
+  for (const [a, b, c] of config.STAT_ARRAYS) {
+    const orders: [number, number, number][] = [
+      [a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]
+    ];
+    for (const [attack, defense, stamina] of orders) {
+      const key = `${attack}/${defense}/${stamina}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({ attack, defense, stamina });
+    }
   }
   return result;
 }
 
-/** True when Attack, Defense and Stamina use each value of `STAT_ARRAY` exactly once. */
+/** True when Attack, Defense and Stamina use each value of one of `STAT_ARRAYS` exactly once. */
 export function isValidStatArray(stats: CoreStats, config: DuelConfig = DUEL_CONFIG): boolean {
   const chosen = [stats.attack, stats.defense, stats.stamina].sort((x, y) => x - y);
-  const allowed = [...config.STAT_ARRAY].sort((x, y) => x - y);
-  return chosen.length === allowed.length && chosen.every((v, i) => v === allowed[i]);
+  return config.STAT_ARRAYS.some((array) => {
+    const allowed = [...array].sort((x, y) => x - y);
+    return chosen.length === allowed.length && chosen.every((v, i) => v === allowed[i]);
+  });
 }
 
-/** maxHP = HP_BASE + HP_PER_STAMINA_L1 × Stamina + HP_PER_LEVEL × (Level − 1). */
-export function maxHp(stamina: number, level: number, config: DuelConfig = DUEL_CONFIG): number {
-  return config.HP_BASE + config.HP_PER_STAMINA_L1 * stamina + config.HP_PER_LEVEL * (level - 1);
+/** maxHP = HP_BASE + HP_PER_STAMINA × Stamina. */
+export function maxHp(stamina: number, config: DuelConfig = DUEL_CONFIG): number {
+  return config.HP_BASE + config.HP_PER_STAMINA * stamina;
 }
 
 /**
@@ -134,24 +136,24 @@ export function clampGearBonus(value: number, max: number): number {
 }
 
 /**
- * A fighter at full health. Throws if the stats are not a valid `STAT_ARRAY` assignment or the level is
- * out of range; clamps weapon and armor bonuses to their limits.
+ * A fighter at full health. Throws if the stats are not a valid assignment of one of `STAT_ARRAYS`; clamps
+ * weapon and armor bonuses to their limits. Only the six stat and gear fields are kept.
  */
 export function createFighter(id: string, stats: DuelStats, config: DuelConfig = DUEL_CONFIG): Fighter {
   if (!isValidStatArray(stats, config)) {
+    const options = config.STAT_ARRAYS.map((array) => array.join(", ")).join(" or ");
     throw new RangeError(
-      `Attack/Defense/Stamina ${stats.attack}/${stats.defense}/${stats.stamina} must use ${config.STAT_ARRAY.join(", ")} once each`
+      `Attack/Defense/Stamina ${stats.attack}/${stats.defense}/${stats.stamina} must use ${options}, once each`
     );
   }
-  if (!Number.isInteger(stats.level) || stats.level < config.MIN_LEVEL || stats.level > config.MAX_LEVEL) {
-    throw new RangeError(`Level must be a whole number from ${config.MIN_LEVEL} to ${config.MAX_LEVEL}, got ${stats.level}`);
-  }
   const clamped: DuelStats = {
-    ...stats,
+    attack: stats.attack,
+    defense: stats.defense,
+    stamina: stats.stamina,
     weaponBonus: clampGearBonus(stats.weaponBonus, config.WEAPON_MAX),
     armorBonus: clampGearBonus(stats.armorBonus, config.ARMOR_MAX)
   };
-  const maxHpHalf = 2 * maxHp(clamped.stamina, clamped.level, config);
+  const maxHpHalf = 2 * maxHp(clamped.stamina, config);
   return { id, stats: clamped, maxHpHalf, drHalf: damageReductionHalf(clamped.stamina, config), hpHalf: maxHpHalf };
 }
 
@@ -171,12 +173,25 @@ export function rollDice(rng: RandomSource, config: DuelConfig = DUEL_CONFIG): n
   return total;
 }
 
-/** roll + Attack + Level + WeaponBonus + this round's three-attack bonus (0 if none). */
-export function attackTotal(attacker: DuelStats, roll: number, bonus = 0): number {
-  return roll + attacker.attack + attacker.level + attacker.weaponBonus + bonus;
+/**
+ * The bonus on an attack against `defender`: ATTACK_ROLL_BONUS when the defender's armor bonus is at least
+ * ARMOR_BONUS_THRESHOLD, otherwise 0. Depends only on the defender's armor, never on the attacker.
+ */
+export function attackBonus(defender: Pick<DuelStats, "armorBonus">, config: DuelConfig = DUEL_CONFIG): number {
+  return defender.armorBonus >= config.ARMOR_BONUS_THRESHOLD ? config.ATTACK_ROLL_BONUS : 0;
 }
 
-/** roll + Defense + ArmorBonus. Level does not add to defense. */
+/** roll + Attack + WeaponBonus + `attackBonus(defender)`. */
+export function attackTotal(
+  attacker: DuelStats,
+  defender: Pick<DuelStats, "armorBonus">,
+  roll: number,
+  config: DuelConfig = DUEL_CONFIG
+): number {
+  return roll + attacker.attack + attacker.weaponBonus + attackBonus(defender, config);
+}
+
+/** roll + Defense + ArmorBonus. Defense totals never get a bonus. */
 export function defenseTotal(defender: DuelStats, roll: number): number {
   return roll + defender.defense + defender.armorBonus;
 }
@@ -194,9 +209,9 @@ export function applyAttack(
   attacker: Fighter,
   defender: Fighter,
   rolls: { attackRoll: number; defenseRoll: number },
-  attackBonus = 0
+  config: DuelConfig = DUEL_CONFIG
 ): AttackResult {
-  const atk = attackTotal(attacker.stats, rolls.attackRoll, attackBonus);
+  const atk = attackTotal(attacker.stats, defender.stats, rolls.attackRoll, config);
   const def = defenseTotal(defender.stats, rolls.defenseRoll);
   const dmg = damageHalf(atk, def, defender.drHalf);
   defender.hpHalf -= dmg;
@@ -205,7 +220,7 @@ export function applyAttack(
     defenderId: defender.id,
     attackRoll: rolls.attackRoll,
     defenseRoll: rolls.defenseRoll,
-    attackBonus,
+    attackBonus: attackBonus(defender.stats, config),
     attackTotal: atk,
     defenseTotal: def,
     damageHalf: dmg,
@@ -226,9 +241,8 @@ export function startDuel(a: Fighter, b: Fighter): DuelState {
 /**
  * Resolves one round and returns the new state (the input state is not changed).
  *
- * Random draws, in order: the initiative coin, then the three-attack bonus coin (only when both fighters
- * have Attack = LOW_ATTACK_BONUS_STAT), then the attack and defense dice of the first attack, then those
- * of the second attack if the first did not end the duel.
+ * Random draws, in order: the initiative coin, then the attack and defense dice of the first attack, then
+ * those of the second attack if the first did not end the duel.
  */
 export function resolveRound(
   state: DuelState,
@@ -243,28 +257,22 @@ export function resolveRound(
   const first = fighters[firstIndex];
   const second = fighters[1 - firstIndex];
 
-  let bonusWinnerId: string | null = null;
-  const bonusApplies =
-    fighters[0].stats.attack === config.LOW_ATTACK_BONUS_STAT && fighters[1].stats.attack === config.LOW_ATTACK_BONUS_STAT;
-  if (bonusApplies) bonusWinnerId = fighters[rng.nextInt(2)].id;
-  const bonusFor = (f: Fighter) => (f.id === bonusWinnerId ? config.LOW_ATTACK_BONUS : 0);
-
   const attacks: AttackResult[] = [];
   let defeatedId: string | null = null;
 
-  attacks.push(applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, bonusFor(first)));
+  attacks.push(applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
   if (second.hpHalf <= 0) {
     // The defeated defender does not strike back.
     defeatedId = second.id;
   } else {
-    attacks.push(applyAttack(second, first, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, bonusFor(second)));
+    attacks.push(applyAttack(second, first, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
     if (first.hpHalf <= 0) defeatedId = first.id;
   }
 
   const winnerId = defeatedId === null ? null : defeatedId === first.id ? second.id : first.id;
   return {
     state: { round, fighters, winnerId },
-    result: { round, firstAttackerId: first.id, bonusWinnerId, attacks, defeatedId }
+    result: { round, firstAttackerId: first.id, attacks, defeatedId }
   };
 }
 
