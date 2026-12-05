@@ -1,5 +1,5 @@
 /**
- * Unit tests covering core shared physics, combat formulas, timeout forfeiture rules,
+ * Unit tests covering core shared physics, combat formulas,
  * JWT scope isolation between session tokens and WebSocket tickets, and JWKS cache TTL clamping.
  */
 import { parseCombatStats, parsePlayerIdHeader, parsePlayerRecord } from "../player-identity";
@@ -7,11 +7,7 @@ import { canReconnectToShard, pickFirstOpenShard } from "../shard-routing";
 import { pickEncounterPairs, type EncounterCandidate } from "../encounters";
 import { describe, expect, test } from "bun:test";
 import { stepMovement, MAP_WIDTH, MAP_HEIGHT, PLAYER_RADIUS, WALLS } from "shared/map-zones";
-import {
-  computeBasicAttackDamage,
-  computeHealedHp,
-  shouldForfeitOnTimeout
-} from "../combat";
+import { computeBasicAttackDamage, computeHealedHp } from "../combat";
 import {
   mintSessionToken,
   mintWsTicket,
@@ -49,12 +45,6 @@ describe("combat math and timeout rules", () => {
   test("caps healing at maxHp", () => {
     expect(computeHealedHp(70, 100)).toBe(90);
     expect(computeHealedHp(95, 100)).toBe(100);
-  });
-
-  test("forfeits only on 2nd consecutive timeout while disconnected", () => {
-    expect(shouldForfeitOnTimeout(0, false)).toBe(false);
-    expect(shouldForfeitOnTimeout(1, true)).toBe(false);
-    expect(shouldForfeitOnTimeout(1, false)).toBe(true);
   });
 });
 

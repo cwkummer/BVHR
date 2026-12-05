@@ -24,11 +24,3 @@ export function computeBasicAttackDamage(attack: number, defense: number): numbe
 export function computeHealedHp(currentHp: number, maxHp: number, amount = HEAL_AMOUNT): number {
   return Math.min(maxHp, currentHp + amount);
 }
-
-/**
- * Determines whether an active turn player who timed out should forfeit (flee) rather than
- * perform a fallback basic attack: requires reaching 2 consecutive timeouts while having no open socket.
- */
-export function shouldForfeitOnTimeout(prevTimeouts: number, hasOpenSocket: boolean): boolean {
-  return prevTimeouts + 1 >= 2 && !hasOpenSocket;
-}

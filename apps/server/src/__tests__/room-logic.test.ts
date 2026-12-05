@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { findZoneId, BUILDINGS } from "shared/map-zones";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
-import { resolveTurn, timeoutAction } from "../room/turns";
+import { resolveTurn } from "../room/turns";
 import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { KeyedSerialQueue } from "../room/keyed-queue";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
@@ -151,10 +151,11 @@ describe("turn resolution", () => {
     expect([p2.p1Timeouts, p2.p2Timeouts]).toEqual([1, 2]);
   });
 
-  test("timeoutAction forfeits only on a second timeout while disconnected", () => {
-    expect(timeoutAction(0, false)).toBe("ATTACK");
-    expect(timeoutAction(1, true)).toBe("ATTACK");
-    expect(timeoutAction(1, false)).toBe("FLEE");
+  test("missing many turns in a row never ends the battle: a timed-out attack just keeps counting", () => {
+    const r = resolveTurn({ ...base, battle: { ...base.battle, p1Timeouts: 7 }, action: "ATTACK", isTimeout: true });
+    if (r.ended) throw new Error("should not end");
+    expect(r.p1Timeouts).toBe(8);
+    expect(r.log).toBe("Alice timed out and used a basic attack for 12 DMG!");
   });
 });
 

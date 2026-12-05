@@ -3,7 +3,7 @@
  * the outcome and next battle counters without touching storage or sockets.
  */
 import type { BattleAction } from "shared/protocol";
-import { TURN_TIMEOUT_MS, computeBasicAttackDamage, computeHealedHp, shouldForfeitOnTimeout } from "../combat";
+import { TURN_TIMEOUT_MS, computeBasicAttackDamage, computeHealedHp } from "../combat";
 
 export type TurnActor = { id: string; username: string; attack: number; hp: number; maxHp: number };
 export type TurnOpponent = { id: string; defense: number; hp: number };
@@ -23,7 +23,8 @@ export type TurnOutcome =
     };
 
 /**
- * Resolves one `ATTACK`, `HEAL` or `FLEE` (or the automatic action for a timed-out turn).
+ * Resolves one `ATTACK`, `HEAL` or `FLEE`. A timed-out turn is always resolved as an `ATTACK` (with
+ * `isTimeout` set for the log): missing turns never forfeit a battle, however many in a row.
  * The battle ends when the defender reaches 0 HP (the attacker wins) or the actor flees (the opponent
  * wins). Otherwise the turn passes to the opponent: a player's timeout counter increments only on their
  * own timed-out turns and resets whenever they act themselves.
@@ -52,9 +53,7 @@ export function resolveTurn(args: {
     actorHp = computeHealedHp(actor.hp, actor.maxHp);
     log = `${actor.username} recovers 20 HP!`;
   } else {
-    log = isTimeout
-      ? `${actor.username} missed 2 turns while disconnected and fled!`
-      : `${actor.username} fled the battle!`;
+    log = `${actor.username} fled the battle!`;
   }
 
   if (opponentHp === 0 || action === "FLEE") {
@@ -72,12 +71,4 @@ export function resolveTurn(args: {
     p2Timeouts: !isActorP1 ? (isTimeout ? battle.p2Timeouts + 1 : 0) : battle.p2Timeouts,
     turnDeadlineAt: now + TURN_TIMEOUT_MS
   };
-}
-
-/**
- * The automatic action for a player whose turn timed out: forfeit after a second consecutive timeout
- * while disconnected, otherwise a basic attack.
- */
-export function timeoutAction(prevTimeouts: number, hasOpenSocket: boolean): "FLEE" | "ATTACK" {
-  return shouldForfeitOnTimeout(prevTimeouts, hasOpenSocket) ? "FLEE" : "ATTACK";
 }

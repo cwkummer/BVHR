@@ -59,18 +59,27 @@ describe("turn timeouts", () => {
     expect(acted.p1Timeouts).toBe(0);
   }, 60_000);
 
-  test("a disconnected player is forfeited after their second missed turn, and the other player is paid", async () => {
-    const { a, b } = await startBattle("gone1", "gone2"); // gone2 leads
+  test("a disconnected player is never forfeited: their turns are automatic attacks until the other player wins", async () => {
+    const a = track(await GameClient.join(server, "gone1"));
+    const b = track(await GameClient.join(server, "gone2"));
+    // Three hits of 47 (50 attack against gone2's 100 HP) end it, so gone2 misses three turns first.
+    server.db.run("UPDATE users SET attack = 50 WHERE id = 'gone1'");
+    await a.walkInto("tavern");
+    await b.walkInto("tavern");
+    await a.waitFor("BATTLE_STARTED");
+    await b.waitFor("BATTLE_STARTED"); // gone2 leads
     a.autoplay = true;
     await b.close(); // gone2 drops and never comes back; they stay in the room while the battle is live
     const mark = a.mark();
 
-    const ended = await a.waitFor("BATTLE_ENDED", undefined, 2 * TURN_TIMEOUT_MS + 15_000, mark);
+    const ended = await a.waitFor("BATTLE_ENDED", undefined, 6 * TURN_TIMEOUT_MS + 15_000, mark);
     expect(ended.winnerId).toBe("gone1");
-    expect(ended.log).toBe("Gone2 missed 2 turns while disconnected and fled!");
+    expect(ended.log).toBe("Gone1 strikes for 47 DMG!"); // 50 attack - floor(6 / 2)
     expect(ended.reward).toEqual({ xp: 50, gold: 25 });
-    // One automatic attack first, then the forfeit.
-    expect(a.all("TURN_RESOLVED", mark).some((m) => m.log.includes("Gone2 timed out"))).toBe(true);
+    // gone2 missed three turns before the killing blow, one more than the old forfeit rule allowed.
+    const turns = a.all("TURN_RESOLVED", mark);
+    expect(turns.filter((m) => m.log.includes("Gone2 timed out and used a basic attack")).length).toBeGreaterThanOrEqual(3);
+    expect(turns.some((m) => m.log.includes("fled"))).toBe(false);
 
     await sleep(500);
     const claims = server.db.query("SELECT user_id, xp, gold FROM reward_claims").all();
