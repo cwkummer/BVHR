@@ -1,7 +1,7 @@
 # BHVR Edge RPG
 
 A multiplayer 2D RPG that runs entirely on Cloudflare's edge. Players sign in with Google, are matched into a
-regional overworld shard, walk around a shared map in real time, and fight turn-based battles when two of them
+regional overworld shard, walk around a shared map in real time, and fight automatic duels when two of them
 meet inside a building.
 
 - **Client:** React 19, PixiJS 8 and Tailwind CSS 4, bundled with Vite
@@ -53,10 +53,15 @@ The room is the authoritative game server for one shard.
 - **Real time.** It uses hibernatable WebSockets. Movement runs a 50 ms loop only while someone is moving. Walls
   and map geometry live in `shared/map-zones.ts`, so the client predicts movement with the same code the server
   uses.
-- **Battles.** Two unengaged players inside the same building start a battle. Turns are `ATTACK`, `HEAL` or
-  `FLEE`, with a 10-second turn timer. A missed turn always becomes an automatic attack. No one forfeits for being
-  idle or disconnected, so a battle ends only when someone's HP reaches zero or they flee. The winner earns
-  50 XP and 25 gold, and both players get 3 seconds of immunity afterwards.
+- **Stats.** A new player must first pick a build once (5/4/3 assigned to Attack, Defense and Stamina in any
+  order, or 4/4/4) on a one-time screen (`POST /api/stats`). Until then `/api/join` and `/api/ws-ticket` return
+  403 `STATS_NOT_CHOSEN`. The choice cannot be changed.
+- **Battles.** Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
+  numbers in `shared/duel-config.ts`). The server decides the whole duel when it starts and sends both players
+  the full result; the client plays it back one round every `ROUND_MS` (3 s; `DUEL_ROUND_MS` overrides it), and
+  the room settles it at the end. Rounds are automatic: there is nothing to click, nobody forfeits, and a
+  reconnecting player rejoins the playback at the right round. The winner earns 50 XP and 25 gold, and both
+  players get 3 seconds of immunity afterwards.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
   (`room/recovery.ts`).
 - **Rewards never get lost.** A battle result and its reward are written in one SQLite transaction (a
@@ -68,7 +73,7 @@ The room is the authoritative game server for one shard.
 
 | Store | Tables | Holds |
 |---|---|---|
-| D1 (global) | `users` | Identity (Google id, email: never sent to the client), unique username, level, XP, gold, stats |
+| D1 (global) | `users` | Identity (Google id, email: never sent to the client), unique username, XP, gold, Attack/Defense/Stamina, weapon and armor bonuses |
 | D1 (global) | `reward_claims` | One row per credited reward, for exactly-once delivery |
 | Room SQLite (per shard) | `players`, `battles`, `pending_rewards` | Transient room state and the reward outbox |
 
@@ -82,6 +87,7 @@ New accounts are named after their Google name, or `Hero-<8 hex>` when Google gi
 | `GET /api/health` | none | Liveness check |
 | `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute). |
 | `GET /api/me` | session JWT | The player's public profile |
+| `POST /api/stats` | session JWT | One-time stat choice (409 if already chosen) |
 | `POST /api/join` | session JWT | Choose a shard. Rate limited per user. |
 | `POST /api/ws-ticket` | session JWT | Short-lived ticket for one room. Rate limited per user. |
 | `GET /ws/:roomId` | ticket | WebSocket upgrade, forwarded to the room |
@@ -103,7 +109,7 @@ apps/
   server/                    Cloudflare Worker + Durable Object
     src/index.ts             Hono routes, auth, matchmaking, WebSocket routing
     src/game-room.ts         GameRoom Durable Object (orchestrator)
-    src/room/                room logic: movement, turns, recovery, reward outbox, sockets, alarms
+    src/room/                room logic: movement, duels, recovery, reward outbox, sockets, alarms
     src/auth.ts              Google ID token verification, session JWTs, WS tickets
     src/user-provisioning.ts first-sign-in user creation and username allocation
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
@@ -182,7 +188,7 @@ To see two players, use a second browser profile with another Google account.
 | `bun run test` | Unit tests in `apps/server/src/__tests__` | seconds |
 | `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 3 minutes |
 
-Integration tests need no network, secrets or Google account. They cover matchmaking, battles, turn timeouts,
+Integration tests need no network, secrets or Google account. They cover matchmaking, battles, stat choice,
 capacity limits, rate limits, invalid stats and a simulated D1 outage during reward delivery. See
 [`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
 file.
@@ -264,13 +270,9 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 
 - **Not yet tested:** a real Cloudflare deployment (continent routing and Durable Object location hints have only
   run locally), real Google sign-in, and a real D1 outage. These are covered by mocks and local simulations only.
-- **Gameplay:** XP and gold accumulate, but levels and stats don't change yet. Any two players in a building
+- **Gameplay:** XP and gold accumulate, but stats and gear don't change yet (gear bonuses are stored, all 0). Any two players in a building
   battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
   every join.
-- **Duel rules not wired in:** `apps/server/src/duel/` implements the Attack/Defense/Stamina duel rules
-  (revision 4: no levels, weapon 0–7, armor 0–5; all tunable numbers in `duel/config.ts`), with tests and
-  balance checks, but battles in the game still use the older ATTACK/HEAL/FLEE turns in `combat.ts` and
-  `room/turns.ts`, and the `users` table still has the older `level` column.
 - **Client tests:** the client has no automated tests yet.
 - **Shard counts:** matchmaking uses a short per-isolate cache of shard counts. A per-region allocator would be
   more accurate under heavy load.

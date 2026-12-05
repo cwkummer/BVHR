@@ -47,7 +47,6 @@ const claimsFor = (id: string) =>
 async function playBattle(first: string, second: string) {
   const a = track(await GameClient.join(server, first));
   const b = track(await GameClient.join(server, second));
-  a.autoplay = b.autoplay = true;
   await a.walkInto("tavern");
   await b.walkInto("tavern");
   const endA = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
@@ -93,13 +92,11 @@ describe("reward delivery during a D1 outage", () => {
     clients = [];
     restoreRewardTable();
 
-    // D1 is back. A different pair fights and is paid right away, while the first reward is still waiting
-    // for its backed-off retry.
+    // D1 is back. A different pair fights and is paid right away, whether or not the first reward's retry
+    // has already fired (duels are short, so that timing is not fixed).
     const second = await playBattle("eve", "fay");
     await waitUntil(() => account(second.winner).xp === 50, 5_000, "the second battle's reward to be credited");
-    expect(account(first.winner).xp).toBe(0);
-
-    // The first reward is credited by a later retry even though nobody from that battle is connected.
+    // The first reward is credited by a retry even though nobody from that battle is connected.
     await waitUntil(() => account(first.winner).xp === 50, 45_000, "the first reward to be credited", 500);
     expect(account(first.winner)).toEqual({ xp: 50, gold: 75 });
     expect(claimsFor(first.winner)).toEqual([{ xp: 50, gold: 25 }]);

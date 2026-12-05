@@ -9,7 +9,7 @@
  */
 import { Hono, type Context } from "hono";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { users, type UserProfile } from "./db/d1-schema";
 import {
   MAX_SHARDS_PER_REGION,
@@ -28,6 +28,7 @@ import {
 } from "./http-rate-limit";
 import { d1UserStore, findOrCreateUser, type GoogleUser } from "./user-provisioning";
 import { requireGoogleClientId, requireJwtSecret } from "./config";
+import { isValidStatArray } from "./duel/rules";
 import { canReconnectToShard, pickFirstOpenShard, type ShardStats } from "./shard-routing";
 import {
   GoogleKeysUnavailableError,
@@ -48,6 +49,8 @@ export type Env = {
   AUTH_LIMITER: RateLimit;
   /** Limits shard joins and reconnect tickets per user (see wrangler.jsonc). */
   TICKET_LIMITER: RateLimit;
+  /** Optional override of the duel round length in milliseconds (see `duelConfigFromEnv`); integration tests use it. */
+  DUEL_ROUND_MS?: string;
 };
 
 type ShardCountCacheEntry = {
@@ -332,8 +335,11 @@ async function issueReconnectTicket(
 
 type PublicUserProfile = Pick<
   UserProfile,
-  "id" | "username" | "level" | "xp" | "gold" | "maxHp" | "attack" | "defense"
->;
+  "id" | "username" | "xp" | "gold" | "attack" | "defense" | "stamina" | "weaponBonus" | "armorBonus"
+> & {
+  /** False until the player has made their one-time stat choice; they cannot join a game before that. */
+  statsChosen: boolean;
+};
 
 /**
  * Projects a D1 `UserProfile` row into `PublicUserProfile` for API responses. The e-mail address and Google
@@ -344,12 +350,14 @@ function toPublicProfile(profile: UserProfile): PublicUserProfile {
   return {
     id: profile.id,
     username: profile.username,
-    level: profile.level,
     xp: profile.xp,
     gold: profile.gold,
-    maxHp: profile.maxHp,
     attack: profile.attack,
-    defense: profile.defense
+    defense: profile.defense,
+    stamina: profile.stamina,
+    weaponBonus: profile.weaponBonus,
+    armorBonus: profile.armorBonus,
+    statsChosen: isValidStatArray(profile)
   };
 }
 
@@ -389,6 +397,20 @@ async function readShardTicketRequest(
 
   return { secret, userId, continent: resolveContinent(c.req.raw.cf?.continent), roomHint };
 }
+
+/**
+ * True when the user has made their one-time stat choice (their Attack/Defense/Stamina form a valid stat
+ * array). Joining a game needs it: the room cannot run duels for a player without stats.
+ */
+async function hasChosenStats(env: Env, userId: string): Promise<boolean> {
+  const [row] = await drizzle(env.DB)
+    .select({ attack: users.attack, defense: users.defense, stamina: users.stamina })
+    .from(users)
+    .where(eq(users.id, userId));
+  return row !== undefined && isValidStatArray(row);
+}
+
+const STATS_NOT_CHOSEN = { error: "Choose your stats before joining a game", code: "STATS_NOT_CHOSEN" } as const;
 
 const baseApp = new Hono<{ Bindings: Env }>();
 
@@ -459,6 +481,47 @@ const app = baseApp
     const token = await mintSessionToken(secret, profile.id, profile.username);
     return c.json({ token, profile: toPublicProfile(profile) }, 200);
   })
+  // The one-time stat choice: the player picks one of the allowed stat arrays and assigns it to Attack,
+  // Defense and Stamina. Only works while the account's stats are still unchosen (0/0/0); the guard is in
+  // the UPDATE itself, so two racing requests cannot both succeed.
+  .post("/api/stats", async (c) => {
+    const secret = requireJwtSecret(c.env);
+    const userId = await verifySessionToken(c.req.header("Authorization"), secret);
+    if (!userId) return c.json({ error: "Invalid or expired session token" }, 401);
+    if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `stats:${userId}`))) {
+      return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
+    }
+
+    let body: { attack?: unknown; defense?: unknown; stamina?: unknown };
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const chosen = { attack: body.attack, defense: body.defense, stamina: body.stamina };
+    const { attack, defense, stamina } = chosen;
+    if (
+      typeof attack !== "number" || typeof defense !== "number" || typeof stamina !== "number" ||
+      !Number.isInteger(attack) || !Number.isInteger(defense) || !Number.isInteger(stamina) ||
+      !isValidStatArray({ attack, defense, stamina })
+    ) {
+      return c.json({ error: "Invalid stats: use 5, 4 and 3 in any order, or 4, 4 and 4" }, 400);
+    }
+
+    const d1 = drizzle(c.env.DB);
+    const updated = await d1
+      .update(users)
+      .set({ attack, defense, stamina })
+      .where(and(eq(users.id, userId), eq(users.attack, 0), eq(users.defense, 0), eq(users.stamina, 0)))
+      .returning();
+    if (updated.length === 0) {
+      const [existing] = await d1.select({ id: users.id }).from(users).where(eq(users.id, userId));
+      return existing
+        ? c.json({ error: "Your stats are already chosen and cannot be changed" }, 409)
+        : c.json({ error: "Player not found" }, 404);
+    }
+    return c.json({ profile: toPublicProfile(updated[0]) }, 200);
+  })
   // Assigns or resumes a regional shard and issues a short-lived WebSocket ticket.
   .post("/api/join", async (c) => {
     const req = await readShardTicketRequest(c, "resumeRoomId");
@@ -466,6 +529,8 @@ const app = baseApp
     if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `join:${req.userId}`))) {
       return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
     }
+
+    if (!(await hasChosenStats(c.env, req.userId))) return c.json(STATS_NOT_CHOSEN, 403);
 
     const result = await issueShardSessionTicket(
       c.env,
@@ -485,6 +550,8 @@ const app = baseApp
     if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `ticket:${req.userId}`))) {
       return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
     }
+
+    if (!(await hasChosenStats(c.env, req.userId))) return c.json(STATS_NOT_CHOSEN, 403);
 
     const result = await issueReconnectTicket(
       c.env,

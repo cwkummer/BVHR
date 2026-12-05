@@ -9,7 +9,7 @@
  *    and mutable `positionsRef` read directly by `GameSceneController` each animation frame.
  */
 import { useEffect, useRef, useState, useCallback } from "react";
-import type { ClientMessage, ServerMessage, PlayerSnapshot, BattleState, BattleAction, BattleReward } from "shared/protocol";
+import type { ClientMessage, ServerMessage, PlayerSnapshot, BattleState, BattleReward } from "shared/protocol";
 
 /**
  * Mutable client-side entity position record updated on `SYNC_STATE`, `SNAPSHOT`, and `PLAYER_JOINED`
@@ -62,7 +62,6 @@ export function useGameRoom(
   const [roster, setRoster] = useState<Record<string, PlayerSnapshot>>({});
   const [battle, setBattle] = useState<BattleState | null>(null);
   const [battleResult, setBattleResult] = useState<BattleResult | null>(null);
-  const [combatLog, setCombatLog] = useState<string[]>([]);
   // Transient overworld notice (e.g. a battle could not start); cleared on battle start or after a delay.
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -172,7 +171,7 @@ export function useGameRoom(
 
         switch (msg.type) {
           case "SYNC_STATE": {
-            // Estimate clock offset so client turn countdowns align with server deadlines.
+            // Estimate clock offset so duel playback lines up with the server's schedule.
             setClockOffsetMs(msg.serverNow - Date.now());
             setSelfId(msg.selfId);
             posMap.clear();
@@ -191,7 +190,6 @@ export function useGameRoom(
             }
             setRoster(nextRoster);
             setBattle(msg.battle);
-            setCombatLog(msg.battle ? [`Reconnected to battle in ${msg.battle.zoneId}!`] : []);
             setSynced(true);
             break;
           }
@@ -238,30 +236,8 @@ export function useGameRoom(
             setClockOffsetMs(msg.serverNow - Date.now());
             setBattle(msg.battle);
             setBattleResult(null);
-            setCombatLog([`Battle started in ${msg.battle.zoneId}!`]);
             clearTimeout(noticeTimer);
             setNotice(null);
-            break;
-
-          case "TURN_RESOLVED":
-            setClockOffsetMs(msg.serverNow - Date.now());
-            setBattle((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    turnNumber: msg.turnNumber,
-                    activeTurnPlayerId: msg.nextTurnPlayerId,
-                    turnDeadlineAt: msg.turnDeadlineAt,
-                    p1Timeouts: msg.p1Timeouts,
-                    p2Timeouts: msg.p2Timeouts,
-                    hpPercentByPlayerId: {
-                      ...(prev.hpPercentByPlayerId ?? {}),
-                      ...msg.hpPercentByPlayerId
-                    }
-                  }
-                : null
-            );
-            setCombatLog((prev) => [...prev, msg.log]);
             break;
 
           case "BATTLE_START_FAILED":
@@ -272,7 +248,6 @@ export function useGameRoom(
 
           case "BATTLE_ENDED":
             setBattle(null);
-            setCombatLog((prev) => [...prev, msg.log]);
             setBattleResult({
               winnerId: msg.winnerId,
               participantIds: msg.participantIds,
@@ -328,7 +303,6 @@ export function useGameRoom(
       setRoster({});
       setBattle(null);
       setBattleResult(null);
-      setCombatLog([]);
       setSynced(false);
       setSelfId(null);
     };
@@ -364,15 +338,6 @@ export function useGameRoom(
     [sendMessage]
   );
 
-  /**
-   * Emits a turn-based battle action (`ATTACK`, `HEAL`, or `FLEE`) for a specific battle and turn.
-   */
-  const sendBattleAction = useCallback(
-    (battleId: string, turnNumber: number, action: BattleAction) =>
-      sendMessage({ type: "BATTLE_ACTION", battleId, turnNumber, action }),
-    [sendMessage]
-  );
-
   return {
     connected,
     synced,
@@ -384,10 +349,8 @@ export function useGameRoom(
     battle,
     battleResult,
     dismissBattleResult,
-    combatLog,
     notice,
     sendWASD,
-    sendBattleAction,
     reconnectNow
   };
 }

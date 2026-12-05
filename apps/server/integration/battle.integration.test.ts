@@ -1,16 +1,18 @@
 /**
- * Encounters, turn-based combat, rewards and rematch rules against a real Worker, Durable Object and D1.
- * Every test uses its own pair of users so reward assertions are independent.
+ * Encounters, duels, rewards and rematch rules against a real Worker, Durable Object and D1. A duel is
+ * decided in full when it starts and revealed round by round; the test server shortens the round to
+ * `ROUND_MS`. Every test uses its own pair of users so reward assertions are independent.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { GameClient, sleep } from "./support/client";
-import { startServer, type TestServer } from "./support/server";
+import type { BattleState } from "shared/protocol";
+import { GameClient, post, sleep, waitUntil } from "./support/client";
+import { ROUND_MS, startServer, type TestServer } from "./support/server";
 
 let server: TestServer;
 let clients: GameClient[] = [];
 const track = <T extends GameClient>(c: T): T => (clients.push(c), c);
 
-const ids = ["1", "2", "3", "4", "5", "6"].flatMap((n) => [`alice${n}`, `bob${n}`, `cara${n}`]);
+const ids = ["1", "2", "3", "4", "5", "6", "7", "8"].flatMap((n) => [`alice${n}`, `bob${n}`, `cara${n}`]);
 
 beforeAll(async () => {
   server = await startServer(ids.map((id) => ({ id, username: id[0].toUpperCase() + id.slice(1) })));
@@ -32,17 +34,46 @@ const claimsFor = (id: string) =>
   server.db.query("SELECT xp, gold FROM reward_claims WHERE user_id = ?").all(id) as { xp: number; gold: number }[];
 
 /** Joins two players and walks the first, then the second, into the tavern. */
-async function meetInTavern(first: string, second: string, autoplay = true) {
+async function meetInTavern(first: string, second: string) {
   const a = track(await GameClient.join(server, first));
   const b = track(await GameClient.join(server, second));
-  a.autoplay = b.autoplay = autoplay;
   await a.walkInto("tavern");
   await b.walkInto("tavern");
   return { a, b };
 }
 
+/** Checks that a duel's recorded rounds add up: damage, remaining HP, the +1 and who won. */
+function expectConsistentDuel(battle: BattleState) {
+  const { fighters, rounds, winnerId } = battle.reveal;
+  const byId = new Map(fighters.map((f) => [f.id, f]));
+  const hp = new Map(fighters.map((f) => [f.id, f.maxHpHalf]));
+  let defeated: string | null = null;
+
+  expect(rounds.length).toBeGreaterThan(0);
+  expect(battle.endsAt - battle.startedAt).toBe(rounds.length * battle.roundMs);
+  rounds.forEach((round, i) => {
+    expect(round.round).toBe(i + 1);
+    expect(defeated).toBeNull(); // nothing happens after someone is defeated
+    for (const atk of round.attacks) {
+      const attacker = byId.get(atk.attackerId)!;
+      const defender = byId.get(atk.defenderId)!;
+      const bonus = defender.armorBonus >= 3 ? 1 : 0;
+      expect(atk.attackBonus).toBe(bonus);
+      expect(atk.attackTotal).toBe(atk.attackRoll + attacker.attack + attacker.weaponBonus + bonus);
+      expect(atk.defenseTotal).toBe(atk.defenseRoll + defender.defense + defender.armorBonus);
+      expect(atk.damageHalf).toBe(Math.max(0, 2 * (atk.attackTotal - atk.defenseTotal) - defender.drHalf));
+      hp.set(defender.id, hp.get(defender.id)! - atk.damageHalf);
+      expect(atk.defenderHpHalf).toBe(hp.get(defender.id)!);
+      if (hp.get(defender.id)! <= 0) defeated = defender.id;
+    }
+  });
+  expect(defeated).not.toBeNull();
+  expect(winnerId).not.toBe(defeated);
+  expect([...byId.keys()]).toContain(winnerId);
+}
+
 describe("encounters", () => {
-  test("a lone player in a building starts nothing; a second player entering starts a battle they lead", async () => {
+  test("a lone player in a building starts nothing; a second player entering starts a duel with the full result", async () => {
     const a = track(await GameClient.join(server, "alice1"));
     const b = track(await GameClient.join(server, "bob1"));
     await a.walkInto("tavern");
@@ -53,11 +84,15 @@ describe("encounters", () => {
     const forA = await a.waitFor("BATTLE_STARTED");
     const forB = await b.waitFor("BATTLE_STARTED");
     expect(forA.battle.id).toBe(forB.battle.id);
-    expect(forA.battle).toMatchObject({ zoneId: "tavern", status: "ACTIVE", turnNumber: 1, p1Timeouts: 0, p2Timeouts: 0 });
-    // The player who walked in leads, and HP is shown only as percentages.
-    expect(forA.battle.player1Id).toBe("bob1");
-    expect(forA.battle.activeTurnPlayerId).toBe("bob1");
-    expect(forA.battle.hpPercentByPlayerId).toEqual({ alice1: 100, bob1: 100 });
+    expect(forA.battle).toMatchObject({ zoneId: "tavern", status: "ACTIVE", roundMs: ROUND_MS });
+    expect(forA.battle.player1Id).toBe("bob1"); // the player who walked in is listed first
+    expect(forA.battle.reveal.fighters.map((f) => f.id)).toEqual(["bob1", "alice1"]);
+    // Default stats: 5/4/3, no gear. HP 19 (38 half-points) and DR 0.5 (1 half-point).
+    expect(forA.battle.reveal.fighters[0]).toMatchObject({
+      attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 38, drHalf: 1
+    });
+    expectConsistentDuel(forA.battle);
+    expect(forB.battle.reveal).toEqual(forA.battle.reveal);
   });
 
   test("players in different buildings do not fight", async () => {
@@ -71,12 +106,18 @@ describe("encounters", () => {
   });
 });
 
-describe("combat and rewards", () => {
-  test("the winner is rewarded exactly once and the loser is not", async () => {
+describe("duels and rewards", () => {
+  test("the result is revealed over time, the winner is the one in the reveal, and is rewarded exactly once", async () => {
     const { a, b } = await meetInTavern("alice3", "bob3");
+    const started = await a.waitFor("BATTLE_STARTED");
+    const beganAt = Date.now();
     const endA = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
     const endB = await b.waitFor("BATTLE_ENDED", undefined, 20_000);
+
+    // Nothing is settled before the last round has been shown.
+    expect(Date.now() - beganAt).toBeGreaterThanOrEqual(started.battle.reveal.rounds.length * ROUND_MS - 150);
     expect(endA.winnerId).toBe(endB.winnerId);
+    expect(endA.winnerId).toBe(started.battle.reveal.winnerId);
     expect(endA.participantIds.sort()).toEqual(["alice3", "bob3"]);
     expect(endA.reward).toEqual({ xp: 50, gold: 25 }); // the result tells players what the winner earned
     const winner = endA.winnerId;
@@ -90,56 +131,80 @@ describe("combat and rewards", () => {
     expect(user(loser)).toEqual({ xp: 0, gold: 50 });
   });
 
-  test("combat uses the player's current stats from D1, not the stats they had when they joined", async () => {
+  test("a duel uses the player's current stats and gear from D1, not what they had when they joined", async () => {
     const a = track(await GameClient.join(server, "alice4"));
     const b = track(await GameClient.join(server, "bob4"));
-    a.autoplay = b.autoplay = true;
-    // Changed after both are connected: attack 15 -> 40 and defense 6 -> 20.
-    server.db.run("UPDATE users SET attack = 40 WHERE id = 'alice4'");
-    server.db.run("UPDATE users SET defense = 20 WHERE id = 'bob4'");
+    // Changed after both are connected.
+    server.db.run("UPDATE users SET attack = 3, defense = 4, stamina = 5, weapon_bonus = 7, armor_bonus = 5 WHERE id = 'alice4'");
+    server.db.run("UPDATE users SET attack = 4, defense = 4, stamina = 4 WHERE id = 'bob4'");
     await a.walkInto("tavern");
     await b.walkInto("tavern");
-    await a.waitFor("BATTLE_ENDED", undefined, 20_000);
+    const { battle } = await a.waitFor("BATTLE_STARTED");
 
-    const logs = [...a.all("TURN_RESOLVED").map((m) => m.log), ...a.all("BATTLE_ENDED").map((m) => m.log)];
-    expect(logs).toContain("Alice4 strikes for 30 DMG!"); // 40 attack - floor(20 / 2)
-    expect(logs).toContain("Bob4 strikes for 12 DMG!"); // 15 attack - floor(6 / 2)
+    const alice = battle.reveal.fighters.find((f) => f.id === "alice4")!;
+    const bob = battle.reveal.fighters.find((f) => f.id === "bob4")!;
+    expect(alice).toMatchObject({ attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5, maxHpHalf: 50, drHalf: 3 });
+    expect(bob).toMatchObject({ attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0, maxHpHalf: 44, drHalf: 2 });
+    expectConsistentDuel(battle);
+    // Alice's armor 5 gives every attack against her the +1 bonus.
+    const againstAlice = battle.reveal.rounds.flatMap((r) => r.attacks).filter((x) => x.defenderId === "alice4");
+    expect(againstAlice.every((x) => x.attackBonus === 1)).toBe(true);
+    await a.waitFor("BATTLE_ENDED", undefined, 20_000);
   });
 
-  test("turn rules: out-of-turn and stale actions are ignored; HEAL and FLEE work", async () => {
-    const { a, b } = await meetInTavern("alice5", "bob5", false);
+  test("duels take no input: sending anything during one changes nothing", async () => {
+    const { a, b } = await meetInTavern("alice5", "bob5");
     const started = await a.waitFor("BATTLE_STARTED");
-    const battleId = started.battle.id;
+    // The old turn messages are not part of the protocol any more, and movement is frozen in a duel.
+    (a as unknown as { send(m: unknown): void }).send({ type: "BATTLE_ACTION", battleId: started.battle.id, turnNumber: 1, action: "FLEE" });
+    a.send({ type: "WASD", dx: 1, dy: 0 });
+    const end = await b.waitFor("BATTLE_ENDED", undefined, 20_000);
+    expect(end.winnerId).toBe(started.battle.reveal.winnerId);
+    expect(end.reward).toEqual({ xp: 50, gold: 25 });
+  });
+});
+
+describe("dropping out of a duel", () => {
+  test("a player who drops mid-duel stays in the room, gets the whole duel back on reconnect and the result is delivered", async () => {
+    const { a, b } = await meetInTavern("alice6", "bob6");
+    const started = await a.waitFor("BATTLE_STARTED");
     const mark = a.mark();
 
-    // Alice acting out of turn does nothing.
-    a.send({ type: "BATTLE_ACTION", battleId, turnNumber: 1, action: "ATTACK" });
-    // Bob (whose turn it is) with a stale turn number or a wrong battle id does nothing either.
-    b.send({ type: "BATTLE_ACTION", battleId, turnNumber: 99, action: "ATTACK" });
-    b.send({ type: "BATTLE_ACTION", battleId: "not-this-battle", turnNumber: 1, action: "ATTACK" });
-    await sleep(600);
-    expect(a.all("TURN_RESOLVED", mark)).toHaveLength(0);
+    await b.close();
+    await sleep(100);
+    // The opponent is not told they left: the duel is still going.
+    expect(a.all("PLAYER_LEFT", mark)).toHaveLength(0);
 
-    // A valid HEAL passes the turn to Alice.
-    b.send({ type: "BATTLE_ACTION", battleId, turnNumber: 1, action: "HEAL" });
-    const healed = await a.waitFor("TURN_RESOLVED", undefined, 5_000, mark);
-    expect(healed).toMatchObject({ turnNumber: 2, nextTurnPlayerId: "alice5", log: "Bob5 recovers 20 HP!" });
-    expect(healed.hpPercentByPlayerId).toEqual({ alice5: 100, bob5: 100 });
+    // A new ticket for the same room is issued and the duel is restored, with every round, to resume playback.
+    const ticket = await post(server, "/api/ws-ticket", "bob6", { roomId: b.roomId });
+    expect(ticket.status).toBe(200);
+    const mark2 = b.mark();
+    await b.connect(ticket.json.roomId, ticket.json.wsTicket);
+    const sync = b.all("SYNC_STATE", mark2)[0];
+    expect(sync.battle?.id).toBe(started.battle.id);
+    expect(sync.battle?.reveal).toEqual(started.battle.reveal);
+    expect(sync.battle?.endsAt).toBe(started.battle.endsAt);
 
-    // Alice fleeing ends the battle in Bob's favour (and pays him).
-    a.send({ type: "BATTLE_ACTION", battleId, turnNumber: 2, action: "FLEE" });
-    const ended = await b.waitFor("BATTLE_ENDED", undefined, 5_000);
-    expect(ended.winnerId).toBe("bob5");
-    expect(ended.log).toBe("Alice5 fled the battle!");
-    expect(ended.reward).toEqual({ xp: 50, gold: 25 });
+    const end = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
+    await waitUntil(() => b.all("BATTLE_ENDED", mark2).length > 0, 5_000, "the resumed player to see the result");
+    expect(b.all("BATTLE_ENDED", mark2)[0].winnerId).toBe(end.winnerId);
+  });
+
+  test("a player who drops and never comes back still finishes the duel: the result is settled and the winner paid", async () => {
+    const { a, b } = await meetInTavern("alice7", "bob7");
+    await a.waitFor("BATTLE_STARTED");
+    await b.close();
+    const end = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
     await Bun.sleep(500);
-    expect(claimsFor("bob5")).toEqual([{ xp: 50, gold: 25 }]);
+    expect(claimsFor(end.winnerId)).toEqual([{ xp: 50, gold: 25 }]);
+    const loser = end.winnerId === "alice7" ? "bob7" : "alice7";
+    expect(claimsFor(loser)).toEqual([]);
   });
 });
 
 describe("rematches", () => {
   test("finished opponents standing together do not fight again, but a newcomer fights one of them", async () => {
-    const { a, b } = await meetInTavern("alice6", "bob6");
+    const { a, b } = await meetInTavern("alice8", "bob8");
     await a.waitFor("BATTLE_ENDED", undefined, 20_000);
     const startedBefore = a.all("BATTLE_STARTED").length;
 
@@ -149,11 +214,10 @@ describe("rematches", () => {
     expect(b.all("BATTLE_STARTED")).toHaveLength(startedBefore);
 
     // A newcomer walking in is matched with one of the idle players.
-    const c = track(await GameClient.join(server, "cara6"));
-    c.autoplay = true;
+    const c = track(await GameClient.join(server, "cara8"));
     await c.walkInto("tavern");
     const started = await c.waitFor("BATTLE_STARTED");
-    expect([started.battle.player1Id, started.battle.player2Id]).toContain("cara6");
+    expect([started.battle.player1Id, started.battle.player2Id]).toContain("cara8");
     await c.waitFor("BATTLE_ENDED", undefined, 20_000);
   });
 });

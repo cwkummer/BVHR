@@ -1,11 +1,11 @@
 /**
  * Pure projections of room state into the compact values sent to clients.
  */
-import type { PlayerSnapshot } from "shared/protocol";
+import type { BattleState, BattleStatus, DuelReveal, PlayerSnapshot } from "shared/protocol";
 import type { LivePlayer } from "./live-player";
 
 /**
- * Lean overworld snapshot of a player for roster sync messages (no HP or stats).
+ * Lean overworld snapshot of a player for roster sync messages (no stats).
  */
 export function toPlayerSnapshot(p: LivePlayer): PlayerSnapshot {
   return {
@@ -18,11 +18,34 @@ export function toPlayerSnapshot(p: LivePlayer): PlayerSnapshot {
   };
 }
 
+/** The columns of a `battles` row that clients are shown. */
+export type BattleSource = {
+  id: string;
+  zoneId: string;
+  player1Id: string;
+  player2Id: string;
+  startedAt: number;
+  endsAt: number;
+  revealJson: string;
+  status: BattleStatus;
+};
+
 /**
- * Converts raw `hp` and `maxHp` into a clamped integer percentage in `[0, 100]` so clients can render
- * health without receiving exact HP or max HP values.
+ * Projects a stored duel into the `BattleState` sent to its two players. The round length is derived from
+ * the stored times, so a duel started before a config change is still played back at its own pace.
  */
-export function toHpPercent(hp: number, maxHp: number): number {
-  if (maxHp <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((hp / maxHp) * 100)));
+export function toBattleState(row: BattleSource): BattleState {
+  const reveal = JSON.parse(row.revealJson) as DuelReveal;
+  const rounds = Math.max(1, reveal.rounds.length);
+  return {
+    id: row.id,
+    zoneId: row.zoneId,
+    player1Id: row.player1Id,
+    player2Id: row.player2Id,
+    startedAt: row.startedAt,
+    endsAt: row.endsAt,
+    roundMs: Math.round((row.endsAt - row.startedAt) / rounds),
+    status: row.status,
+    reveal
+  };
 }

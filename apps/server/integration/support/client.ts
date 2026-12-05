@@ -52,8 +52,6 @@ export class GameClient {
   zone: string | null = null;
   battle: BattleState | null = null;
   closeCode: number | null = null;
-  /** When true, attacks automatically whenever it is this client's turn. */
-  autoplay = false;
   roomId = "";
   private ws!: WebSocket;
 
@@ -125,21 +123,9 @@ export class GameClient {
       case "BATTLE_STARTED":
         this.battle = m.battle;
         break;
-      case "TURN_RESOLVED":
-        if (this.battle) this.battle = { ...this.battle, turnNumber: m.turnNumber, activeTurnPlayerId: m.nextTurnPlayerId };
-        break;
       case "BATTLE_ENDED":
         this.battle = null;
         break;
-    }
-    if (this.autoplay) this.playTurnIfMine();
-  }
-
-  /** Sends an ATTACK if a battle is active and it is this client's turn. */
-  playTurnIfMine(): void {
-    const b = this.battle;
-    if (b && b.activeTurnPlayerId === this.selfId && this.ws.readyState === WebSocket.OPEN) {
-      this.send({ type: "BATTLE_ACTION", battleId: b.id, turnNumber: b.turnNumber, action: "ATTACK" });
     }
   }
 

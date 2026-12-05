@@ -14,13 +14,18 @@ import { mintSessionToken } from "../../src/auth";
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const SECRET = "integration-test-secret-0123456789abcdef"; // must satisfy the 32-character minimum
 const DB_NAME = "rpg-global-db-dev";
+/** Duel round length used by the test server (production default: 3 seconds). */
+export const ROUND_MS = 300;
 
 export type SeedUser = {
   id: string;
   username: string;
-  maxHp?: number;
+  /** Duel stats; the defaults are the valid 5/4/3 build with no gear. Use 0/0/0 for "not chosen yet". */
   attack?: number;
   defense?: number;
+  stamina?: number;
+  weaponBonus?: number;
+  armorBonus?: number;
 };
 
 export type TestServer = {
@@ -68,10 +73,13 @@ export async function startServer(users: SeedUser[]): Promise<TestServer> {
   db.run("PRAGMA busy_timeout = 5000");
 
   const insert = db.prepare(
-    "INSERT INTO users (id, google_sub, email, username, max_hp, attack, defense) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO users (id, google_sub, email, username, attack, defense, stamina, weapon_bonus, armor_bonus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   for (const u of users) {
-    insert.run(u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username, u.maxHp ?? 100, u.attack ?? 15, u.defense ?? 6);
+    insert.run(
+      u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username,
+      u.attack ?? 5, u.defense ?? 4, u.stamina ?? 3, u.weaponBonus ?? 0, u.armorBonus ?? 0
+    );
   }
 
   const port = await freePort();
@@ -84,6 +92,8 @@ export async function startServer(users: SeedUser[]): Promise<TestServer> {
       "--persist-to", stateDir,
       "--var", `JWT_SECRET:${SECRET}`,
       "--var", "GOOGLE_CLIENT_ID:integration-test",
+      // Short duel rounds so a duel takes a second or two instead of about twenty.
+      "--var", `DUEL_ROUND_MS:${ROUND_MS}`,
       "--show-interactive-dev-session=false"
     ],
     { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } }

@@ -1,6 +1,6 @@
 /**
- * What happens when valid combat stats cannot be read from D1: no battle starts, players are told once,
- * and play resumes by itself when the data is valid again.
+ * What happens when valid duel stats cannot be read from D1: no duel starts, players are told once, and
+ * play resumes by itself when the data is valid again. Also: a player without valid stats cannot join.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { GameClient, post, sleep, upgradeStatus } from "./support/client";
@@ -26,11 +26,10 @@ afterAll(async () => {
 });
 
 describe("invalid stats in D1", () => {
-  test("a battle does not start, each player is told once, and it starts by itself once the data is valid", async () => {
+  test("a duel does not start, each player is told once, and it starts by itself once the data is valid", async () => {
     const a = track(await GameClient.join(server, "alice"));
     const b = track(await GameClient.join(server, "bob"));
-    a.autoplay = b.autoplay = true;
-    server.db.run("UPDATE users SET max_hp = 0 WHERE id = 'bob'"); // impossible value
+    server.db.run("UPDATE users SET stamina = 9 WHERE id = 'bob'"); // not a valid stat array
 
     await a.walkInto("tavern");
     await b.walkInto("tavern");
@@ -44,21 +43,30 @@ describe("invalid stats in D1", () => {
       expect(notices).toEqual([{ type: "BATTLE_START_FAILED", reason: "STATS_UNAVAILABLE", retryInMs: 2000 }]);
     }
 
-    server.db.run("UPDATE users SET max_hp = 100 WHERE id = 'bob'");
+    server.db.run("UPDATE users SET stamina = 3 WHERE id = 'bob'");
     await a.waitFor("BATTLE_STARTED", undefined, 8_000);
     await b.waitFor("BATTLE_STARTED", undefined, 8_000);
     await a.waitFor("BATTLE_ENDED", undefined, 20_000);
     expect(a.all("BATTLE_START_FAILED")).toHaveLength(1);
   });
 
-  test("a player whose stats are invalid cannot join a room at all", async () => {
-    server.db.run("UPDATE users SET attack = -5 WHERE id = 'cara'");
-    // The Worker still issues a ticket (the account exists), but the room refuses to seat the player.
-    const ticket = await post(server, "/api/ws-ticket", "cara", { roomId: "na-overworld-1" });
-    expect(ticket.status).toBe(200);
-    expect(await upgradeStatus(server, "na-overworld-1", ticket.json.wsTicket)).toBe(404);
+  test("a player whose stats are invalid gets no ticket, and the room refuses one issued before they broke", async () => {
+    // A ticket issued while the stats were valid...
+    const early = await post(server, "/api/ws-ticket", "cara", { roomId: "na-overworld-1" });
+    expect(early.status).toBe(200);
 
-    server.db.run("UPDATE users SET attack = 15 WHERE id = 'cara'");
+    server.db.run("UPDATE users SET attack = 0, defense = 0, stamina = 0 WHERE id = 'cara'");
+    // ...is refused by the room once the stats are invalid (the room reads D1 itself).
+    expect(await upgradeStatus(server, "na-overworld-1", early.json.wsTicket)).toBe(404);
+
+    // And the Worker no longer hands out tickets at all, on either route, until stats are chosen.
+    for (const [path, body] of [["/api/ws-ticket", { roomId: "na-overworld-1" }], ["/api/join", {}]] as const) {
+      const res = await post(server, path, "cara", body);
+      expect(res.status).toBe(403);
+      expect(res.json.code).toBe("STATS_NOT_CHOSEN");
+    }
+
+    server.db.run("UPDATE users SET attack = 5, defense = 4, stamina = 3 WHERE id = 'cara'");
     const retry = await post(server, "/api/ws-ticket", "cara", { roomId: "na-overworld-1" });
     const cara = track(new GameClient(server, "cara"));
     await cara.connect("na-overworld-1", retry.json.wsTicket);

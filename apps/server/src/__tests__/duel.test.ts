@@ -3,6 +3,8 @@
  * half-point damage, the worked example from the spec, round order, the armor-threshold attack bonus and
  * gear clamping. Randomness is scripted or seeded, so every test is deterministic.
  */
+import { duelFrame } from "shared/duel-playback";
+import type { DuelReveal } from "shared/protocol";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -83,7 +85,8 @@ describe("duel config", () => {
       WEAPON_MAX: 7,
       ARMOR_MAX: 5,
       ATTACK_ROLL_BONUS: 1,
-      ARMOR_BONUS_THRESHOLD: 3
+      ARMOR_BONUS_THRESHOLD: 3,
+      ROUND_MS: 3000
     });
   });
 
@@ -385,5 +388,55 @@ describe("no levels", () => {
         expect({ file, readsLevel: /\blevel\b/i.test(code) }).toEqual({ file, readsLevel: false });
       }
     }
+  });
+});
+
+describe("duelFrame (client playback)", () => {
+  const reveal: DuelReveal = {
+    fighters: [
+      { id: "a", username: "A", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 18, drHalf: 2 },
+      { id: "b", username: "B", attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0, maxHpHalf: 24, drHalf: 2 }
+    ],
+    rounds: [
+      {
+        round: 1,
+        firstAttackerId: "a",
+        attacks: [
+          { attackerId: "a", defenderId: "b", attackRoll: 5, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 4, defenderHpHalf: 20 },
+          { attackerId: "b", defenderId: "a", attackRoll: 2, defenseRoll: 6, attackBonus: 0, attackTotal: 6, defenseTotal: 10, damageHalf: 0, defenderHpHalf: 18 }
+        ]
+      },
+      {
+        round: 2,
+        firstAttackerId: "b",
+        attacks: [
+          { attackerId: "b", defenderId: "a", attackRoll: 6, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 18, defenderHpHalf: 0 }
+        ]
+      }
+    ],
+    winnerId: "b"
+  };
+
+  test("starts at full HP with nothing played", () => {
+    const f = duelFrame(reveal, 1000, 3000, 999);
+    expect(f.events).toHaveLength(0);
+    expect(f.hpHalf).toEqual({ a: 18, b: 24 });
+    expect(f.over).toBe(false);
+    expect(f.round).toBe(1);
+  });
+
+  test("reveals the second attack of a round half a round later", () => {
+    expect(duelFrame(reveal, 1000, 3000, 1000).events).toHaveLength(1);
+    expect(duelFrame(reveal, 1000, 3000, 1000).hpHalf.b).toBe(20);
+    expect(duelFrame(reveal, 1000, 3000, 2500).events).toHaveLength(2);
+    expect(duelFrame(reveal, 1000, 3000, 4000).round).toBe(2);
+  });
+
+  test("is over after the last round and ends with the loser at zero", () => {
+    expect(duelFrame(reveal, 1000, 3000, 6999).over).toBe(false);
+    const done = duelFrame(reveal, 1000, 3000, 7000);
+    expect(done.over).toBe(true);
+    expect(done.hpHalf.a).toBe(0);
+    expect(done.round).toBe(2);
   });
 });

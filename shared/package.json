@@ -5,7 +5,9 @@
   "exports": {
     "./protocol": "./protocol.ts",
     "./map-zones": "./map-zones.ts",
-    "./shard-config": "./shard-config.ts"
+    "./shard-config": "./shard-config.ts",
+    "./duel-config": "./duel-config.ts",
+    "./duel-playback": "./duel-playback.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -7,9 +7,9 @@ import { battles, players } from "../db/do-schema";
 import { createLivePlayer, type LivePlayer } from "./live-player";
 
 /**
- * Removes active battles whose participants no longer exist, clears dangling battle references (restoring
- * full HP), deletes idle players with no open socket, and returns the survivors as live players.
- * All writes happen in a single transaction.
+ * Removes active duels whose participants no longer exist, clears dangling duel references, deletes idle
+ * players with no open socket, and returns the survivors as live players. All writes happen in a single
+ * transaction. A duel that is still running (or overdue) keeps its row: the alarm settles it.
  */
 export function recoverRoomState(
   db: DrizzleSqliteDODatabase,
@@ -34,12 +34,10 @@ export function recoverRoomState(
 
     for (const p of playerRows) {
       let battleId = p.battleId;
-      let hp = p.hp;
 
       if (battleId && !validBattleIds.has(battleId)) {
         battleId = null;
-        hp = p.maxHp;
-        db.update(players).set({ battleId: null, hp }).where(eq(players.id, p.id)).run();
+        db.update(players).set({ battleId: null }).where(eq(players.id, p.id)).run();
       }
 
       if (!battleId && !openPlayerIds.has(p.id)) {
@@ -47,7 +45,7 @@ export function recoverRoomState(
         continue;
       }
 
-      live.set(p.id, createLivePlayer({ ...p, battleId, hp }, now));
+      live.set(p.id, createLivePlayer({ ...p, battleId }, now));
     }
   });
 
@@ -55,9 +53,9 @@ export function recoverRoomState(
 }
 
 /**
- * Ends a battle for the given participants in memory and in SQLite: clears the battle reference,
- * restores full HP, grants post-battle immunity and disarms them. Call inside the caller's
- * `transactionSync` so it commits together with the battle row deletion and any reward.
+ * Ends a battle for the given participants in memory and in SQLite: clears the battle reference, grants
+ * post-battle immunity and disarms them. Call inside the caller's `transactionSync` so it commits together
+ * with the battle row deletion and any reward.
  */
 export function resetParticipantsAfterBattle(
   db: DrizzleSqliteDODatabase,
@@ -66,12 +64,8 @@ export function resetParticipantsAfterBattle(
 ): void {
   for (const p of participants) {
     p.battleId = null;
-    p.hp = p.maxHp;
     p.battleCooldownUntil = cooldownUntil;
     p.zoneArmed = false;
-    db.update(players)
-      .set({ battleId: null, hp: p.maxHp, battleCooldownUntil: cooldownUntil })
-      .where(eq(players.id, p.id))
-      .run();
+    db.update(players).set({ battleId: null, battleCooldownUntil: cooldownUntil }).where(eq(players.id, p.id)).run();
   }
 }
