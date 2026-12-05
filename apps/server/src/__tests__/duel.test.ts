@@ -1,13 +1,16 @@
 /**
- * Unit tests for the one-on-one duel rules (`duel/rules.ts`): derived values, half-point damage, the
- * worked example from the spec, round order, the three-attack bonus and gear clamping. Randomness is
- * scripted or seeded, so every test is deterministic.
+ * Unit tests for the one-on-one duel rules (`duel/rules.ts`, combat rules revision 4): derived values,
+ * half-point damage, the worked example from the spec, round order, the armor-threshold attack bonus and
+ * gear clamping. Randomness is scripted or seeded, so every test is deterministic.
  */
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DUEL_CONFIG } from "../duel/config";
 import { cryptoRandom, seededRandom, type RandomSource } from "../duel/random";
 import {
   applyAttack,
+  attackBonus,
   attackTotal,
   clampGearBonus,
   createFighter,
@@ -59,7 +62,6 @@ const stats = (attack: number, defense: number, stamina: number, extra: Partial<
   attack,
   defense,
   stamina,
-  level: 1,
   weaponBonus: 0,
   armorBonus: 0,
   ...extra
@@ -70,57 +72,60 @@ describe("duel config", () => {
     expect(DUEL_CONFIG).toMatchObject({
       DICE_COUNT: 6,
       DICE_SIDES: 6,
-      STAT_ARRAY: [5, 4, 3],
+      STAT_ARRAYS: [
+        [5, 4, 3],
+        [4, 4, 4]
+      ],
       HP_BASE: 10,
-      HP_PER_STAMINA_L1: 3,
-      HP_PER_LEVEL: 6,
+      HP_PER_STAMINA: 3,
       DR_STAMINA_DIVISOR: 2,
       DR_OFFSET: 1,
-      WEAPON_MAX: 3,
-      ARMOR_MAX: 2,
-      LOW_ATTACK_BONUS_STAT: 3,
-      LOW_ATTACK_BONUS: 1
+      WEAPON_MAX: 7,
+      ARMOR_MAX: 5,
+      ATTACK_ROLL_BONUS: 1,
+      ARMOR_BONUS_THRESHOLD: 3
     });
+  });
+
+  test("has no level or three-attack bonus settings", () => {
+    const keys = Object.keys(DUEL_CONFIG).join(" ");
+    expect(keys).not.toMatch(/LEVEL|LOW_ATTACK|STAT_ARRAY\b|HP_PER_STAMINA_L1/);
   });
 });
 
 describe("stat arrays", () => {
-  test("there are six ways to assign 5, 4 and 3", () => {
-    const arrays = statArrays();
-    expect(arrays).toHaveLength(6);
-    expect(new Set(arrays.map((s) => `${s.attack}${s.defense}${s.stamina}`)).size).toBe(6);
-    for (const s of arrays) expect(isValidStatArray(s)).toBe(true);
+  test("there are seven builds: six ways to assign 5, 4 and 3, plus 4/4/4", () => {
+    const labels = statArrays().map((s) => `${s.attack}${s.defense}${s.stamina}`);
+    expect(labels).toEqual(["543", "534", "453", "435", "354", "345", "444"]);
+    for (const s of statArrays()) expect(isValidStatArray(s)).toBe(true);
   });
 
-  test("rejects repeated or wrong values", () => {
-    expect(isValidStatArray({ attack: 5, defense: 5, stamina: 3 })).toBe(false);
-    expect(isValidStatArray({ attack: 6, defense: 4, stamina: 3 })).toBe(false);
-    expect(() => createFighter("a", stats(5, 5, 3))).toThrow(RangeError);
-  });
-
-  test("rejects levels outside 1 to 10", () => {
-    expect(() => createFighter("a", stats(5, 4, 3, { level: 0 }))).toThrow(RangeError);
-    expect(() => createFighter("a", stats(5, 4, 3, { level: 11 }))).toThrow(RangeError);
-    expect(() => createFighter("a", stats(5, 4, 3, { level: 2.5 }))).toThrow(RangeError);
-    expect(createFighter("a", stats(5, 4, 3, { level: 10 })).stats.level).toBe(10);
+  test("only the two stat arrays are accepted", () => {
+    for (const [attack, defense, stamina] of [
+      [5, 5, 3], [6, 4, 3], [4, 4, 5], [3, 3, 3], [5, 5, 5], [4, 4, 3], [6, 3, 3], [5, 4, 4]
+    ]) {
+      expect(isValidStatArray({ attack, defense, stamina })).toBe(false);
+      expect(() => createFighter("a", stats(attack, defense, stamina))).toThrow(RangeError);
+    }
+    expect(createFighter("a", stats(4, 4, 4)).stats).toMatchObject({ attack: 4, defense: 4, stamina: 4 });
   });
 });
 
 describe("hit points", () => {
   test.each([
-    // stamina, level, maxHP
-    [3, 1, 19], [4, 1, 22], [5, 1, 25],
-    [3, 5, 43], [4, 5, 46], [5, 5, 49],
-    [3, 10, 73], [4, 10, 76], [5, 10, 79]
-  ])("stamina %i at level %i has %i HP", (stamina, level, hp) => {
-    expect(maxHp(stamina, level)).toBe(hp);
+    [3, 19],
+    [4, 22],
+    [5, 25]
+  ])("stamina %i has %i HP", (stamina, hp) => {
+    expect(maxHp(stamina)).toBe(hp);
   });
 
-  test("a new fighter starts at full HP, stored in half-points", () => {
-    const f = createFighter("a", stats(4, 5, 3, { level: 5 }));
-    expect(f.maxHpHalf).toBe(86);
-    expect(f.hpHalf).toBe(86);
-    expect(hpForDisplay(f.hpHalf)).toBe(43);
+  test("a new fighter starts at full HP, stored in half-points, whatever the gear", () => {
+    const f = createFighter("a", stats(4, 5, 3, { weaponBonus: 7, armorBonus: 5 }));
+    expect(f.maxHpHalf).toBe(38);
+    expect(f.hpHalf).toBe(38);
+    expect(hpForDisplay(f.hpHalf)).toBe(19);
+    expect(createFighter("b", stats(4, 4, 4)).maxHpHalf).toBe(44);
   });
 
   test("display converts half-points back and never shows below 0", () => {
@@ -166,34 +171,83 @@ describe("damage", () => {
     expect(damageHalf(10, 30, 1)).toBe(0);
   });
 
-  test("the worked example: 32 vs 26 against Stamina 3 deals 5.5 (11 half-points)", () => {
-    const attacker = createFighter("attacker", stats(5, 4, 3, { level: 3, weaponBonus: 3 }));
-    const defender = createFighter("defender", stats(5, 4, 3, { level: 3, armorBonus: 2 }));
-    expect(attackTotal(attacker.stats, 21)).toBe(32);
-    expect(defenseTotal(defender.stats, 20)).toBe(26);
+  test("the worked example: 34 vs 29 against Stamina 3 deals 4.5 (9 half-points)", () => {
+    // Attack 5, +7 weapon, rolls 21; the defender's +5 armor gives the attack +1.
+    const attacker = createFighter("attacker", stats(5, 4, 3, { weaponBonus: 7 }));
+    // Defense 4, +5 armor, Stamina 3 (DR 0.5), rolls 20.
+    const defender = createFighter("defender", stats(5, 4, 3, { armorBonus: 5 }));
+    expect(attackTotal(attacker.stats, defender.stats, 21)).toBe(34);
+    expect(defenseTotal(defender.stats, 20)).toBe(29);
 
     const before = defender.hpHalf;
     const hit = applyAttack(attacker, defender, { attackRoll: 21, defenseRoll: 20 });
-    expect(hit.attackTotal).toBe(32);
-    expect(hit.defenseTotal).toBe(26);
-    expect(hit.damageHalf).toBe(11);
-    expect(hit.damageHalf / 2).toBe(5.5);
-    expect(before - defender.hpHalf).toBe(11);
+    expect(hit.attackBonus).toBe(1);
+    expect(hit.attackTotal).toBe(34);
+    expect(hit.defenseTotal).toBe(29);
+    expect(hit.damageHalf).toBe(9);
+    expect(hit.damageHalf / 2).toBe(4.5);
+    expect(before - defender.hpHalf).toBe(9);
+  });
+});
+
+describe("armor-threshold attack bonus", () => {
+  test.each([0, 1, 2, 3, 4, 5])("against armor %i", (armor) => {
+    const expected = armor >= 3 ? 1 : 0;
+    for (const build of statArrays()) {
+      const attacker = stats(build.attack, build.defense, build.stamina, { weaponBonus: 4 });
+      const defender = stats(5, 4, 3, { armorBonus: armor });
+      expect(attackBonus(defender)).toBe(expected);
+      expect(attackTotal(attacker, defender, 20)).toBe(20 + build.attack + 4 + expected);
+    }
   });
 
-  test("level adds to attack but not to defense", () => {
-    const low = stats(5, 4, 3, { level: 1 });
-    const high = stats(5, 4, 3, { level: 9 });
-    expect(attackTotal(high, 20) - attackTotal(low, 20)).toBe(8);
-    expect(defenseTotal(high, 20)).toBe(defenseTotal(low, 20));
+  test("depends only on the defender's armor, never the attacker's", () => {
+    const defender = stats(4, 4, 4, { armorBonus: 2 });
+    for (let ownArmor = 0; ownArmor <= 5; ownArmor++) {
+      expect(attackTotal(stats(5, 4, 3, { armorBonus: ownArmor }), defender, 20)).toBe(25);
+    }
+  });
+
+  test("defense totals never get it", () => {
+    for (let armor = 0; armor <= 5; armor++) {
+      expect(defenseTotal(stats(5, 4, 3, { armorBonus: armor }), 20)).toBe(20 + 4 + armor);
+    }
+  });
+
+  test("each attack in a round uses its own defender's armor", () => {
+    const a = createFighter("a", stats(5, 4, 3, { armorBonus: 5 }));
+    const b = createFighter("b", stats(5, 4, 3, { armorBonus: 2 }));
+    const rng = scripted([COIN_FIRST, ...diceFor(20), ...diceFor(20), ...diceFor(20), ...diceFor(20)]);
+    const { result } = resolveRound(startDuel(a, b), rng);
+    const byAttacker = Object.fromEntries(result.attacks.map((x) => [x.attackerId, x]));
+    expect(byAttacker.a.attackBonus).toBe(0); // b has armor 2
+    expect(byAttacker.a.attackTotal).toBe(25);
+    expect(byAttacker.b.attackBonus).toBe(1); // a has armor 5
+    expect(byAttacker.b.attackTotal).toBe(26);
+  });
+
+  test("two fighters with Attack 3 get no bonus, and only the initiative coin is flipped", () => {
+    const a = createFighter("a", stats(3, 4, 5));
+    const b = createFighter("b", stats(3, 5, 4));
+    // A bonus coin would need one more draw and exhaust the script.
+    const rng = scripted([COIN_FIRST, ...diceFor(20), ...diceFor(20), ...diceFor(20), ...diceFor(20)]);
+    const { result } = resolveRound(startDuel(a, b), rng);
+    expect(result.attacks).toHaveLength(2);
+    expect(result.attacks.every((x) => x.attackBonus === 0 && x.attackTotal === 23)).toBe(true);
+    expect(rng.remaining()).toBe(0);
+    expect(result).not.toHaveProperty("bonusWinnerId");
   });
 });
 
 describe("equipment", () => {
-  test("weapon and armor bonuses are clamped to their maximums", () => {
-    const f = createFighter("a", stats(5, 4, 3, { weaponBonus: 7, armorBonus: 5 }));
-    expect(f.stats.weaponBonus).toBe(DUEL_CONFIG.WEAPON_MAX);
-    expect(f.stats.armorBonus).toBe(DUEL_CONFIG.ARMOR_MAX);
+  test("weapon is clamped to 0–7 and armor to 0–5", () => {
+    const max = createFighter("a", stats(5, 4, 3, { weaponBonus: 9, armorBonus: 8 }));
+    expect(max.stats.weaponBonus).toBe(7);
+    expect(max.stats.armorBonus).toBe(5);
+    const inRange = createFighter("a", stats(5, 4, 3, { weaponBonus: 7, armorBonus: 5 }));
+    expect(inRange.stats).toMatchObject({ weaponBonus: 7, armorBonus: 5 });
+    const min = createFighter("a", stats(5, 4, 3, { weaponBonus: -1, armorBonus: -3 }));
+    expect(min.stats).toMatchObject({ weaponBonus: 0, armorBonus: 0 });
   });
 
   test("bonuses below 0 or fractional become whole numbers in range", () => {
@@ -203,12 +257,19 @@ describe("equipment", () => {
     expect(clampGearBonus(Number.NaN, 3)).toBe(0);
     expect(clampGearBonus(3, 3)).toBe(3);
   });
+
+  test("a fighter keeps only stat and gear fields, so a stray level is dropped", () => {
+    const withLevel = { ...stats(5, 4, 3), level: 10 } as DuelStats;
+    const f = createFighter("a", withLevel);
+    expect(Object.keys(f.stats).sort()).toEqual(["armorBonus", "attack", "defense", "stamina", "weaponBonus"]);
+    expect(f.maxHpHalf).toBe(38);
+  });
 });
 
 describe("combat rounds", () => {
   test("a defender defeated by the first attack does not strike back", () => {
     // a goes first and hits for far more than b's 38 half-points; b's attack would need more draws.
-    const a = createFighter("a", stats(5, 4, 3, { weaponBonus: 3 }));
+    const a = createFighter("a", stats(5, 4, 3, { weaponBonus: 7 }));
     const b = createFighter("b", stats(4, 5, 3));
     const rng = scripted([COIN_FIRST, ...diceFor(36), ...diceFor(6)]);
 
@@ -245,8 +306,8 @@ describe("combat rounds", () => {
   });
 
   test("initiative is flipped again every round", () => {
-    const a = createFighter("a", stats(5, 4, 3, { level: 10, armorBonus: 2 }));
-    const b = createFighter("b", stats(5, 4, 3, { level: 10, armorBonus: 2 }));
+    const a = createFighter("a", stats(5, 4, 3, { weaponBonus: 7, armorBonus: 5 }));
+    const b = createFighter("b", stats(5, 4, 3, { weaponBonus: 7, armorBonus: 5 }));
     const rng = seededRandom(7);
     let aFirst = 0;
     let rounds = 0;
@@ -264,8 +325,8 @@ describe("combat rounds", () => {
     const rng = seededRandom(42);
     const arrays = statArrays();
     for (let i = 0; i < 500; i++) {
-      const a = createFighter("a", { ...arrays[i % 6], level: 1 + (i % 10), weaponBonus: 3, armorBonus: 2 });
-      const b = createFighter("b", { ...arrays[(i * 5) % 6], level: 1 + (i % 10), weaponBonus: 3, armorBonus: 2 });
+      const a = createFighter("a", { ...arrays[i % 7], weaponBonus: i % 8, armorBonus: (i * 3) % 6 });
+      const b = createFighter("b", { ...arrays[(i * 5) % 7], weaponBonus: (i * 5) % 8, armorBonus: i % 6 });
       const duel = runDuel(a, b, rng);
       const winner = duel.fighters.find((f) => f.id === duel.winnerId)!;
       const loser = duel.fighters.find((f) => f.id === duel.loserId)!;
@@ -277,8 +338,8 @@ describe("combat rounds", () => {
   });
 
   test("the same seed replays the same duel", () => {
-    const a = createFighter("a", stats(3, 4, 5, { level: 4 }));
-    const b = createFighter("b", stats(5, 3, 4, { level: 4 }));
+    const a = createFighter("a", stats(3, 4, 5, { weaponBonus: 2, armorBonus: 4 }));
+    const b = createFighter("b", stats(5, 3, 4, { weaponBonus: 6, armorBonus: 1 }));
     expect(runDuel(a, b, seededRandom(99)).log).toEqual(runDuel(a, b, seededRandom(99)).log);
   });
 
@@ -287,67 +348,6 @@ describe("combat rounds", () => {
     const a = createFighter("a", stats(5, 4, 3), config);
     const b = createFighter("b", stats(5, 4, 3), config);
     expect(() => runDuel(a, b, seededRandom(1), config)).toThrow(/did not finish within 50 rounds/);
-  });
-});
-
-describe("three-attack bonus", () => {
-  test("when both have Attack 3, the coin winner gets +1 on their attack and the other gets nothing", () => {
-    const a = createFighter("a", stats(3, 4, 5));
-    const b = createFighter("b", stats(3, 5, 4));
-    // initiative: a first; bonus coin: b wins; both attacks roll 20 vs 20.
-    const rng = scripted([COIN_FIRST, COIN_SECOND, ...diceFor(20), ...diceFor(20), ...diceFor(20), ...diceFor(20)]);
-
-    const { result } = resolveRound(startDuel(a, b), rng);
-    expect(result.bonusWinnerId).toBe("b");
-    const byAttacker = Object.fromEntries(result.attacks.map((x) => [x.attackerId, x]));
-    expect(byAttacker.a.attackBonus).toBe(0);
-    expect(byAttacker.b.attackBonus).toBe(1);
-    expect(byAttacker.a.attackTotal).toBe(20 + 3 + 1);
-    expect(byAttacker.b.attackTotal).toBe(20 + 3 + 1 + 1);
-  });
-
-  test("the bonus coin is independent of initiative: the first attacker can win it too", () => {
-    const a = createFighter("a", stats(3, 4, 5));
-    const b = createFighter("b", stats(3, 5, 4));
-    const rng = scripted([COIN_SECOND, COIN_SECOND, ...diceFor(20), ...diceFor(20), ...diceFor(20), ...diceFor(20)]);
-    const { result } = resolveRound(startDuel(a, b), rng);
-    expect(result.firstAttackerId).toBe("b");
-    expect(result.bonusWinnerId).toBe("b");
-  });
-
-  test("does not apply, and no coin is flipped, unless both Attack stats are 3", () => {
-    for (const [sa, sb] of [
-      [stats(3, 4, 5), stats(4, 3, 5)],
-      [stats(5, 4, 3), stats(5, 3, 4)],
-      [stats(4, 5, 3), stats(3, 5, 4)]
-    ]) {
-      // Only the initiative coin and the dice: a bonus coin would exhaust the script and throw.
-      const rng = scripted([COIN_FIRST, ...diceFor(20), ...diceFor(20), ...diceFor(20), ...diceFor(20)]);
-      const { result } = resolveRound(startDuel(createFighter("a", sa), createFighter("b", sb)), rng);
-      expect(result.bonusWinnerId).toBeNull();
-      expect(result.attacks.every((x) => x.attackBonus === 0)).toBe(true);
-      expect(rng.remaining()).toBe(0);
-    }
-  });
-
-  test("over many rounds, exactly one fighter gets the bonus each round, about half the time each", () => {
-    const a = createFighter("a", stats(3, 4, 5, { level: 10, weaponBonus: 3, armorBonus: 2 }));
-    const b = createFighter("b", stats(3, 5, 4, { level: 10, weaponBonus: 3, armorBonus: 2 }));
-    const rng = seededRandom(3);
-    let aWins = 0;
-    let rounds = 0;
-    for (let i = 0; i < 1000; i++) {
-      for (const round of runDuel(a, b, rng).log) {
-        rounds++;
-        if (round.bonusWinnerId === "a") aWins++;
-        const boosted = round.attacks.filter((x) => x.attackBonus > 0);
-        // Exactly one attack is boosted, unless the bonus winner was defeated before attacking.
-        expect(boosted.length).toBeLessThanOrEqual(1);
-        if (round.attacks.length === 2) expect(boosted.map((x) => x.attackerId)).toEqual([round.bonusWinnerId!]);
-      }
-    }
-    expect(aWins / rounds).toBeGreaterThan(0.47);
-    expect(aWins / rounds).toBeLessThan(0.53);
   });
 });
 
@@ -371,5 +371,19 @@ describe("random sources", () => {
     const rng = seededRandom(11);
     for (let i = 0; i < 60_000; i++) counts[rng.nextInt(6)]++;
     for (const c of counts) expect(Math.abs(c - 10_000)).toBeLessThan(400);
+  });
+});
+
+describe("no levels", () => {
+  test("no duel code reads a level", () => {
+    const dirs = [join(import.meta.dir, "../duel"), join(import.meta.dir, "../../scripts")];
+    for (const dir of dirs) {
+      for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
+        const code = readFileSync(join(dir, file), "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "") // block comments
+          .replace(/\/\/.*$/gm, ""); // line comments
+        expect({ file, readsLevel: /\blevel\b/i.test(code) }).toEqual({ file, readsLevel: false });
+      }
+    }
   });
 });

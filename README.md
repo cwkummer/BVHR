@@ -194,17 +194,17 @@ CI (`.github/workflows/ci.yml`) runs the typecheck, unit tests and integration t
 ### Duel balance
 
 The new duel rules in `apps/server/src/duel/` (see below) have two balance checks. They compare every
-pairing of the six stat arrays at levels 1 to 10, at max gear, with the targets in
-`apps/server/scripts/duel-targets.ts`:
+pairing of the seven builds (5/4/3 in any order, or 4/4/4) at full gear (+7 weapon, +5 armor) with the
+targets in `apps/server/scripts/duel-targets.ts`:
 
 | Command | What it does | Time |
 |---|---|---|
-| `bun run balance:duel:exact` | Exact probabilities, no sampling noise. Use this while tuning. | seconds |
-| `bun run balance:duel` | Simulates 3,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`) | about 25 seconds |
+| `bun run balance:duel:exact` | Exact probabilities, no sampling noise, plus the spec's gear-gap and weapon − armor tables. Use this while tuning. | under a second |
+| `bun run balance:duel` | Simulates 10,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`) | under 10 seconds |
 
 Both exit with code 1 if a metric misses its target. Each has its own bands in `duel-targets.ts`: the exact
-check is strict (close to the combat spec, which lists slightly tighter field win rates than the current
-rules produce), and the simulation's bands are wider so sampling noise does not fail a correct engine.
+check is strict (close to the combat spec's figures, which it reproduces), and the simulation's bands are
+wider so sampling noise does not fail a correct engine.
 
 ---
 
@@ -268,8 +268,9 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
   every join.
 - **Duel rules not wired in:** `apps/server/src/duel/` implements the Attack/Defense/Stamina duel rules
-  (all tunable numbers in `duel/config.ts`), with tests and balance checks, but battles in the game still use
-  the older ATTACK/HEAL/FLEE turns in `combat.ts` and `room/turns.ts`.
+  (revision 4: no levels, weapon 0–7, armor 0–5; all tunable numbers in `duel/config.ts`), with tests and
+  balance checks, but battles in the game still use the older ATTACK/HEAL/FLEE turns in `combat.ts` and
+  `room/turns.ts`, and the `users` table still has the older `level` column.
 - **Client tests:** the client has no automated tests yet.
 - **Shard counts:** matchmaking uses a short per-isolate cache of shard counts. A per-region allocator would be
   more accurate under heavy load.
