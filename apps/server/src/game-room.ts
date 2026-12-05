@@ -41,7 +41,7 @@ import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery"
 import { RewardOutbox } from "./room/reward-outbox";
 import { toHpPercent, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
-import { resolveTurn, timeoutAction } from "./room/turns";
+import { resolveTurn } from "./room/turns";
 
 const ENCOUNTER_RETRY_MS = 2_000;
 const MOVEMENT_TICK_MS = 50;
@@ -734,8 +734,8 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Durable Object alarm handler: resolves expired active battle turn deadlines (auto-attacking
-   * or forfeiting disconnected/repeat-AFK players), retries due rewards, prunes disconnected players,
+   * Durable Object alarm handler: resolves expired active battle turn deadlines (an automatic attack for
+   * the player who did not act, however many turns they have missed), retries due rewards, prunes disconnected players,
    * starts any encounter that became possible, and schedules the next alarm.
    */
   async alarm() {
@@ -760,9 +760,7 @@ export class GameRoom extends DurableObject<Env> {
 
           if (afkPlayer) {
             if (current.activeTurnPlayerId !== afkPlayer.id) return;
-            const prevTimeouts = current.player1Id === afkPlayer.id ? current.p1Timeouts : current.p2Timeouts;
-            const action = timeoutAction(prevTimeouts, this.hub.hasOpenSocket(afkPlayer.id));
-            await this.resolveTurnLocked(afkPlayer.id, action, true);
+            await this.resolveTurnLocked(afkPlayer.id, "ATTACK", true);
           } else {
             this.endBattleForMissingPlayer(current);
           }

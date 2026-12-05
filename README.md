@@ -54,8 +54,8 @@ The room is the authoritative game server for one shard.
   and map geometry live in `shared/map-zones.ts`, so the client predicts movement with the same code the server
   uses.
 - **Battles.** Two unengaged players inside the same building start a battle. Turns are `ATTACK`, `HEAL` or
-  `FLEE`, with a 10-second turn timer. A missed turn becomes an automatic attack, and a player who misses two turns in a
-  row while disconnected forfeits. The winner earns
+  `FLEE`, with a 10-second turn timer. A missed turn always becomes an automatic attack. No one forfeits for being
+  idle or disconnected, so a battle ends only when someone's HP reaches zero or they flee. The winner earns
   50 XP and 25 gold, and both players get 3 seconds of immunity afterwards.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
   (`room/recovery.ts`).
