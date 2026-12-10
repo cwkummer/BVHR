@@ -179,6 +179,9 @@ export default function App() {
   const session = joined?.status === "match" ? joined : null;
   const [joinError, setJoinError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  // The build chosen for the game being queued for, and whether the player is picking a different one.
+  const [chosenBuild, setChosenBuild] = useState<CoreStats | null>(null);
+  const [changingBuild, setChangingBuild] = useState(false);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
   // Monotonic epoch counter used to ignore async join completions from superseded/expired sessions.
   const joinEpochRef = useRef(0);
@@ -197,6 +200,7 @@ export default function App() {
     sessionStorage.removeItem("rpg_auth");
     setAuth(null);
     setJoined(null);
+    setChosenBuild(null);
   }, []);
 
   /**
@@ -400,6 +404,11 @@ export default function App() {
     };
   }, [signedIn, authedRequest]);
 
+  // The build picker only belongs to the lobby: leave it behind once the player is anywhere else.
+  useEffect(() => {
+    if (joined?.status !== "lobby") setChangingBuild(false);
+  }, [joined?.status]);
+
   // Shares a single in-flight /api/join promise across retry effects and shard failovers.
   const inFlightJoinRef = useRef<Promise<JoinState> | null>(null);
 
@@ -453,10 +462,27 @@ export default function App() {
       const next = await requestJoin(stats);
       if (joinEpochRef.current !== epoch) return;
       setJoinError(null);
+      setChosenBuild(stats);
+      setChangingBuild(false);
       setJoined(next);
     },
     [requestJoin]
   );
+
+  /**
+   * "Leave queue": takes the player out of the lobby, then asks `/api/join` where they belong, which is the build
+   * choice (or their match, if one was made for them just before). Rejects with a readable message.
+   */
+  const leaveQueue = useCallback(async () => {
+    const res = await authedRequest((token) => createApiClient(token).api.lobby.leave.$post());
+    // 409: a match was already made for this player; asking `/api/join` again leads to it.
+    if (!res.ok && res.status !== 409) throw new Error(await readApiError(res, "Could not leave the queue"));
+    joinEpochRef.current += 1;
+    setChangingBuild(false);
+    setChosenBuild(null);
+    setJoined(null);
+    setRetryNonce((n) => n + 1);
+  }, [authedRequest]);
 
   // While waiting in the lobby, ask again every second: that keeps the player in the queue (the server drops a
   // player it has not heard from for 3 s) and finds the match as soon as it has started.
@@ -590,7 +616,27 @@ export default function App() {
 
   // Waiting in the lobby queue for enough players.
   if (joined?.status === "lobby") {
-    return <LobbyScreen lobby={joined.lobby} receivedAt={joined.receivedAt} onSignOut={signOut} />;
+    // Changing the build keeps the player queued (the lobby is still being polled behind this screen).
+    if (changingBuild) {
+      return (
+        <StatChoiceScreen
+          onChoose={chooseStats}
+          onSignOut={signOut}
+          onCancel={() => setChangingBuild(false)}
+          current={chosenBuild}
+        />
+      );
+    }
+    return (
+      <LobbyScreen
+        lobby={joined.lobby}
+        receivedAt={joined.receivedAt}
+        onSignOut={signOut}
+        build={chosenBuild}
+        onChangeBuild={() => setChangingBuild(true)}
+        onLeave={leaveQueue}
+      />
+    );
   }
 
   // Waiting for /api/join to answer.

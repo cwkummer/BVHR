@@ -82,6 +82,19 @@ export class Lobby extends DurableObject<Env> {
     });
   }
 
+  /**
+   * Takes the player out of the queue (the countdown is cancelled if too few are left). Does nothing if they are
+   * not queued.
+   */
+  leave(region: Continent, userId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const state = await this.load(region);
+      const before = state.queue.length;
+      state.queue = state.queue.filter((e) => e.userId !== userId);
+      if (state.queue.length !== before) await this.advance(state, Date.now());
+    });
+  }
+
   async alarm(): Promise<void> {
     await this.exclusive(async () => {
       const state = await this.load("na");

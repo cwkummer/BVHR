@@ -61,6 +61,8 @@ describe("the lobby", () => {
     for (const id of [a, b, a]) {
       expect((await post(server, "/api/join", id)).json).toMatchObject({ status: "match", roomId: ma.roomId });
     }
+    // Once a match has been made for a player they can no longer leave the queue: they must play it.
+    expect((await post(server, "/api/lobby/leave", a)).status).toBe(409);
   }, 30_000);
 
   test("a full queue starts at once instead of waiting out the countdown", async () => {
@@ -118,6 +120,22 @@ describe("the lobby", () => {
     expect((await post(server, "/api/join", p, { attack: 3, defense: 5, stamina: 4 })).json.status).toBe("lobby");
     expect((await post(server, "/api/join", p)).json.status).toBe("lobby");
     expect((await lobbyOf(q)).queued).toBe(2);
+  }, 30_000);
+
+  test("leaving the queue removes the player and cancels the countdown; they choose stats again to rejoin", async () => {
+    const [p, q] = fresh(2);
+    await lobbyOf(p);
+    expect((await lobbyOf(q)).startsAt).not.toBeNull(); // two players: the countdown has started
+
+    expect((await post(server, "/api/lobby/leave", q)).status).toBe(200);
+    const left = await lobbyOf(p);
+    expect(left.queued).toBe(1);
+    expect(left.startsAt).toBeNull(); // too few players: the countdown is cancelled
+    expect((await post(server, "/api/join", q)).json).toEqual({ status: "choose_stats" }); // no longer queued
+
+    // Leaving when not queued is harmless.
+    expect((await post(server, "/api/lobby/leave", q)).status).toBe(200);
+    expect((await post(server, "/api/lobby/leave", p)).status).toBe(200); // tidy up: p leaves too
   }, 30_000);
 
   test("leaving a match when not in one is harmless", async () => {

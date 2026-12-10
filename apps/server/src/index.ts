@@ -209,6 +209,26 @@ const app = baseApp
     if (!status) return c.json({ status: "choose_stats" as const }, 200);
     return c.json({ status: "lobby" as const, lobby: status }, 200);
   })
+  // "Leave queue": takes the player out of their region's lobby queue. They are then asked to choose stats again the
+  // next time they ask `/api/join`. 409 if a match has already been made for them (they must play it).
+  .post("/api/lobby/leave", async (c) => {
+    const auth = await authenticate(c);
+    if (!auth) return c.json({ error: "Invalid or expired session token" }, 401);
+    const { userId } = auth;
+    if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `lobby-leave:${userId}`))) {
+      return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
+    }
+
+    const d1 = drizzle(c.env.DB);
+    const [user] = await d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId));
+    if (!user) return c.json({ error: "Player not found" }, 404);
+    if (user.matchId) return c.json({ error: "Your match has already started" }, 409);
+
+    const continent = resolveContinent(c.req.raw.cf?.continent);
+    const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
+    await lobby.leave(continent, userId);
+    return c.json({ ok: true as const }, 200);
+  })
   // "Back to lobby": releases the player from a match they are out of (eliminated, or the match has ended).
   .post("/api/match/leave", async (c) => {
     const auth = await authenticate(c);

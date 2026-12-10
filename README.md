@@ -43,7 +43,8 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    - **a match** (with a **20-second WebSocket ticket bound to that match**) if the player is assigned to one;
    - **the results** of a match that has ended, until the player chooses "Back to lobby" (`/api/match/leave`);
    - **`choose_stats`** if the player is in neither: they pick their stats for the game (below) and join the lobby
-     by sending them with `/api/join`, which queues them in their continent's lobby (`na`, `eu`, `as`, `oc`, `sa`, `af`);
+     by sending them with `/api/join`, which queues them in their continent's lobby (`na`, `eu`, `as`, `oc`, `sa`, `af`). While
+     queued they can pick a different build (send new stats with `/api/join`) or leave the queue (`/api/lobby/leave`);
    - **the lobby** while they are queued (polls carry no stats).
 3. **Lobby.** Once `minPlayers` (2) are queued, a countdown of `startWaitSeconds` (15) starts; when it ends, or
    `maxPlayers` (20) are queued, the first `maxPlayers` queued players become a match. The lobby creates the match's
@@ -123,6 +124,7 @@ New accounts are named after their Google name, or `Hero-<8 hex>` when Google gi
 | `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute). |
 | `GET /api/me` | session JWT | The player's public profile |
 | `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
+| `POST /api/lobby/leave` | session JWT | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user. |
 | `POST /api/match/leave` | session JWT | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing) |
 | `GET /ws/:matchId` | ticket | WebSocket upgrade, forwarded to the match's room (roster members only) |
 
