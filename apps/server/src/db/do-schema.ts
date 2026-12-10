@@ -6,6 +6,7 @@
  *  - `battles`: active duels, played round by round: each row holds the fighters, the rounds resolved so far, the
  *    current round's deadline and what each player has chosen for it.
  */
+import { sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { BATTLE_STATUSES } from "shared/protocol";
 import { MATCH_STATUSES } from "./d1-schema";
@@ -29,36 +30,48 @@ export const matchState = sqliteTable("match_state", {
  * The fixed roster. `place` is null while the player is alive; a duel loser is given the number of players
  * who were alive when they lost, and the last one standing is given 1.
  */
-export const roster = sqliteTable("roster", {
-  playerId: text("player_id").primaryKey(),
-  username: text("username").notNull(),
-  // The stats this player chose for this game (their gear is the account's, read when the match was created).
-  attack: integer("attack").notNull().default(0),
-  defense: integer("defense").notNull().default(0),
-  stamina: integer("stamina").notNull().default(0),
-  weaponBonus: integer("weapon_bonus").notNull().default(0),
-  armorBonus: integer("armor_bonus").notNull().default(0),
-  place: integer("place"),
-  eliminatedAt: integer("eliminated_at"),
-  // When the player went away (epoch ms): from the start of the match until they first connect, and from the moment
-  // their last connection ends; null while they are connected. A player away too long forfeits (see `room/forfeit.ts`).
-  absentSince: integer("absent_since"),
-  // Whether the player has ever connected to this match (a no-show forfeits sooner than a player who dropped).
-  hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false),
-  // Where the player is: the building they are in (or the one their current trip left from), and when they entered it
-  // (epoch ms; the start of the match for a starting building), which orders the players waiting there.
-  buildingId: integer("building_id").notNull().default(0),
-  arrivedAt: integer("arrived_at").notNull().default(0),
-  // The current trip: its destination (null while the player is inside a building). The departure and arrival times
-  // stay as the last trip's, which breaks ties between players who arrive together.
-  travelTo: integer("travel_to"),
-  departedAt: integer("departed_at").notNull().default(0),
-  arrivesAt: integer("arrives_at").notNull().default(0),
-  // Hit points in half-points: they start at the maximum and carry from duel to duel (they never regenerate).
-  hpHalf: integer("hp_half").notNull().default(0),
-  // The duel the player is in, if any.
-  battleId: text("battle_id"),
-});
+export const roster = sqliteTable(
+  "roster",
+  {
+    playerId: text("player_id").primaryKey(),
+    username: text("username").notNull(),
+    // The stats this player chose for this game (their gear is the account's, read when the match was created).
+    attack: integer("attack").notNull().default(0),
+    defense: integer("defense").notNull().default(0),
+    stamina: integer("stamina").notNull().default(0),
+    weaponBonus: integer("weapon_bonus").notNull().default(0),
+    armorBonus: integer("armor_bonus").notNull().default(0),
+    place: integer("place"),
+    eliminatedAt: integer("eliminated_at"),
+    // When the player went away (epoch ms): from the start of the match until they first connect, and from the moment
+    // their last connection ends; null while they are connected. A player away too long forfeits (see `room/forfeit.ts`).
+    absentSince: integer("absent_since"),
+    // Whether the player has ever connected to this match (a no-show forfeits sooner than a player who dropped).
+    hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false),
+    // Where the player is: the building they are in (or the one their current trip left from), and when they entered it
+    // (epoch ms; the start of the match for a starting building), which orders the players waiting there.
+    buildingId: integer("building_id").notNull().default(0),
+    arrivedAt: integer("arrived_at").notNull().default(0),
+    // The current trip: its destination (null while the player is inside a building). The departure and arrival times
+    // stay as the last trip's, which breaks ties between players who arrive together.
+    travelTo: integer("travel_to"),
+    departedAt: integer("departed_at").notNull().default(0),
+    arrivesAt: integer("arrives_at").notNull().default(0),
+    // Hit points in half-points: they start at the maximum and carry from duel to duel (they never regenerate).
+    hpHalf: integer("hp_half").notNull().default(0),
+    // The duel the player is in, if any.
+    battleId: text("battle_id"),
+  },
+  // Partial indexes, so that the questions the room asks all the time read only the rows they are about and not the
+  // whole roster: who is on a trip (and when each arrives), who is away from the match, and who is waiting where.
+  (table) => [
+    index("idx_roster_trips").on(table.arrivesAt).where(sql`${table.place} IS NULL AND ${table.travelTo} IS NOT NULL`),
+    index("idx_roster_absent")
+      .on(table.absentSince)
+      .where(sql`${table.place} IS NULL AND ${table.absentSince} IS NOT NULL`),
+    index("idx_roster_waiting").on(table.buildingId).where(sql`${table.place} IS NULL AND ${table.travelTo} IS NULL`),
+  ],
+);
 
 export const battles = sqliteTable(
   "battles",

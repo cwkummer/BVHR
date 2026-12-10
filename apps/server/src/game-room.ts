@@ -26,7 +26,7 @@
  *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
-import { and, asc, count, eq, isNotNull, isNull, lte, min } from "drizzle-orm";
+import { and, count, eq, isNull, lte, min } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { type BuildingMap, buildingMapFor, FLEE_STEPS, isBuildingId, stepsBetween } from "shared/building-map";
@@ -66,6 +66,15 @@ import { dueForfeits, type ForfeitTimes, nextForfeitDeadline } from "./room/forf
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
 import { type Occupant, pairWaitingPlayers } from "./room/pairing";
+import {
+  absentPlayers,
+  dueArrivals,
+  insideAnyBuilding,
+  insideBuildings,
+  nextArrival,
+  playerRow,
+  travellers,
+} from "./room/queries";
 import { MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, type TokenBucket, tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState } from "./room/recovery";
 import { toBattleState, toSelfState, toTrip } from "./room/snapshots";
@@ -107,6 +116,13 @@ export class GameRoom extends DurableObject<Env> {
   private wiped = false;
   // What this room has done, logged as the match ends when `MATCH_STATS=1` (see `match-stats.ts`).
   private readonly stats = new RoomStats();
+  // The roster's size and how many are still alive (see `rosterCounts`); null until counted, and again after an elimination.
+  private cachedTotal: number | null = null;
+  private cachedAlive: number | null = null;
+  // The buildings where a duel may now start because someone arrived or a duel ended there; and whether to look in every
+  // building (once after the room starts, since it may have been stopped between an event and its duels).
+  private readonly dirtyBuildings = new Set<number>();
+  private checkAllBuildings = true;
   // Where duel dice, initiative, starting buildings and flee destinations come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
@@ -240,13 +256,14 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private rosterRow(playerId: string): RosterRow | undefined {
-    return this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    return playerRow(this.db, playerId).get();
   }
 
   private rosterCounts(): { alive: number; total: number } {
-    const all = this.db.select({ n: count() }).from(roster).get()?.n ?? 0;
-    const alive = this.db.select({ n: count() }).from(roster).where(isNull(roster.place)).get()?.n ?? 0;
-    return { alive, total: all };
+    // The roster is fixed and only an elimination changes who is alive, so both numbers are kept until one does.
+    this.cachedTotal ??= this.db.select({ n: count() }).from(roster).get()?.n ?? 0;
+    this.cachedAlive ??= this.db.select({ n: count() }).from(roster).where(isNull(roster.place)).get()?.n ?? 0;
+    return { alive: this.cachedAlive, total: this.cachedTotal };
   }
 
   /** The match's map: four buildings per rostered player. */
@@ -300,11 +317,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /** Everyone who is travelling right now: the only thing about other players that is public. */
   private currentTrips(): Trip[] {
-    const rows = this.db
-      .select()
-      .from(roster)
-      .where(and(isNull(roster.place), isNotNull(roster.travelTo)))
-      .all();
+    const rows = travellers(this.db).all();
     return rows.map(toTrip).filter((t): t is Trip => t !== null);
   }
 
@@ -355,7 +368,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private forfeitAbsentPlayers(now: number): void {
     const times = this.forfeitTimes();
-    const rows = this.db.select().from(roster).all();
+    const rows = absentPlayers(this.db).all();
     const inDuel = this.duelistIds(rows);
     const due = dueForfeits(rows, (id) => inDuel.has(id), now, times);
     for (const id of due) {
@@ -506,12 +519,7 @@ export class GameRoom extends DurableObject<Env> {
    * building (and queued there by arrival time), and any duel that arrival makes possible starts at once.
    */
   private completeArrivals(now: number): void {
-    const due = this.db
-      .select()
-      .from(roster)
-      .where(and(isNull(roster.place), isNotNull(roster.travelTo), lte(roster.arrivesAt, now)))
-      .orderBy(asc(roster.arrivesAt), asc(roster.playerId))
-      .all();
+    const due = dueArrivals(this.db, now).all();
     for (const p of due) {
       this.db
         .update(roster)
@@ -519,6 +527,7 @@ export class GameRoom extends DurableObject<Env> {
         .where(eq(roster.playerId, p.playerId))
         .run();
       this.sendSelf(p.playerId);
+      this.dirtyBuildings.add(p.travelTo!);
       this.startDueDuels(now);
     }
   }
@@ -532,22 +541,31 @@ export class GameRoom extends DurableObject<Env> {
    * arrival (see `room/pairing.ts`). A player who is not connected can be fought too.
    */
   private startDueDuels(now: number): void {
+    if (!this.checkAllBuildings && this.dirtyBuildings.size === 0) return;
     // No new duel once the time limit has passed: each one would hold the match open past its limit (it only ends
     // when no duel is running), and could knock players out after time is up.
     const match = this.getMatch();
     if (match?.status !== "ACTIVE" || now >= match.endsAt) return;
-    const occupants: Occupant[] = this.db
-      .select()
-      .from(roster)
-      .where(and(isNull(roster.place), isNull(roster.travelTo)))
-      .all()
-      .map((r) => ({
-        id: r.playerId,
-        buildingId: r.buildingId,
-        arrivedAt: r.arrivedAt,
-        departedAt: r.departedAt,
-        inDuel: r.battleId !== null,
-      }));
+    // Only buildings where something has happened since the last look can hold a new duel.
+    let inside: RosterRow[];
+    if (this.checkAllBuildings) {
+      this.checkAllBuildings = false;
+      this.dirtyBuildings.clear();
+      inside = insideAnyBuilding(this.db).all();
+    } else if (this.dirtyBuildings.size > 0) {
+      const buildingIds = [...this.dirtyBuildings];
+      this.dirtyBuildings.clear();
+      inside = insideBuildings(this.db, buildingIds).all();
+    } else {
+      return;
+    }
+    const occupants: Occupant[] = inside.map((r) => ({
+      id: r.playerId,
+      buildingId: r.buildingId,
+      arrivedAt: r.arrivedAt,
+      departedAt: r.departedAt,
+      inDuel: r.battleId !== null,
+    }));
     for (const { buildingId, first, second } of pairWaitingPlayers(occupants)) {
       const a = this.duelist(first.id);
       const b = this.duelist(second.id);
@@ -681,6 +699,7 @@ export class GameRoom extends DurableObject<Env> {
     // neighbouring building and, if someone was defeated, eliminate them (which ends the match if one player is
     // left), all in one transaction.
     const outcomeKind: BattleOutcome = resolved.defeatedId ? "defeat" : "fled";
+    this.dirtyBuildings.add(battle.buildingId); // whoever is still waiting there may fight now
     const outcome: { elimination?: { place: number; results: MatchResults | null }; trips: Trip[] } = { trips: [] };
     this.ctx.storage.transactionSync(() => {
       this.db.delete(battles).where(eq(battles.id, battle.id)).run();
@@ -749,6 +768,7 @@ export class GameRoom extends DurableObject<Env> {
       .set({ place: alive, eliminatedAt: now, battleId: null, travelTo: null })
       .where(eq(roster.playerId, loserId))
       .run();
+    this.cachedAlive = null;
     const results = alive - 1 <= 1 ? this.finishMatchInTx("last_standing", now) : null;
     return { place: alive, results };
   }
@@ -760,6 +780,7 @@ export class GameRoom extends DurableObject<Env> {
   private finishMatchInTx(endedBy: MatchResults["endedBy"], now: number): MatchResults {
     const match = this.getMatch()!;
     this.db.update(roster).set({ place: 1, eliminatedAt: now, travelTo: null }).where(isNull(roster.place)).run();
+    this.cachedAlive = null;
     const rows = this.db.select().from(roster).all();
     const placements = rows
       .map((r) => ({ playerId: r.playerId, username: r.username, place: r.place ?? 1 }))
@@ -861,15 +882,11 @@ export class GameRoom extends DurableObject<Env> {
       .from(battles)
       .where(eq(battles.status, "ACTIVE"))
       .get();
-    const arrivalRow = this.db
-      .select({ next: min(roster.arrivesAt) })
-      .from(roster)
-      .where(and(isNull(roster.place), isNotNull(roster.travelTo)))
-      .get();
+    const arrivalRow = nextArrival(this.db).get();
 
     const match = this.getMatch();
     const finished = match?.status === "FINISHED";
-    const rows = finished ? [] : this.db.select().from(roster).all();
+    const rows = finished ? [] : absentPlayers(this.db).all();
     const inDuel = this.duelistIds(rows);
     await this.alarms.schedule(
       earliestTime([

@@ -1,0 +1,3 @@
+CREATE INDEX `idx_roster_trips` ON `roster` (`arrives_at`) WHERE "roster"."place" IS NULL AND "roster"."travel_to" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX `idx_roster_absent` ON `roster` (`absent_since`) WHERE "roster"."place" IS NULL AND "roster"."absent_since" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX `idx_roster_waiting` ON `roster` (`building_id`) WHERE "roster"."place" IS NULL AND "roster"."travel_to" IS NULL;

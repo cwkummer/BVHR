@@ -228,6 +228,26 @@ type Internals = {
   rosterRow(id: string): object | undefined;
   requestTravel(entry: object, to: unknown, now: number): Promise<void>;
   startDueDuels(now: number): void;
+  checkAllBuildings: boolean;
+  dirtyBuildings: Set<number>;
+};
+
+/** Makes the room trust only the buildings it has been told about, as it does after its first look. */
+const onlyWhereChanged = (stub: DurableObjectStub<GameRoom>) =>
+  runInDurableObject(stub, (room) => {
+    const internals = room as unknown as Internals;
+    internals.checkAllBuildings = false;
+    internals.dirtyBuildings.clear();
+  });
+
+/**
+ * Asks the room to look for duels in every building, as it does once after it starts. The tests move players with SQL,
+ * which the room cannot see, so it has no reason to look anywhere in particular.
+ */
+const startDuels = (room: unknown) => {
+  const internals = room as Internals;
+  internals.checkAllBuildings = true;
+  internals.startDueDuels(Date.now());
 };
 
 type Placed = {
@@ -303,7 +323,7 @@ describe("recovery of duel references", () => {
     const { stub } = await newMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     expect((await whereabouts(stub)).battles).toBe(1);
     await runInDurableObject(stub, (_room, state) => {
       state.storage.sql.exec("UPDATE roster SET place = 3 WHERE player_id = 'a'");
@@ -318,7 +338,7 @@ describe("recovery of duel references", () => {
     const { stub } = await newMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     await evictDurableObject(stub);
     const after = await whereabouts(stub);
     expect(after.battles).toBe(1);
@@ -397,7 +417,7 @@ describe("trips", () => {
     const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     await travel(stub, "a", 6);
     expect((await whereabouts(stub)).players.find((p) => p.id === "a")).toMatchObject({ building: 5, travelTo: null });
   });
@@ -420,7 +440,7 @@ describe("starting duels", () => {
     clock.advance(30_000);
     await putIn(stub, "a", 5, Date.now() - 100);
     await putIn(stub, "b", 5);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     const after = await whereabouts(stub);
     expect(after.battles).toBe(1);
     expect(after.players.map((p) => p.battleId !== null)).toEqual([true, true, false]);
@@ -431,6 +451,7 @@ describe("starting duels", () => {
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 4);
     await travel(stub, "b", 5);
+    await onlyWhereChanged(stub);
     expect((await whereabouts(stub)).battles).toBe(0); // on the way: no fight in transit
     clock.advance(5_000);
     await runDurableObjectAlarm(stub);
@@ -439,12 +460,31 @@ describe("starting duels", () => {
     expect(after.players.filter((p) => p.battleId !== null).map((p) => p.id)).toEqual(["a", "b"]);
   });
 
+  test("when a duel ends, someone waiting in that building fights the player who stayed", async () => {
+    const { stub } = await parkedMatch(120);
+    await putIn(stub, "a", 5);
+    await putIn(stub, "b", 5);
+    await putIn(stub, "c", 5, Date.now() + 1);
+    await runInDurableObject(stub, (room) => startDuels(room));
+    await runInDurableObject(stub, (_room, state) => {
+      state.storage.sql.exec("UPDATE battles SET action1 = 'FLEE', action2 = NULL");
+    });
+    await onlyWhereChanged(stub);
+    clock.advance(120_000);
+    await runDurableObjectAlarm(stub);
+    const after = await whereabouts(stub);
+    const fighting = after.players.filter((p) => p.battleId !== null).map((p) => p.id);
+    expect(after.battles).toBe(1);
+    expect(fighting).toHaveLength(2);
+    expect(fighting).toContain("c");
+  });
+
   test("a third player arriving at a building with a duel waits inside", async () => {
     const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
     await putIn(stub, "c", 4);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     await travel(stub, "c", 5);
     clock.advance(5_000);
     await runDurableObjectAlarm(stub);
@@ -458,7 +498,7 @@ describe("starting duels", () => {
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 6);
     await putIn(stub, "c", 7);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     expect((await whereabouts(stub)).battles).toBe(0);
   });
 
@@ -467,7 +507,7 @@ describe("starting duels", () => {
     clock.advance(61_000);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     expect((await whereabouts(stub)).battles).toBe(0);
   });
 
@@ -476,7 +516,7 @@ describe("starting duels", () => {
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
     // Nobody is connected to this room, as in a real match where both have lost their connection.
-    await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
+    await runInDurableObject(stub, (room) => startDuels(room));
     expect((await whereabouts(stub)).battles).toBe(1);
     expect((await whereabouts(stub)).players.map((p) => p.building)).toContain(5);
   });

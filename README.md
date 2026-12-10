@@ -314,8 +314,8 @@ players were told, that no request fails and that polls stay fast (`LOAD_MAX_P95
 not-full queue waits). `test:load:crowd` is the same test with 1000 players arriving over 5 seconds. The match test also turns on `MATCH_STATS=1` (off by default, usable in any environment): each room then logs one
 `[match-stats]` line as it ends (messages sent and received, Durable Object storage rows read and written, trips, duels and
 rounds) and every D1 statement logs a `[d1] read` or `[d1] write` line, and the report shows the per-game averages. In a
-50-match run on one machine a 20-player game averaged about 2,900 messages sent to players, 350 received, 29,000 Durable
-Object rows read, 930 rows written and 107 D1 reads and 42 D1 writes; the bots play about 7 times faster than real
+50-match run on one machine a 20-player game averaged about 2,900 messages sent to players, 370 received, 6,000 Durable
+Object rows read, 1,400 rows written and 107 D1 reads and 42 D1 writes; the bots play about 7 times faster than real
 players, so a real game costs less. Local numbers only compare one change with another; they say little about
 Cloudflare's real latency.
 
