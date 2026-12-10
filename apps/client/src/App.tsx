@@ -22,7 +22,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LobbyScreen } from "./components/LobbyScreen";
 import { MatchEndScreen } from "./components/MatchEndScreen";
 import { StatChoiceScreen } from "./components/StatChoiceScreen";
-import { sessionTokenSubject } from "./session-token";
+import { loadSavedSession, SESSION_STORAGE_KEY, sessionTokenSubject } from "./session-token";
 
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
 type JoinState = JoinSuccess & { receivedAt: number };
@@ -149,19 +149,10 @@ function requestSilentGoogleCredential(): Promise<string | null> {
 
 export default function App() {
   // Hydrate persisted session token from sessionStorage on initial mount.
-  const [auth, setAuth] = useState<AuthSession | null>(() => {
-    const saved = sessionStorage.getItem("rpg_auth");
-    if (!saved) return null;
-    try {
-      return JSON.parse(saved) as AuthSession;
-    } catch {
-      // Discard malformed sessionStorage entry so corrupt data cannot break startup.
-      sessionStorage.removeItem("rpg_auth");
-      return null;
-    }
-  });
+  const [auth, setAuth] = useState<AuthSession | null>(() => loadSavedSession(sessionStorage));
   // The player's own id, needed for screens shown when no room is connected. It is read from the session token
-  // (no request, so it cannot fail), and is only used to find the player in the results, never to trust an identity.
+  // (no request, so it cannot fail; a saved session whose token has no readable id is discarded on startup, so
+  // this is never null while signed in), and is only used to find the player in the results, never to trust an identity.
   const myUserId = auth ? sessionTokenSubject(auth.token) : null;
   const [joined, setJoined] = useState<JoinState | null>(null);
   const session = joined?.status === "match" ? joined : null;
@@ -185,7 +176,7 @@ export default function App() {
   const clearExpiredSession = useCallback(() => {
     joinEpochRef.current += 1;
     authRef.current = null;
-    sessionStorage.removeItem("rpg_auth");
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
     setAuth(null);
     setJoined(null);
     setChosenBuild(null);
@@ -222,7 +213,7 @@ export default function App() {
         if (previousSubject && sessionTokenSubject(token) !== previousSubject) return false;
         const nextAuth: AuthSession = { token };
         authRef.current = nextAuth;
-        sessionStorage.setItem("rpg_auth", JSON.stringify(nextAuth));
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
         setAuth(nextAuth);
         return true;
       } catch {
@@ -276,7 +267,7 @@ export default function App() {
       token: data.token,
     };
     authRef.current = nextAuth;
-    sessionStorage.setItem("rpg_auth", JSON.stringify(nextAuth));
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
     setAuth(nextAuth);
   }, []);
 
