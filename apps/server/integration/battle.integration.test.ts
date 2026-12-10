@@ -271,15 +271,18 @@ describe("rematches", () => {
     await c.waitFor("GAME_OVER", undefined, 60_000);
   }, 120_000);
 
-  test("a player who flees is not eliminated and, after the 3s immunity, can be fought again", async () => {
+  test("a player who flees is not eliminated and can be fought again after leaving and re-entering the building", async () => {
     const { a, b } = await meetInTavern("fleea", "fleeb");
     await a.waitFor("BATTLE_STARTED");
     a.chooseAction("FLEE");
     await a.waitFor("BATTLE_ENDED", undefined, 10_000);
-    await sleep(3_300);
-    // They are both still in the tavern; the next encounter starts a fresh duel.
+    await sleep(3_300); // past the post-duel immunity
+    // A duel starts when someone enters a building, so one of them steps out and in again.
+    await b.walkInto("bank");
+    await b.walkInto("tavern");
     await a.waitFor("BATTLE_STARTED", undefined, 10_000, a.all("BATTLE_STARTED").length);
     expect(a.all("BATTLE_STARTED")).toHaveLength(2);
+    expect(a.all("ELIMINATED")).toHaveLength(0);
     expect(b.all("ELIMINATED")).toHaveLength(0);
   }, 60_000);
 });
