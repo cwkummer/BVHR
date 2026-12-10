@@ -4,12 +4,12 @@
 
 import { eq } from "drizzle-orm";
 import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
-import { battles, players } from "../db/do-schema";
+import { battles, players, roster } from "../db/do-schema";
 import { createLivePlayer, type LivePlayer } from "./live-player";
 
 /**
  * Removes active duels whose participants no longer exist, clears dangling duel references, deletes idle
- * players with no open socket, and returns the survivors as live players. All writes happen in a single
+ * players with no open socket (after saving where they stood), and returns the survivors as live players. All writes happen in a single
  * transaction. A duel that is still running (or overdue) keeps its row: the alarm settles it.
  */
 export function recoverRoomState(
@@ -42,6 +42,9 @@ export function recoverRoomState(
       }
 
       if (!battleId && !openPlayerIds.has(p.id)) {
+        // The roster remembers where they stood so they return to the same spot. It is written here, and when a
+        // player disconnects, rather than on every position save.
+        db.update(roster).set({ x: p.x, y: p.y }).where(eq(roster.playerId, p.id)).run();
         db.delete(players).where(eq(players.id, p.id)).run();
         continue;
       }

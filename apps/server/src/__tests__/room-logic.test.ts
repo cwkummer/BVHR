@@ -343,4 +343,28 @@ describe("alarm scheduling", () => {
     await s.schedule(null); // unknown state after reset: must clear again
     expect(calls.at(-1)).toBe("delete");
   });
+
+  test("AlarmScheduler keeps an alarm that is still to come and no later than the one wanted, since an early alarm just sets the next", async () => {
+    const calls: string[] = [];
+    const storage = {
+      setAlarm: async (t: number) => {
+        calls.push(`set:${t}`);
+      },
+      deleteAlarm: async () => {
+        calls.push("delete");
+      },
+    } as unknown as DurableObjectStorage;
+    const s = new AlarmScheduler(storage);
+    await s.schedule(1_000, 0);
+    await s.schedule(5_000, 100); // 1000 is still ahead and earlier: nothing to write
+    expect(calls).toEqual(["set:1000"]);
+    await s.schedule(500, 100); // wanted earlier than what is set: write
+    expect(calls).toEqual(["set:1000", "set:500"]);
+    await s.schedule(5_000, 600); // the armed time (500) has passed: write
+    expect(calls).toEqual(["set:1000", "set:500", "set:5000"]);
+    await s.schedule(null, 600);
+    expect(calls.at(-1)).toBe("delete");
+    await s.schedule(2_000, 600); // after a clear nothing is armed: write
+    expect(calls.at(-1)).toBe("set:2000");
+  });
 });

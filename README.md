@@ -119,6 +119,18 @@ The room is the authoritative game server for one match. It is created by the lo
 | Lobby storage (per region) | queue, countdown, a match being started       | The players waiting in the lobby                                                                                            |
 | Room SQLite (per match)    | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
+**Writes are kept to what changes.**
+
+- **D1** is written once for a new account, once per rename, once per match start (one batch: the match row and every
+  player's assignment), once when a match ends, and once per player when they leave a finished match. Signing in again
+  and polling the lobby write nothing there.
+- **The lobby** saves its queue only when the members, their stats, the countdown or a pending start change. When each
+  player last polled is kept in memory, and the alarm is set again only if the one already set is not early enough.
+- **A room** saves a moving player's position once a second, as one row in `players`, in a single transaction. The
+  roster's copy of the position (where a returning player reappears) is written when a player disconnects, and when
+  recovery after a restart removes a player. An alarm that is already set early enough is kept: one that goes off
+  early only finds nothing due and sets the next.
+
 ### Player names
 
 A name is what every opponent sees, so it is kept to plain visible characters.

@@ -35,7 +35,8 @@ export function earliestCooldownExpiry(
 
 /**
  * Sets or clears the single Durable Object alarm, skipping the storage call when it already holds the
- * requested value.
+ * requested value, or one that is still to come and no later than it. An alarm that goes off early only
+ * recomputes what is due and sets the next one, so a later time needs no new write.
  */
 export class AlarmScheduler {
   private scheduledAt: number | null | undefined = undefined;
@@ -48,9 +49,10 @@ export class AlarmScheduler {
   }
 
   /** Arm the alarm for `at`, or clear it when `at` is null. */
-  async schedule(at: number | null): Promise<void> {
+  async schedule(at: number | null, now: number = Date.now()): Promise<void> {
     if (at !== null) {
       if (this.scheduledAt === at) return;
+      if (typeof this.scheduledAt === "number" && this.scheduledAt > now && this.scheduledAt <= at) return;
       await storageSetAlarm(this.storage, at);
       this.scheduledAt = at;
     } else {

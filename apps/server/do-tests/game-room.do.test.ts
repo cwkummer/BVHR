@@ -213,6 +213,62 @@ describe("recording the result", () => {
   });
 });
 
+describe("remembering where a player stood", () => {
+  type Internals = {
+    db: GameRoom["db"];
+    state: Map<string, ReturnType<typeof createLivePlayer>>;
+    flushDirtyPositions(): void;
+    removeIfDisconnected(id: string): void;
+  };
+  const standAt = (stub: DurableObjectStub<GameRoom>, x: number, y: number) =>
+    runInDurableObject(stub, (room) => {
+      const internals = room as unknown as Internals;
+      const row = {
+        id: "a",
+        username: "Name-a",
+        x: 10,
+        y: 10,
+        currentZoneId: null,
+        battleId: null,
+        battleCooldownUntil: 0,
+      };
+      internals.db.insert(playersTable).values(row).run();
+      const live = createLivePlayer(row, Date.now());
+      internals.state.set("a", live);
+      Object.assign(live, { x, y, dirty: true });
+    });
+  /** The saved position of player a in the players table and in the roster (null where there is no row or value). */
+  const positions = (stub: DurableObjectStub<GameRoom>) =>
+    runInDurableObject(stub, (_room, state) => ({
+      live: (state.storage.sql.exec("SELECT x FROM players WHERE id = 'a'").toArray()[0]?.x ?? null) as number | null,
+      roster: (state.storage.sql.exec("SELECT x FROM roster WHERE player_id = 'a'").toArray()[0]?.x ?? null) as
+        | number
+        | null,
+    }));
+
+  test("saving positions while a player moves writes their live row only, not the roster", async () => {
+    const { stub } = await newMatch(120);
+    await standAt(stub, 300, 400);
+    await runInDurableObject(stub, (room) => (room as unknown as Internals).flushDirtyPositions());
+    expect(await positions(stub)).toEqual({ live: 300, roster: null });
+  });
+
+  test("a player who disconnects has their position saved to the roster", async () => {
+    const { stub } = await newMatch(120);
+    await standAt(stub, 300, 400);
+    await runInDurableObject(stub, (room) => (room as unknown as Internals).removeIfDisconnected("a"));
+    expect(await positions(stub)).toEqual({ live: null, roster: 300 });
+  });
+
+  test("a player the room finds gone after being evicted has their position saved to the roster", async () => {
+    const { stub } = await newMatch(120);
+    await standAt(stub, 300, 400);
+    await runInDurableObject(stub, (room) => (room as unknown as Internals).flushDirtyPositions());
+    await evictDurableObject(stub); // no socket survives in these tests, so recovery removes the player
+    expect(await positions(stub)).toEqual({ live: null, roster: 300 });
+  });
+});
+
 describe("starting duels", () => {
   /**
    * Puts players a and b in the same zone, both able to start a fight, then runs the room's encounter check at the

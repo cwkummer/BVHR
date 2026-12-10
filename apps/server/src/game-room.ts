@@ -536,7 +536,8 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Persists coordinates and `currentZoneId` for all players flagged `dirty` in a single DO transaction.
+   * Persists coordinates and `currentZoneId` for all players flagged `dirty` in a single DO transaction. One row per
+   * moving player: the roster's copy of the position is written only when a player leaves (disconnect or recovery).
    */
   private flushDirtyPositions() {
     const dirtyPlayers = Array.from(this.state.values()).filter((p) => p.dirty);
@@ -549,7 +550,6 @@ export class GameRoom extends DurableObject<Env> {
           .set({ x: p.x, y: p.y, currentZoneId: p.currentZoneId })
           .where(eq(players.id, p.id))
           .run();
-        this.db.update(roster).set({ x: p.x, y: p.y }).where(eq(roster.playerId, p.id)).run();
         p.dirty = false;
       }
     });
