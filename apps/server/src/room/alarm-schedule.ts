@@ -31,6 +31,11 @@ export class AlarmScheduler {
     this.scheduledAt = undefined;
   }
 
+  /** Whether an alarm is known to be set for a time that has not come yet. */
+  hasFutureAlarm(now: number = Date.now()): boolean {
+    return typeof this.scheduledAt === "number" && this.scheduledAt > now;
+  }
+
   /** Arm the alarm for `at`, or clear it when `at` is null. */
   async schedule(at: number | null, now: number = Date.now()): Promise<void> {
     if (at !== null) {

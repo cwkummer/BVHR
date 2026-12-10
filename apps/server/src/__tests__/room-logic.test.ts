@@ -229,6 +229,19 @@ describe("alarm scheduling", () => {
     expect(calls.at(-1)).toBe("delete");
   });
 
+  test("AlarmScheduler knows whether an alarm is set for a time still to come", async () => {
+    const storage = { setAlarm: async () => {}, deleteAlarm: async () => {} } as unknown as DurableObjectStorage;
+    const s = new AlarmScheduler(storage);
+    expect(s.hasFutureAlarm(0)).toBe(false); // nothing known yet
+    await s.schedule(1_000, 0);
+    expect(s.hasFutureAlarm(999)).toBe(true);
+    expect(s.hasFutureAlarm(1_000)).toBe(false); // due now: not still to come
+    s.reset();
+    expect(s.hasFutureAlarm(0)).toBe(false); // after a restart the real alarm is unknown
+    await s.schedule(null, 0);
+    expect(s.hasFutureAlarm(0)).toBe(false); // cleared
+  });
+
   test("AlarmScheduler keeps an alarm that is still to come and no later than the one wanted, since an early alarm just sets the next", async () => {
     const calls: string[] = [];
     const storage = {

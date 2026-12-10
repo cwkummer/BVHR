@@ -117,6 +117,7 @@ export class GameRoom extends DurableObject<Env> {
   // What this room has done, logged as the match ends when `MATCH_STATS=1` (see `match-stats.ts`).
   private readonly stats = new RoomStats();
   // The roster's size and how many are still alive (see `rosterCounts`); null until counted, and again after an elimination.
+  private cachedMatch: MatchStateRow | null = null;
   private cachedTotal: number | null = null;
   private cachedAlive: number | null = null;
   // The buildings where a duel may now start because someone arrived or a duel ended there; and whether to look in every
@@ -251,8 +252,15 @@ export class GameRoom extends DurableObject<Env> {
   // The match
   // ---------------------------------------------------------------------------------------------
 
+  /**
+   * The match's row, kept in memory once it exists: it changes only when the match finishes (see
+   * `finishMatchInTx`), and it is read for nearly every message and alarm.
+   */
   private getMatch(): MatchStateRow | undefined {
-    return this.db.select().from(matchState).get();
+    if (this.cachedMatch) return this.cachedMatch;
+    const row = this.db.select().from(matchState).get();
+    if (row) this.cachedMatch = row;
+    return row;
   }
 
   private rosterRow(playerId: string): RosterRow | undefined {
@@ -492,7 +500,10 @@ export class GameRoom extends DurableObject<Env> {
     const trip = this.startTripInTx(entry, to, stepsBetween(map, entry.buildingId, to) * stepMs, now);
     this.hub.broadcast({ type: "TRIP_STARTED", trip });
     this.sendSelf(entry.playerId);
-    await this.syncNextAlarm();
+    // A new trip adds one deadline, its arrival. While an alarm is already set for a time still to come, the alarm
+    // only needs to be no later than that; the full recomputation happens when the alarm goes off.
+    if (this.alarms.hasFutureAlarm()) await this.alarms.schedule(trip.arrivesAt);
+    else await this.syncNextAlarm();
   }
 
   /** Writes the start of a trip (call inside `transactionSync` when it must commit with other writes). */
@@ -623,7 +634,17 @@ export class GameRoom extends DurableObject<Env> {
   private recordDuelAction(p: RosterRow, msg: Extract<ClientMessage, { type: "DUEL_ACTION" }>): void {
     if (!p.battleId || msg.battleId !== p.battleId) return;
     if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
-    const battle = this.db.select().from(battles).where(eq(battles.id, p.battleId)).get();
+    const battle = this.db
+      .select({
+        id: battles.id,
+        status: battles.status,
+        round: battles.round,
+        roundEndsAt: battles.roundEndsAt,
+        player1Id: battles.player1Id,
+      })
+      .from(battles)
+      .where(eq(battles.id, p.battleId))
+      .get();
     if (battle?.status !== "ACTIVE") return;
     // A choice made just before the timer ran out may arrive a moment after it: it still counts (see `ACTION_GRACE_MS`).
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
@@ -797,6 +818,7 @@ export class GameRoom extends DurableObject<Env> {
       .set({ status: "FINISHED", resultsJson: JSON.stringify(results) })
       .where(eq(matchState.id, match.id))
       .run();
+    this.cachedMatch = null;
     return results;
   }
 
@@ -862,6 +884,7 @@ export class GameRoom extends DurableObject<Env> {
       console.log(`[match-stats] ${JSON.stringify(summary)}`);
     }
     this.wiped = true;
+    this.cachedMatch = null;
     this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");
     await storageDeleteAlarm(this.ctx.storage);
     await storageDeleteAll(this.ctx.storage);

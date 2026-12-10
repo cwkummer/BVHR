@@ -374,6 +374,44 @@ describe("trips", () => {
     expect((await inspect(stub)).alarm).toBe(Date.now() + 2 * stepMs);
   });
 
+  test("a trip that arrives later than the alarm already set leaves the alarm alone", async () => {
+    const { stub } = await parkedMatch(120);
+    await putIn(stub, "a", 0);
+    await putIn(stub, "b", 0);
+    await travel(stub, "a", 1); // one step: the alarm is now 5 seconds away
+    await travel(stub, "b", 2); // two steps: later than that
+    expect((await inspect(stub)).alarm).toBe(Date.now() + stepMs);
+  });
+
+  test("a trip that arrives sooner than the alarm already set moves the alarm earlier", async () => {
+    const { stub } = await parkedMatch(120);
+    await putIn(stub, "a", 0);
+    await putIn(stub, "b", 0);
+    await travel(stub, "b", 2); // two steps
+    await travel(stub, "a", 1); // one step: sooner
+    expect((await inspect(stub)).alarm).toBe(Date.now() + stepMs);
+    clock.advance(stepMs);
+    await runDurableObjectAlarm(stub); // both arrivals still complete, in order
+    clock.advance(stepMs);
+    await runDurableObjectAlarm(stub);
+    const after = (await whereabouts(stub)).players;
+    expect(after.find((p) => p.id === "a")).toMatchObject({ building: 1, travelTo: null });
+    expect(after.find((p) => p.id === "b")).toMatchObject({ building: 2, travelTo: null });
+  });
+
+  test("when the alarm is not known, a trip recomputes it from every deadline, not just the arrival", async () => {
+    const { stub } = await parkedMatch(0.1); // the match ends after 6 seconds
+    await putIn(stub, "a", 0);
+    await runInDurableObject(stub, async (room, state) => {
+      (room as unknown as { alarms: { reset(): void } }).alarms.reset(); // as after a restart
+      await storageDeleteAlarm(state.storage);
+    });
+    await travel(stub, "a", 11); // arrives later than the match ends
+    const a = (await whereabouts(stub)).players.find((p) => p.id === "a")!;
+    expect(a.arrivesAt - Date.now()).toBeGreaterThan(6_000);
+    expect((await inspect(stub)).alarm).toBe(Date.now() + 6_000);
+  });
+
   test("the alarm completes a trip at its arrival time and not before", async () => {
     const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 0);
