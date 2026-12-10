@@ -124,12 +124,12 @@ The room is the authoritative game server for one match. It is created by the lo
 
 ### Data
 
-| Store                      | Tables                                        | Holds                                                                                                                       |
-| -------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| D1 (global)                | `users`                                       | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id`        |
-| D1 (global)                | `matches`                                     | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results                                     |
-| Lobby storage (per region) | queue, countdown, a match being started       | The players waiting in the lobby                                                                                            |
-| Room SQLite (per match)    | `match_state`, `roster`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
+| Store                      | Tables                                  | Holds                                                                                                                       |
+| -------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| D1 (global)                | `users`                                 | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id`        |
+| D1 (global)                | `matches`                               | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results                                     |
+| Lobby storage (per region) | queue, countdown, a match being started | The players waiting in the lobby                                                                                            |
+| Room SQLite (per match)    | `match_state`, `roster`, `battles`      | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
 **Writes are kept to what changes.**
 
