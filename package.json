@@ -17,7 +17,7 @@
     "db:migrate:local": "cd apps/server && bunx wrangler d1 migrations apply rpg-global-db-dev --local",
     "db:migrate:dev": "cd apps/server && bunx wrangler d1 migrations apply rpg-global-db-dev --remote",
     "db:migrate:prod": "cd apps/server && bunx wrangler d1 migrations apply rpg-global-db-prod --env prod --remote",
-    "deploy:dev": "bun run typecheck && bun run test && bun run db:migrate:dev && bun --filter client build && cd apps/server && bunx wrangler deploy",
+    "deploy:dev": "bun run typecheck && bun run test && bun run db:migrate:dev && bun --filter client build && cd apps/server && bunx wrangler deploy --env=\"\"",
     "balance:duel": "bun apps/server/scripts/duel-balance.ts",
     "balance:duel:exact": "bun apps/server/scripts/duel-exact.ts",
     "deploy:prod": "bun run typecheck && bun run test && bun run test:integration && bun run db:migrate:prod && bun --filter client build && cd apps/server && bunx wrangler deploy --env prod"
