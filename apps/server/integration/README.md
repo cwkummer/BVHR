@@ -7,9 +7,12 @@ same way the browser client does. Each test file boots its own `wrangler dev` ag
 no network access, secrets or Google account (session tokens are signed with a test secret).
 
 ```
-bun run test:integration                                   # everything (about 5 minutes)
+bun run test:integration                                   # everything, files in parallel (about 2 minutes)
+INTEGRATION_JOBS=2 bun run test:integration                # fewer files at once, on a small machine
 cd apps/server && bun test ./integration/lobby.integration.test.ts --timeout 120000   # one file
 ```
+
+`bun run test:integration` runs the files in parallel (`scripts/run-integration.sh`, 4 at a time, slowest first), so a full run takes about as long as the slowest file. Each file's output is printed when it finishes.
 
 These also run in CI (`.github/workflows/ci.yml`) on every push, in parallel with typecheck and the unit tests, and
 `bun run deploy:prod` runs them before it migrates or deploys anything.
@@ -20,9 +23,14 @@ These also run in CI (`.github/workflows/ci.yml`) on every push, in parallel wit
 | `lobby` | queueing, stats chosen on each lobby join (`choose_stats`, invalid stats refused), leaving the queue, the start countdown, a full queue starting at once, fixed rosters, players who stop polling (3 players per match, 4 s wait on this server) |
 | `match` | elimination and no spectating, the last player standing winning, results, "Back to lobby", the room wiping itself, a dropped player staying in a duel until it is over and on the roster afterwards |
 | `match-timeout` | a match nobody finishes ends at its time limit with the survivors sharing first place (takes about a minute) |
-| `battle` | zone encounters, the stats chosen for the game, live rounds (default Attack when nobody chooses, last choice counts, late choices ignored), fleeing (no attack that round, still hit, nobody eliminated, both may flee), no rewards, dropping out of and resuming a duel, rematch rules |
+| `battle-rounds` | zone encounters, the stats chosen for the game, live rounds (default Attack when nobody chooses, last choice counts, late choices ignored), the grace period, no rewards |
+| `battle-fleeing` | fleeing (no attack that round, still hit, nobody eliminated, both may flee), dropping out of and resuming a duel |
+| `battle-rematch` | rematch rules: the loser is out, the winner fights on, a player who fled can be fought again |
+| `api-and-protocol` | bad input to the HTTP API and the WebSocket (sign-in and join bodies, unknown users, junk frames, floods), movement limits, duels freezing movement, dangling match assignments, silent connections |
 | `forfeit` | a player who never connects, or drops and stays away, is eliminated and the match ends; a player who returns in time is not (limits shortened to 4 s and 6 s) |
 | `rate-limit` | sign-in, join and leave-match limits: 429 with `Retry-After`, per-client and per-user buckets |
+
+The three `battle-*` files share their setup in `support/battle-suite.ts`.
 
 `support/client.ts` has a small scripted `GameClient` (queue and join a match, walk into a building, wait for a message) that new tests can reuse.
 

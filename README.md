@@ -229,7 +229,7 @@ To see two players, use a second browser profile with another Google account.
 |---|---|---|
 | `bun run typecheck` | `shared`, then the server (including test files), then the client | seconds |
 | `bun run test` | Unit tests in `apps/server/src/__tests__` | seconds |
-| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 5 minutes |
+| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 2 minutes (files run in parallel) |
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, live duel rounds (default attack, flee),
 per-lobby stat choice, lobby and match flow and rate limits. See
