@@ -8,7 +8,7 @@ out (there is no spectating), and the last player standing wins.
 - **Client:** React 19, PixiJS 8 and Tailwind CSS 4, bundled with Vite
 - **Server:** a Cloudflare Worker (Hono) and one `Lobby` Durable Object per region and one `GameRoom` Durable Object per match
 - **Data:** D1 for accounts and match results, plus each room's own Durable Object SQLite, both through Drizzle
-- **Tooling:** Bun workspaces, TypeScript project references, `bun test`, Wrangler and GitHub Actions
+- **Tooling:** Bun workspaces, TypeScript project references, `bun test`, Biome (lint and format), Wrangler and GitHub Actions
 
 ---
 
@@ -118,6 +118,19 @@ The room is the authoritative game server for one match. It is created by the lo
 
 New accounts are named after their Google name, or `Hero-<8 hex>` when Google gives none. A unique index on
 `lower(username)` enforces uniqueness, and a taken name retries with a fresh random suffix.
+
+### Async Cloudflare calls
+
+Server code never calls the asynchronous Cloudflare APIs directly. A forgotten `await` on them would silently drop a
+write, and Biome cannot see Cloudflare's or Drizzle's D1 types as promises. Instead everything goes through the helpers
+in `apps/server/src/cf-async.ts`, which return real `Promise`s so Biome's `noFloatingPromises` flags a missing `await`:
+
+- Durable Object storage: `storageGet`, `storagePut`, `storageSetAlarm`, `storageDeleteAlarm`, `storageDeleteAll`
+- raw D1: `d1Run` and `d1Batch`
+- Drizzle D1 queries: wrap the builder, as in `await d1Query(db.select().from(users).where(...))`
+
+`bun run lint` fails on a direct `ctx.storage.*` or `env.DB.*` call, and on an awaited or bare Drizzle D1 builder
+(rules in `biome/`). Synchronous calls (`transactionSync`, `ctx.storage.sql`, Drizzle on a Durable Object) need no wrapper.
 
 ### HTTP API
 
