@@ -177,6 +177,24 @@ describe("Lobby.poll (a queued player's poll, without reading their account)", (
     expect(counts).toEqual({ puts: 0, alarms: 0 });
   });
 
+  test("a poll that starts the match says so, and an ordinary poll does not", async () => {
+    const players = await newPlayers(3);
+    const stub = freshLobby();
+    await stub.join("na", players[0], STATS);
+    await stub.join("na", players[1], STATS);
+    expect((await stub.poll(players[0].userId))?.matched).toBeUndefined();
+    // Both keep polling while the countdown runs; the poll that finds it over starts the match.
+    let told: string | null = null;
+    for (let i = 0; i < 7 && !told; i++) {
+      advance(2_500);
+      for (const p of [players[0], players[1]]) {
+        if ((await stub.poll(p.userId))?.matched) told = p.userId;
+      }
+    }
+    expect(told).not.toBeNull();
+    expect((await matchOf(told as string)).m).not.toBeNull();
+  });
+
   test("a name changed while queued is the name the match is made with", async () => {
     const players = await newPlayers(3);
     const stub = freshLobby();
@@ -318,8 +336,9 @@ describe("starting a match", () => {
     const stub = freshLobby();
     await stub.join("na", players[0], STATS);
     await stub.join("na", players[1], STATS);
+    expect((await stub.join("na", players[1], STATS))?.matched).toBeUndefined(); // still queued: not matched
     const status = await stub.join("na", players[2], STATS);
-    expect(status).toMatchObject({ queued: 0, startsAt: null });
+    expect(status).toMatchObject({ queued: 0, startsAt: null, matched: true }); // their call started the match
     const ids = await Promise.all(players.map(async (p) => (await matchOf(p.userId)).m));
     expect(new Set(ids).size).toBe(1);
     expect(ids[0]).toMatch(/^na-[0-9a-f]{12}$/);
@@ -378,7 +397,8 @@ describe("starting a match", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await stub.join("na", players[0], STATS);
     await stub.join("na", players[1], STATS);
-    await stub.join("na", players[2], STATS);
+    // The match is not recorded yet, so the player whose call filled the queue is not told they have one.
+    expect((await stub.join("na", players[2], STATS))?.matched).toBeUndefined();
     const failed = await inspect(stub);
     expect(failed.saved?.pending).toMatchObject({
       players: [{ id: players[0].userId }, { id: players[1].userId }, { id: players[2].userId }],

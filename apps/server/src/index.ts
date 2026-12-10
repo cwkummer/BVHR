@@ -169,7 +169,8 @@ const app = baseApp
       const continent = resolveContinent(c.req.raw.cf?.continent);
       const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
       const queued = await lobby.poll(auth.userId);
-      if (queued) return c.json({ status: "lobby" as const, lobby: queued }, 200);
+      // A poll that started the player's match falls through: their account now names the match.
+      if (queued && !queued.matched) return c.json({ status: "lobby" as const, lobby: queued }, 200);
     }
 
     const d1 = drizzle(c.env.DB);
@@ -225,17 +226,19 @@ const app = baseApp
 
     const continent = resolveContinent(c.req.raw.cf?.continent);
     const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
-    const status = await lobby.join(continent, { userId, username: user.username }, stats);
+    const reply = await lobby.join(continent, { userId, username: user.username }, stats);
     // Not queued and no stats given: the player picks their stats for this game first, unless a match was made for
     // them while this request was in flight (the lobby removed them from the queue after we read their assignment above).
-    if (!status) {
+    // The same goes for a player whose own call started their match: they go straight to it.
+    if (!reply || reply.matched) {
       const [now] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
       if (now?.matchId) {
         const response = await respondForMatch(now.matchId);
         if (response) return response;
       }
-      return c.json({ status: "choose_stats" as const, username: user.username }, 200);
+      if (!reply) return c.json({ status: "choose_stats" as const, username: user.username }, 200);
     }
+    const { matched: _matched, ...status } = reply;
     return c.json({ status: "lobby" as const, lobby: status }, 200);
   })
   // Changes the player's name, which every opponent sees. The name must follow the naming rules (shared/username.ts) and

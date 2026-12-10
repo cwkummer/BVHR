@@ -86,6 +86,19 @@ describe("the lobby", () => {
     expect(Date.now() - t0).toBeLessThan(3_500); // the wait is 4 seconds
   }, 30_000);
 
+  test("the player whose join fills the queue is sent straight to the match, not shown an empty queue", async () => {
+    const [a, b, c] = fresh(3);
+    await lobbyOf(a);
+    await lobbyOf(b);
+    const third = await post(server, "/api/join", c, DEFAULT_STATS);
+    expect(third.status).toBe(200);
+    expect(third.json).toMatchObject({ status: "match", roomId: expect.stringMatching(/^na-/) });
+    expect(third.json.wsTicket).toBeString();
+    // The others hear of the match at their next poll, and it is the same match.
+    const [ma, mb] = await Promise.all([waitForMatch(server, a), waitForMatch(server, b)]);
+    expect([ma.roomId, mb.roomId]).toEqual([third.json.roomId, third.json.roomId]);
+  }, 30_000);
+
   test("the roster is fixed: players beyond the maximum wait for the next match", async () => {
     const five = fresh(5);
     const t0 = Date.now();

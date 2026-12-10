@@ -26,6 +26,8 @@ const START_RETRY_MS = 2_000;
 
 type QueueEntry = { userId: string; username: string; stats: PlayerDuelStats };
 type Pending = { matchId: string; players: (PlayerDuelStats & { id: string; username: string })[] };
+/** What the lobby answers a queued player: where it stands, and `matched` when this very call started their match. */
+export type LobbyReply = LobbyStatus & { matched?: true };
 type LobbyState = { region: Continent; queue: QueueEntry[]; startsAt: number | null; pending: Pending | null };
 
 export class Lobby extends DurableObject<Env> {
@@ -93,7 +95,7 @@ export class Lobby extends DurableObject<Env> {
     region: Continent,
     player: { userId: string; username: string },
     stats: PlayerDuelStats | null,
-  ): Promise<LobbyStatus | null> {
+  ): Promise<LobbyReply | null> {
     return this.exclusive(async () => {
       const state = await this.load(region);
       const now = Date.now();
@@ -108,7 +110,7 @@ export class Lobby extends DurableObject<Env> {
       }
       this.seen.set(player.userId, now);
       await this.advance(state, now);
-      return this.status(state);
+      return this.reply(state, player.userId);
     });
   }
 
@@ -117,14 +119,14 @@ export class Lobby extends DurableObject<Env> {
    * player who is queued here, or null when they are not (the Worker then takes the full route through D1). It counts
    * as "still here" exactly as `join` does, but changes nothing about the player, so it writes nothing.
    */
-  poll(userId: string): Promise<LobbyStatus | null> {
+  poll(userId: string): Promise<LobbyReply | null> {
     return this.exclusive(async () => {
       const state = await this.loadExisting();
       if (!state?.queue.some((e) => e.userId === userId)) return null;
       const now = Date.now();
       this.seen.set(userId, now);
       await this.advance(state, now);
-      return this.status(state);
+      return this.reply(state, userId);
     });
   }
 
@@ -154,6 +156,16 @@ export class Lobby extends DurableObject<Env> {
   /** When the player last asked; a player with no record (not seen since a restart) counts as seen `now`. */
   private seenAt(entry: QueueEntry, now: number): number {
     return this.seen.get(entry.userId) ?? now;
+  }
+
+  /**
+   * The status for a player who has just been seen, marked `matched` when the call that saw them also started their
+   * match: they are no longer queued and the match is recorded (nothing is left to retry), so they can be sent to it
+   * now rather than shown an empty queue until their next poll.
+   */
+  private reply(state: LobbyState, userId: string): LobbyReply {
+    const matched = state.pending === null && !state.queue.some((e) => e.userId === userId);
+    return matched ? { ...this.status(state), matched: true } : this.status(state);
   }
 
   private status(state: LobbyState): LobbyStatus {

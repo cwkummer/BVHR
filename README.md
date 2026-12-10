@@ -54,7 +54,8 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    visible again). All of these numbers are configurable (`apps/server/src/match-config.ts`, `MATCH_*` variables).
    The queue is saved only when its members, stats, countdown or pending start change; when each player last polled
    is kept in memory, so polling costs no storage writes. A poll from a player the lobby already holds is answered by the
-   lobby alone, with no D1 read; the lobby takes each player's current name from D1 when it makes the match. After a restart a saved player counts as just seen.
+   lobby alone, with no D1 read; the lobby takes each player's current name from D1 when it makes the match. The call that starts a match is answered with the match
+   itself (the lobby marks that player's reply `matched`), so that player is not shown an empty queue until their next poll. After a restart a saved player counts as just seen.
 4. **Sticky assignment.** A player stays assigned to their match until they leave its results or elimination
    screen, so every reload, reconnect or new tab leads back to the same match. A new ticket is just another
    `/api/join`.
