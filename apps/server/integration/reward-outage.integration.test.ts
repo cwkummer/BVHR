@@ -45,8 +45,7 @@ const claimsFor = (id: string) =>
 
 /** Plays a full battle between two fresh players and returns who won and the winner's reward message. */
 async function playBattle(first: string, second: string) {
-  const a = track(await GameClient.join(server, first));
-  const b = track(await GameClient.join(server, second));
+  const [a, b] = (await GameClient.joinMatch(server, [first, second])).map(track);
   await a.walkInto("tavern");
   await b.walkInto("tavern");
   const endA = await a.waitFor("BATTLE_ENDED", undefined, 20_000);

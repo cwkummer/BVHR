@@ -31,11 +31,9 @@ describe("choosing stats", () => {
     const { profile } = (await me.json()) as { profile: { statsChosen: boolean; attack: number } };
     expect(profile).toMatchObject({ statsChosen: false, attack: 0 });
 
-    for (const [path, body] of [["/api/join", {}], ["/api/ws-ticket", { roomId: "na-overworld-1" }]] as const) {
-      const res = await post(server, path, "p1", body);
-      expect(res.status).toBe(403);
-      expect(res.json).toEqual({ error: "Choose your stats before joining a game", code: "STATS_NOT_CHOSEN" });
-    }
+    const res = await post(server, "/api/join", "p1");
+    expect(res.status).toBe(403);
+    expect(res.json).toEqual({ error: "Choose your stats before joining a game", code: "STATS_NOT_CHOSEN" });
   });
 
   test("a valid choice is saved, shows in the profile and unlocks joining", async () => {
@@ -46,6 +44,7 @@ describe("choosing stats", () => {
 
     const join = await post(server, "/api/join", "p2");
     expect(join.status).toBe(200);
+    expect(join.json.status).toBe("lobby");
   });
 
   test("4, 4 and 4 is accepted", async () => {

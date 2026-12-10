@@ -1,16 +1,10 @@
 /**
- * Shard capacity limits shared by the Worker router (`index.ts`) and the `GameRoom` Durable Object,
- * so matchmaking and in-room enforcement can never disagree about how full a shard is.
+ * Regions and match ids shared by the Worker router, the lobby and the `GameRoom` Durable Object.
  *
- * The soft cap is where matchmaking stops sending new players to a shard; the hard cap is the point
- * where the room itself refuses brand-new joins (existing players can still reconnect). The gap leaves
- * headroom for joins that race past a stale occupancy count.
+ * A "shard" is a single match: it is created by a regional lobby when enough players have queued, holds a
+ * fixed roster, and is destroyed when the match ends. Its id is `<continent>-<12 hex digits>`, e.g.
+ * `na-3f9a0c41b2de`.
  */
-export const ROOM_SOFT_CAP = 40;
-export const ROOM_HARD_CAP = 50;
-
-/** How many shards (`overworld-1` ... `overworld-N`) each region can have. */
-export const MAX_SHARDS_PER_REGION = 16;
 
 /** Region prefixes, matching Cloudflare's `request.cf.continent` codes (lowercased). */
 export const CONTINENTS = ["na", "eu", "as", "oc", "sa", "af"] as const;
@@ -21,22 +15,18 @@ export function isContinent(value: string): value is Continent {
   return (CONTINENTS as readonly string[]).includes(value);
 }
 
-/** The full id of shard `shard` in `continent`, e.g. `na-overworld-3`. */
-export function regionalShardId(continent: Continent, shard: number): string {
-  return `${continent}-overworld-${shard}`;
+/** Number of random hex digits in a match id. */
+export const MATCH_ID_HEX_LENGTH = 12;
+
+/** A fresh match id for `continent` (random, so it cannot be guessed or collide in practice). */
+export function newMatchId(continent: Continent): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(MATCH_ID_HEX_LENGTH / 2));
+  return `${continent}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/**
- * Parses a shard name, with or without its region prefix (`overworld-3` or `eu-overworld-3`), into its
- * parts. `continent` is null when the name has no prefix. Returns null for anything else: unknown regions,
- * shard numbers outside 1..MAX_SHARDS_PER_REGION, and non-canonical numbers such as `01`.
- */
-export function parseShardId(raw: string): { continent: Continent | null; shard: number } | null {
-  const match = /^(?:([a-z]+)-)?overworld-([1-9][0-9]*)$/.exec(raw);
-  if (!match) return null;
-  const [, prefix, number] = match;
-  if (prefix !== undefined && !isContinent(prefix)) return null;
-  const shard = Number(number);
-  if (shard > MAX_SHARDS_PER_REGION) return null;
-  return { continent: prefix === undefined ? null : (prefix as Continent), shard };
+/** Parses a match id into its region, or returns null for anything that is not a well-formed match id. */
+export function parseMatchId(raw: string): { continent: Continent } | null {
+  const match = new RegExp(`^([a-z]+)-[0-9a-f]{${MATCH_ID_HEX_LENGTH}}$`).exec(raw);
+  if (!match || !isContinent(match[1])) return null;
+  return { continent: match[1] };
 }

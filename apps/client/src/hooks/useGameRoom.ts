@@ -1,15 +1,28 @@
 /**
- * React hook managing the WebSocket connection to a `GameRoom` Durable Object shard.
+ * React hook managing the WebSocket connection to a match's `GameRoom` Durable Object.
  * Handles:
  *  - One-shot initial ticket consumption scoped to `roomId` and fresh ticket minting on reconnect.
  *  - Application-level ping/pong liveness monitoring alongside DO auto-response ping/pong.
- *  - Exponential backoff with jitter and shard failover (`onShardUnavailable`) when a shard cannot be reached.
+ *  - Exponential backoff with jitter, and `onShardUnavailable` when the server no longer has a ticket for this match
+ *    (it is over, or the player is no longer in it) so the app can ask `/api/join` where the player belongs now.
+ *  - The end of the player's game: `eliminated` (they lost a duel) and `gameOver` (the match ended); the socket is
+ *    closed by the server in both cases and is not reopened.
  *  - Session supersession handling (close code 4001) when another tab opens the same player session.
  *  - Server clock offset estimation (`clockOffsetMs`), synced `roster` state, active `battle` state,
  *    and mutable `positionsRef` read directly by `GameSceneController` each animation frame.
  */
 import { useEffect, useRef, useState, useCallback } from "react";
-import type { ClientMessage, ServerMessage, PlayerSnapshot, BattleState, BattleReward } from "shared/protocol";
+import {
+  CLOSE_ELIMINATED,
+  CLOSE_MATCH_OVER,
+  type ClientMessage,
+  type ServerMessage,
+  type PlayerSnapshot,
+  type BattleState,
+  type BattleReward,
+  type MatchInfo,
+  type MatchResults
+} from "shared/protocol";
 
 /**
  * Mutable client-side entity position record updated on `SYNC_STATE`, `SNAPSHOT`, and `PLAYER_JOINED`
@@ -31,6 +44,9 @@ const MAX_RECONNECT_MS = 15_000;
 const MAX_CONSECUTIVE_FAILURES_BEFORE_REMATCH = 3;
 const PING_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 10_000;
+
+/** Set when the player lost a duel: they are out, with no spectating. */
+export type Elimination = { place: number; playersTotal: number };
 
 /** How a battle ended, kept until the player dismisses the result screen. */
 export type BattleResult = {
@@ -62,6 +78,9 @@ export function useGameRoom(
   const [roster, setRoster] = useState<Record<string, PlayerSnapshot>>({});
   const [battle, setBattle] = useState<BattleState | null>(null);
   const [battleResult, setBattleResult] = useState<BattleResult | null>(null);
+  const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
+  const [eliminated, setEliminated] = useState<Elimination | null>(null);
+  const [gameOver, setGameOver] = useState<MatchResults | null>(null);
   // Transient overworld notice (e.g. a battle could not start); cleared on battle start or after a delay.
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -190,6 +209,7 @@ export function useGameRoom(
             }
             setRoster(nextRoster);
             setBattle(msg.battle);
+            setMatchInfo(msg.match);
             setSynced(true);
             break;
           }
@@ -240,6 +260,20 @@ export function useGameRoom(
             setNotice(null);
             break;
 
+          case "MATCH_UPDATE":
+            setMatchInfo((prev) => (prev ? { ...prev, playersAlive: msg.playersAlive } : prev));
+            break;
+
+          case "ELIMINATED":
+            setBattle(null);
+            setEliminated({ place: msg.place, playersTotal: msg.playersTotal });
+            break;
+
+          case "GAME_OVER":
+            setBattle(null);
+            setGameOver(msg.results);
+            break;
+
           case "BATTLE_START_FAILED":
             setNotice("Couldn't start the battle: player data is temporarily unavailable. Retrying...");
             clearTimeout(noticeTimer);
@@ -266,6 +300,9 @@ export function useGameRoom(
         clearInterval(pingTimer);
         clearTimeout(pongTimeout);
         if (isUnmounted) return;
+
+        // The server closed this socket because the player is out or the match is over: nothing to reconnect to.
+        if (event.code === CLOSE_ELIMINATED || event.code === CLOSE_MATCH_OVER) return;
 
         // Close code 4001 indicates the server closed this socket because a newer tab took over.
         if (event.code === 4001) {
@@ -303,6 +340,9 @@ export function useGameRoom(
       setRoster({});
       setBattle(null);
       setBattleResult(null);
+      setMatchInfo(null);
+      setEliminated(null);
+      setGameOver(null);
       setSynced(false);
       setSelfId(null);
     };
@@ -348,6 +388,9 @@ export function useGameRoom(
     roster,
     battle,
     battleResult,
+    matchInfo,
+    eliminated,
+    gameOver,
     dismissBattleResult,
     notice,
     sendWASD,

@@ -1,66 +1,58 @@
 /**
- * Shard names: parsing, the shard-count limit and region codes, which the Worker router and matchmaking share.
+ * Region codes and match ids, which the Worker router, the lobby and the room share.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  CONTINENTS,
-  MAX_SHARDS_PER_REGION,
-  isContinent,
-  parseShardId,
-  regionalShardId
-} from "shared/shard-config";
+import { CONTINENTS, isContinent, newMatchId, parseMatchId } from "shared/shard-config";
+import { MATCH_CONFIG, matchConfigFromEnv } from "../match-config";
 
-describe("parseShardId", () => {
-  test("accepts a shard name with or without a region", () => {
-    expect(parseShardId("overworld-3")).toEqual({ continent: null, shard: 3 });
-    expect(parseShardId("eu-overworld-3")).toEqual({ continent: "eu", shard: 3 });
+describe("isContinent", () => {
+  test("accepts exactly the supported region codes", () => {
+    for (const c of CONTINENTS) expect(isContinent(c)).toBe(true);
+    for (const bad of ["", "NA", "an", "antarctica", "na-1"]) expect(isContinent(bad)).toBe(false);
   });
+});
 
-  test("accepts every shard from 1 up to the limit and nothing above it", () => {
-    for (let shard = 1; shard <= MAX_SHARDS_PER_REGION; shard++) {
-      expect(parseShardId(`na-overworld-${shard}`)).toEqual({ continent: "na", shard });
+describe("match ids", () => {
+  test("a new id is region-prefixed, parses back and is not repeated", () => {
+    const ids = new Set<string>();
+    for (const c of CONTINENTS) {
+      const id = newMatchId(c);
+      expect(id).toMatch(new RegExp(`^${c}-[0-9a-f]{12}$`));
+      expect(parseMatchId(id)).toEqual({ continent: c });
+      ids.add(id);
     }
-    expect(parseShardId(`na-overworld-${MAX_SHARDS_PER_REGION + 1}`)).toBeNull();
-    expect(parseShardId("na-overworld-0")).toBeNull();
-    expect(parseShardId("na-overworld-999")).toBeNull();
+    expect(ids.size).toBe(CONTINENTS.length);
+    expect(new Set(Array.from({ length: 50 }, () => newMatchId("na"))).size).toBe(50);
   });
 
-  test("raising the limit is the only change needed to allow more shards", () => {
-    // The old pattern hard-coded 1-16 separately; the number must come only from MAX_SHARDS_PER_REGION.
-    expect(parseShardId(`as-overworld-${MAX_SHARDS_PER_REGION}`)?.shard).toBe(MAX_SHARDS_PER_REGION);
-  });
-
-  test("rejects unknown regions and malformed names", () => {
+  test("rejects anything that is not a well-formed match id", () => {
     for (const bad of [
-      "xx-overworld-1",
-      "overworld-",
-      "overworld-01",
-      "overworld-+1",
-      "overworld-1.5",
-      "na-overworld-1-extra",
-      "na_overworld-1",
-      "NA-overworld-1",
-      "na-overworld-1 ",
-      " na-overworld-1",
-      "",
-      "not-a-room"
+      "", "na", "na-", "na-overworld-1", "overworld-1", "xx-0123456789ab", "na-0123456789a", "na-0123456789abc",
+      "NA-0123456789ab", "na-0123456789AB", "na-0123456789ag", " na-0123456789ab", "na-0123456789ab\n"
     ]) {
-      expect(parseShardId(bad)).toBeNull();
+      expect(parseMatchId(bad)).toBeNull();
     }
   });
 });
 
-describe("regions and ids", () => {
-  test("every region code is recognized and anything else is not", () => {
-    for (const c of CONTINENTS) expect(isContinent(c)).toBe(true);
-    expect(isContinent("an")).toBe(false);
-    expect(isContinent("NA")).toBe(false);
-    expect(isContinent("")).toBe(false);
+describe("matchConfigFromEnv", () => {
+  test("defaults: 20 players, start with 2 after 15 seconds", () => {
+    expect(matchConfigFromEnv({})).toEqual(MATCH_CONFIG);
+    expect(MATCH_CONFIG).toMatchObject({ maxPlayers: 20, minPlayers: 2, startWaitSeconds: 15 });
   });
 
-  test("a built shard id parses back to the same parts", () => {
-    for (const c of CONTINENTS) {
-      expect(parseShardId(regionalShardId(c, 7))).toEqual({ continent: c, shard: 7 });
-    }
+  test("applies valid overrides", () => {
+    expect(
+      matchConfigFromEnv({
+        MATCH_MAX_PLAYERS: "8", MATCH_MIN_PLAYERS: "3", MATCH_START_WAIT_SECONDS: "1", MATCH_MAX_MINUTES: "5"
+      })
+    ).toEqual({ maxPlayers: 8, minPlayers: 3, startWaitSeconds: 1, maxMinutes: 5 });
+  });
+
+  test("ignores invalid values and never lets the minimum exceed the maximum or drop below 2", () => {
+    expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "abc", MATCH_START_WAIT_SECONDS: "-1" })).toEqual(MATCH_CONFIG);
+    expect(matchConfigFromEnv({ MATCH_MIN_PLAYERS: "1" }).minPlayers).toBe(MATCH_CONFIG.minPlayers);
+    expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "4", MATCH_MIN_PLAYERS: "9" }).minPlayers).toBe(4);
+    expect(matchConfigFromEnv({ MATCH_START_WAIT_SECONDS: "0" }).startWaitSeconds).toBe(0);
   });
 });

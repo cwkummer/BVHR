@@ -3,8 +3,10 @@
  * Coordinates:
  *  1. Google Identity Services sign-in and exchange of Google ID tokens for minimal session tokens.
  *  2. Session persistence in `sessionStorage` and background `/api/me` session verification.
- *  3. Regional shard matchmaking (/api/join) with resume support, epoch guarding, and in-flight deduplication.
- *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), and turn-based combat UI (BattleModal).
+ *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
+ *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
+ *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), duel playback (BattleModal) and the
+ *     lobby, elimination and results screens.
  */
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useGameRoom } from "./hooks/useGameRoom";
@@ -15,14 +17,20 @@ import { StatChoiceScreen } from "./components/StatChoiceScreen";
 import type { CoreStats } from "shared/duel-config";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BattleResultModal } from "./components/BattleResultModal";
+import { LobbyScreen } from "./components/LobbyScreen";
+import { MatchEndScreen } from "./components/MatchEndScreen";
 import {
   createApiClient,
   publicApiClient,
   readApiError,
-  type JoinRoomSuccess
+  type JoinSuccess
 } from "./api/client";
 
-type RoomSession = JoinRoomSuccess;
+/** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
+type JoinState = JoinSuccess & { receivedAt: number };
+
+/** How often a player waiting in the lobby asks again (the server forgets a silent player after about 8 s). */
+const LOBBY_POLL_MS = 3_000;
 
 /**
  * Sentinel error thrown when an authenticated API call receives HTTP 401,
@@ -37,8 +45,8 @@ class AuthExpiredError extends Error {
 }
 
 /**
- * Thrown when the server cannot issue a ticket for the exact room requested, so reconnecting to it
- * is pointless and the client should re-run `/api/join` instead of retrying the same room.
+ * Thrown when `/api/join` no longer leads to the match the socket belongs to (it is over, or the player is out
+ * of it), so reconnecting is pointless and the client should show where `/api/join` now sends the player.
  */
 class RoomUnavailableError extends Error {
   constructor(message = "Room unavailable") {
@@ -165,7 +173,10 @@ export default function App() {
       return null;
     }
   });
-  const [session, setSession] = useState<RoomSession | null>(null);
+  const [joined, setJoined] = useState<JoinState | null>(null);
+  // The player's own id (from `/api/me`), needed for screens shown when no room is connected.
+  const [myUserId, setMyUserId] = useState<string | null>(null);
+  const session = joined?.status === "match" ? joined : null;
   const [joinError, setJoinError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
@@ -177,24 +188,23 @@ export default function App() {
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
   /**
-   * Clears stored credentials, last-joined room hint, and active React auth/room state,
+   * Clears stored credentials and active React auth/room state,
    * while advancing `joinEpochRef` to invalidate any in-flight asynchronous join requests.
    */
-  const clearExpiredSession = useCallback((keepRoomHint = false) => {
+  const clearExpiredSession = useCallback(() => {
     joinEpochRef.current += 1;
     authRef.current = null;
     sessionStorage.removeItem("rpg_auth");
-    if (!keepRoomHint) sessionStorage.removeItem("rpg_last_room");
     setAuth(null);
-    setSession(null);
+    setJoined(null);
   }, []);
 
   /**
    * Handles an unrecoverable HTTP 401 by clearing the session and asking for a manual sign-in.
-   * The last-room hint is kept so signing back in resumes the same shard (and any battle in it).
+   * The player's match is remembered by the server, so signing back in leads straight back to it.
    */
   const handleAuthExpired = useCallback(() => {
-    clearExpiredSession(true);
+    clearExpiredSession();
     setJoinError("Session expired. Please sign in with Google again.");
   }, [clearExpiredSession]);
 
@@ -320,51 +330,38 @@ export default function App() {
    * Signs the user out explicitly and clears any displayed matchmaking or auth error.
    */
   const signOut = useCallback(() => {
-    clearExpiredSession(false);
+    clearExpiredSession();
     setJoinError(null);
   }, [clearExpiredSession]);
 
   /**
-   * Requests a regional shard assignment and one-time WebSocket ticket from `/api/join`,
-   * passing any previously visited `rpg_last_room` so the server can resume an active player/battle.
+   * Asks `/api/join` where the player belongs: the lobby queue, their match (with a one-time WebSocket ticket), or
+   * the results of a match that has ended. Asking again is always safe.
    */
-  const requestRoom = useCallback(
-    async (): Promise<RoomSession> => {
-      const resumeRoomId = sessionStorage.getItem("rpg_last_room");
-      const res = await authedRequest((token) =>
-        createApiClient(token).api.join.$post({ json: resumeRoomId ? { resumeRoomId } : {} })
-      );
+  const requestJoin = useCallback(
+    async (): Promise<JoinState> => {
+      const res = await authedRequest((token) => createApiClient(token).api.join.$post());
       if (!res.ok) {
-        throw new Error(await readApiError(res, "Failed to join room"));
+        throw new Error(await readApiError(res, "Failed to join"));
       }
-      const next = await res.json();
-      sessionStorage.setItem("rpg_last_room", next.roomId);
-      return next;
+      return { ...(await res.json()), receivedAt: Date.now() };
     },
     [authedRequest]
   );
 
   /**
-   * Mints a fresh short-lived WebSocket ticket for `targetRoomId` when reconnecting
-   * after the initial one-shot ticket has already been used.
+   * Gets a fresh WebSocket ticket for reconnecting to `targetRoomId`: asks `/api/join` again, which leads back
+   * to the same match for as long as the player is in it. 429 and 5xx are transient and retried with backoff.
    */
   const fetchWsTicket = useCallback(
     async (targetRoomId: string): Promise<string> => {
-      const res = await authedRequest((token) =>
-        createApiClient(token).api["ws-ticket"].$post({ json: { roomId: targetRoomId } })
-      );
-      // 409: the server will not take us back into this exact room (e.g. full); re-matchmake.
-      // 503 is treated as transient and retried with the normal reconnect backoff.
-      if (res.status === 409) {
-        throw new RoomUnavailableError(await readApiError(res, "Room unavailable"));
-      }
+      const res = await authedRequest((token) => createApiClient(token).api.join.$post());
       if (!res.ok) {
-        throw new Error(await readApiError(res, "Failed to mint WebSocket ticket"));
+        throw new Error(await readApiError(res, "Failed to get a reconnect ticket"));
       }
       const data = await res.json();
-      // A ticket is bound to one room; never use one minted for a different shard.
-      if (data.roomId !== targetRoomId) {
-        throw new RoomUnavailableError("Server returned a ticket for a different room");
+      if (data.status !== "match" || data.roomId !== targetRoomId) {
+        throw new RoomUnavailableError("This match is no longer available");
       }
       return data.wsTicket;
     },
@@ -387,7 +384,9 @@ export default function App() {
       .then(async (res) => {
         if (cancelled || !res.ok) return;
         const data = await res.json();
-        if (!cancelled) setStatsChosen(data.profile.statsChosen);
+        if (cancelled) return;
+        setStatsChosen(data.profile.statsChosen);
+        setMyUserId(data.profile.id);
       })
       .catch(() => {
         // Expiry is handled inside authedRequest; keep the session on any transient failure.
@@ -399,7 +398,7 @@ export default function App() {
   }, [signedIn, authedRequest]);
 
   // Shares a single in-flight /api/join promise across retry effects and shard failovers.
-  const inFlightJoinRef = useRef<Promise<RoomSession> | null>(null);
+  const inFlightJoinRef = useRef<Promise<JoinState> | null>(null);
 
   /**
    * Executes or joins an in-flight `/api/join` request while enforcing cancellation
@@ -407,7 +406,7 @@ export default function App() {
    */
   const runJoinRequest = useCallback(
     (epoch: number, isCancelled?: () => boolean) => {
-      const task = (inFlightJoinRef.current ?? requestRoom()).finally(() => {
+      const task = (inFlightJoinRef.current ?? requestJoin()).finally(() => {
         if (inFlightJoinRef.current === task) {
           inFlightJoinRef.current = null;
         }
@@ -418,17 +417,17 @@ export default function App() {
         .then((nextRoom) => {
           if (isCancelled?.() || joinEpochRef.current !== epoch) return;
           setJoinError(null);
-          setSession(nextRoom);
+          setJoined(nextRoom);
         })
         .catch((err: Error) => {
           if (isCancelled?.() || joinEpochRef.current !== epoch) return;
           setJoinError(err.message);
         });
     },
-    [requestRoom]
+    [requestJoin]
   );
 
-  // Automatically join a regional shard once authenticated or when the user clicks Retry World Join.
+  // Automatically ask `/api/join` once authenticated with chosen stats, or when the user clicks Retry World Join.
   useEffect(() => {
     if (!signedIn || statsChosen !== true) {
       inFlightJoinRef.current = null;
@@ -460,16 +459,40 @@ export default function App() {
     [authedRequest]
   );
 
+  // While waiting in the lobby, ask again every few seconds: that keeps the player in the queue and finds the match
+  // as soon as it has started. The countdown makes the last wait shorter so the game starts promptly.
+  useEffect(() => {
+    if (!signedIn || joined?.status !== "lobby") return;
+    const { startsAt, serverNow } = joined.lobby;
+    const untilStart = startsAt === null ? null : startsAt - serverNow - (Date.now() - joined.receivedAt);
+    const delay = untilStart !== null && untilStart < LOBBY_POLL_MS ? Math.max(1_000, untilStart + 400) : LOBBY_POLL_MS;
+    const epoch = joinEpochRef.current;
+    let cancelled = false;
+    const timer = setTimeout(() => runJoinRequest(epoch, () => cancelled), delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [signedIn, joined, runJoinRequest]);
+
   /**
-   * Triggered by `useGameRoom` when repeated initial WebSocket connection attempts fail,
-   * clearing the cached `rpg_last_room` hint and re-running shard selection.
+   * Triggered by `useGameRoom` when the match can no longer be reached (it is over, or the player is out of it):
+   * asks `/api/join` again so the player lands on the right screen.
    */
   const handleShardUnavailable = useCallback(() => {
     if (!signedIn) return;
     const epoch = ++joinEpochRef.current;
-    sessionStorage.removeItem("rpg_last_room");
     runJoinRequest(epoch);
   }, [signedIn, runJoinRequest]);
+
+  /** "Back to lobby": leaves the finished or lost match, then queues again. Rejects with a readable message. */
+  const leaveMatch = useCallback(async () => {
+    const res = await authedRequest((token) => createApiClient(token).api.match.leave.$post());
+    if (!res.ok) throw new Error(await readApiError(res, "Could not leave the match"));
+    joinEpochRef.current += 1;
+    setJoined(null);
+    setRetryNonce((n) => n + 1);
+  }, [authedRequest]);
 
   // Connect to the assigned GameRoom Durable Object and subscribe to live world/combat updates.
   const {
@@ -482,6 +505,9 @@ export default function App() {
     roster,
     battle,
     battleResult,
+    matchInfo,
+    eliminated,
+    gameOver,
     dismissBattleResult,
     notice,
     sendWASD,
@@ -522,7 +548,7 @@ export default function App() {
             </button>
           )}
           <button
-            // Without a session this is only dismissing an expiry notice, so the resume hint stays.
+            // Without a session this is only dismissing an expiry notice.
             onClick={auth ? signOut : () => setJoinError(null)}
             className="px-4 py-2 rounded bg-slate-800 text-white text-sm border border-slate-600 cursor-pointer"
           >
@@ -548,11 +574,34 @@ export default function App() {
     );
   }
 
-  // Render matchmaking loading state while awaiting /api/join shard assignment.
+  // New players choose their stats once before anything else.
+  if (statsChosen === false) {
+    return <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} />;
+  }
+
+  // The player's game is over: the match ended (from the socket, or found on join after a reload) ...
+  const finalResults = gameOver ?? (joined?.status === "results" ? joined.results : null);
+  if ((finalResults || eliminated) && (myUserId ?? canvasPlayerId)) {
+    return (
+      <MatchEndScreen
+        myId={(myUserId ?? canvasPlayerId)!}
+        results={finalResults}
+        eliminated={eliminated}
+        onBack={leaveMatch}
+      />
+    );
+  }
+
+  // Waiting in the lobby queue for enough players.
+  if (joined?.status === "lobby") {
+    return <LobbyScreen lobby={joined.lobby} receivedAt={joined.receivedAt} onSignOut={signOut} />;
+  }
+
+  // Waiting for /api/join to answer.
   if (!session) {
     return (
       <main className="w-full h-screen bg-slate-950 text-white flex items-center justify-center">
-        Finding regional world...
+        Finding your game...
       </main>
     );
   }
@@ -571,8 +620,11 @@ export default function App() {
           return (
             <>
               <div>You: {activeUsername}</div>
-              <div className="text-sky-300">Shard: {session.roomId}</div>
-              <div className="text-slate-400 mt-1">Use WASD to walk into a yellow building with another player</div>
+              <div className="text-sky-300">
+                Match: {session.roomId}
+                {matchInfo && ` · ${matchInfo.playersAlive} of ${matchInfo.playersTotal} players left`}
+              </div>
+              <div className="text-slate-400 mt-1">Walk into a yellow building with another player to duel. Lose and you are out.</div>
               {notice && (
                 <div role="status" className="mt-1 text-amber-300">
                   {notice}
@@ -617,8 +669,6 @@ export default function App() {
       )}
 
       {/* Duel playback shown whenever the player is in an active duel */}
-      {signedIn && statsChosen === false && <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} />}
-
       {battle && selfId && (
         <BattleModal
           myId={selfId}

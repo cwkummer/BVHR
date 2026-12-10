@@ -66,11 +66,14 @@ export class RewardOutbox {
   }
 
   /**
-   * Retries every reward whose retry time has passed. A failure reschedules it with backoff instead of
+   * Retries every reward whose retry time has passed (or, with `includeNotYetDue`, every reward: used when the
+   * match is over and the room only waits for its rewards to be credited before wiping itself). A failure reschedules it with backoff instead of
    * dropping it, and is logged loudly once it has failed `MAX_REWARD_ATTEMPTS` times.
    */
-  async flushDue(now: number): Promise<void> {
-    const due = this.db.select().from(pendingRewards).where(lte(pendingRewards.nextRetryAt, now)).all();
+  async flushDue(now: number, includeNotYetDue = false): Promise<void> {
+    const due = includeNotYetDue
+      ? this.db.select().from(pendingRewards).all()
+      : this.db.select().from(pendingRewards).where(lte(pendingRewards.nextRetryAt, now)).all();
 
     for (const reward of due) {
       if (this.inFlight.has(reward.id)) continue;

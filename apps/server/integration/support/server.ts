@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { mintSessionToken } from "../../src/auth";
+import { mintSessionToken, mintWsTicket } from "../../src/auth";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const SECRET = "integration-test-secret-0123456789abcdef"; // must satisfy the 32-character minimum
@@ -33,6 +33,8 @@ export type TestServer = {
   wsUrl: string;
   /** A valid session token for a seeded user. */
   token(userId: string): Promise<string>;
+  /** A valid WebSocket ticket for `userId` and `roomId`, minted directly (the API only hands out a player's own). */
+  wsTicket(userId: string, roomId: string): Promise<string>;
   /** Direct access to the Worker's local D1 database (for assertions and for changing a user's stats). */
   db: Database;
   /** Recent Worker log output, for diagnosing a failing test. */
@@ -58,7 +60,7 @@ function run(cmd: string[]): void {
  * Boots a Worker with a fresh, migrated and seeded local database and resolves once it answers
  * `/api/health`. Call `stop()` in `afterAll`.
  */
-export async function startServer(users: SeedUser[]): Promise<TestServer> {
+export async function startServer(users: SeedUser[], options: { vars?: Record<string, string> } = {}): Promise<TestServer> {
   const stateDir = mkdtempSync(join(tmpdir(), "bvhr-it-"));
   // wrangler refuses to start when the configured static-assets directory is missing, as on a fresh checkout
   // or in CI where the client has not been built. These tests never request a static file, so an empty one is fine.
@@ -94,6 +96,8 @@ export async function startServer(users: SeedUser[]): Promise<TestServer> {
       "--var", "GOOGLE_CLIENT_ID:integration-test",
       // Short duel rounds so a duel takes a second or two instead of about twenty.
       "--var", `DUEL_ROUND_MS:${ROUND_MS}`,
+      // A match starts one second after two players have queued (production: 15 seconds); a test can override.
+      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", ...options.vars }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
       "--show-interactive-dev-session=false"
     ],
     { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } }
@@ -128,6 +132,7 @@ export async function startServer(users: SeedUser[]): Promise<TestServer> {
     baseUrl,
     wsUrl: `ws://localhost:${port}`,
     token: (userId) => mintSessionToken(SECRET, userId, userId),
+    wsTicket: (userId, roomId) => mintWsTicket(SECRET, userId, roomId, Date.now()),
     db,
     logs: () => output.join(""),
     async stop() {

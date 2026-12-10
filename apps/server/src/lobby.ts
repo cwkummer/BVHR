@@ -1,0 +1,167 @@
+/**
+ * The regional lobby Durable Object (`Lobby`, one per region). Players waiting for a game queue here. Once
+ * `minPlayers` are queued a countdown of `startWaitSeconds` begins; when it ends (or the queue holds
+ * `maxPlayers`) the first `maxPlayers` queued players become the fixed roster of a new match: the lobby
+ * creates the match's `GameRoom`, records the match in D1 and assigns each player to it (`users.match_id`).
+ * From then on the player's `/api/join` leads to that match, never back here.
+ *
+ * Players have no connection to the lobby. They poll `/api/join`, which calls `join()`; each call counts as
+ * "still here", and a player who has not been seen for `STALE_MS` is dropped from the queue.
+ *
+ * Starting a match takes several steps (create room, write D1) and may be interrupted, so the chosen roster
+ * is saved first as `pending` and the steps are repeated until they all succeed; each step is idempotent.
+ */
+import { DurableObject } from "cloudflare:workers";
+import { newMatchId, type Continent } from "shared/shard-config";
+import type { LobbyStatus } from "shared/protocol";
+import type { Env } from "./index";
+import { matchConfigFromEnv } from "./match-config";
+import { locationHintFor } from "./regions";
+
+/** A queued player who has not polled for this long has left. Clients poll every few seconds. */
+export const LOBBY_STALE_MS = 8_000;
+const START_RETRY_MS = 2_000;
+
+type QueueEntry = { userId: string; username: string; seenAt: number };
+type Pending = { matchId: string; players: { id: string; username: string }[] };
+type LobbyState = { region: Continent; queue: QueueEntry[]; startsAt: number | null; pending: Pending | null };
+
+export class Lobby extends DurableObject<Env> {
+  private loaded: LobbyState | null = null;
+  // Serializes `join` and `alarm`: starting a match awaits other objects, and nothing may interleave with it.
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async load(region: Continent): Promise<LobbyState> {
+    if (!this.loaded) {
+      this.loaded = (await this.ctx.storage.get<LobbyState>("state")) ?? {
+        region,
+        queue: [],
+        startsAt: null,
+        pending: null
+      };
+    }
+    return this.loaded;
+  }
+
+  private async save(state: LobbyState): Promise<void> {
+    await this.ctx.storage.put("state", state);
+  }
+
+  /** Queues the player (or refreshes them if already queued) and returns where the lobby stands. */
+  join(region: Continent, player: { userId: string; username: string }): Promise<LobbyStatus> {
+    return this.exclusive(async () => {
+      const state = await this.load(region);
+      const now = Date.now();
+      const existing = state.queue.find((e) => e.userId === player.userId);
+      if (existing) {
+        existing.seenAt = now;
+        existing.username = player.username;
+      } else {
+        state.queue.push({ ...player, seenAt: now });
+      }
+      await this.advance(state, now);
+      return this.status(state);
+    });
+  }
+
+  async alarm(): Promise<void> {
+    await this.exclusive(async () => {
+      const state = await this.load("na");
+      await this.advance(state, Date.now());
+    });
+  }
+
+  private status(state: LobbyState): LobbyStatus {
+    const config = matchConfigFromEnv(this.env);
+    return {
+      queued: state.queue.length,
+      minPlayers: config.minPlayers,
+      maxPlayers: config.maxPlayers,
+      startsAt: state.startsAt,
+      serverNow: Date.now()
+    };
+  }
+
+  /**
+   * Moves the lobby forward: finishes an interrupted start, drops players who left, begins or cancels the
+   * countdown and starts a match when it is due, then saves and arms the alarm for whatever happens next.
+   */
+  private async advance(state: LobbyState, now: number): Promise<void> {
+    const config = matchConfigFromEnv(this.env);
+    let retry = false;
+
+    if (state.pending && !(await this.commit(state))) retry = true;
+
+    while (!retry) {
+      state.queue = state.queue.filter((e) => now - e.seenAt <= LOBBY_STALE_MS);
+      if (state.queue.length < config.minPlayers) {
+        state.startsAt = null;
+        break;
+      }
+      state.startsAt ??= now + config.startWaitSeconds * 1000;
+      if (state.queue.length < config.maxPlayers && now < state.startsAt) break;
+
+      const chosen = state.queue.slice(0, config.maxPlayers);
+      state.queue = state.queue.slice(config.maxPlayers);
+      state.startsAt = null;
+      state.pending = {
+        matchId: newMatchId(state.region),
+        players: chosen.map((e) => ({ id: e.userId, username: e.username }))
+      };
+      await this.save(state);
+      if (!(await this.commit(state))) retry = true;
+    }
+
+    await this.save(state);
+    let next: number | null = null;
+    if (retry) next = now + START_RETRY_MS;
+    else if (state.startsAt !== null) next = state.startsAt;
+    else if (state.queue.length > 0) next = Math.min(...state.queue.map((e) => e.seenAt)) + LOBBY_STALE_MS + 50;
+    if (next !== null) await this.ctx.storage.setAlarm(next);
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  /**
+   * Creates the match's room and records the match and every player's assignment in D1. Returns false (and
+   * leaves `pending` in place for a retry) if any step fails; all steps are safe to repeat.
+   */
+  private async commit(state: LobbyState): Promise<boolean> {
+    const pending = state.pending;
+    if (!pending) return true;
+    const config = matchConfigFromEnv(this.env);
+    try {
+      const room = this.env.GAME_ROOM.get(this.env.GAME_ROOM.idFromName(pending.matchId), {
+        locationHint: locationHintFor(state.region)
+      });
+      await room.initMatch({
+        matchId: pending.matchId,
+        region: state.region,
+        players: pending.players,
+        maxMinutes: config.maxMinutes
+      });
+      await this.env.DB.batch([
+        this.env.DB.prepare(
+          "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)"
+        ).bind(pending.matchId, state.region, Date.now()),
+        ...pending.players.map((p) =>
+          this.env.DB.prepare("UPDATE users SET match_id = ? WHERE id = ? AND match_id IS NULL").bind(
+            pending.matchId,
+            p.id
+          )
+        )
+      ]);
+      state.pending = null;
+      await this.save(state);
+      return true;
+    } catch (err) {
+      console.error(`Could not start match ${pending.matchId}; will retry:`, err);
+      return false;
+    }
+  }
+}

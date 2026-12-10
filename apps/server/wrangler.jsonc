@@ -37,15 +37,17 @@
     { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
     { "name": "TICKET_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
   ],
-  // Durable Object namespace binding for stateful regional overworld shard rooms (GameRoom).
+  // Durable Object namespaces: one GameRoom per match, and one Lobby per region (the queue players wait in).
   "durable_objects": {
     "bindings": [
-      { "name": "GAME_ROOM", "class_name": "GameRoom" }
+      { "name": "GAME_ROOM", "class_name": "GameRoom" },
+      { "name": "LOBBY", "class_name": "Lobby" }
     ]
   },
-  // SQLite-backed Durable Object migration tag for GameRoom.
+  // SQLite-backed Durable Object migrations: v1 created GameRoom, v2 adds Lobby.
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["Lobby"] }
   ],
   // Production environment override with separate Worker name and production D1 database.
   "env": {
@@ -78,12 +80,14 @@
       ],
       "durable_objects": {
         "bindings": [
-          { "name": "GAME_ROOM", "class_name": "GameRoom" }
+          { "name": "GAME_ROOM", "class_name": "GameRoom" },
+          { "name": "LOBBY", "class_name": "Lobby" }
         ]
       },
-      // Environment overrides do not inherit `migrations`, so the SQLite DO class must be declared here too.
+      // Environment overrides do not inherit `migrations`, so the SQLite DO classes must be declared here too.
       "migrations": [
-        { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
+        { "tag": "v1", "new_sqlite_classes": ["GameRoom"] },
+        { "tag": "v2", "new_sqlite_classes": ["Lobby"] }
       ]
     }
   }

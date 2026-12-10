@@ -33,10 +33,16 @@ const user = (id: string) =>
 const claimsFor = (id: string) =>
   server.db.query("SELECT xp, gold FROM reward_claims WHERE user_id = ?").all(id) as { xp: number; gold: number }[];
 
+/** Queues the players together (they become one match), returning their clients in order. */
+async function joinTogether(...userIds: string[]) {
+  const joined = await GameClient.joinMatch(server, userIds);
+  joined.forEach(track);
+  return joined;
+}
+
 /** Joins two players and walks the first, then the second, into the tavern. */
 async function meetInTavern(first: string, second: string) {
-  const a = track(await GameClient.join(server, first));
-  const b = track(await GameClient.join(server, second));
+  const [a, b] = await joinTogether(first, second);
   await a.walkInto("tavern");
   await b.walkInto("tavern");
   return { a, b };
@@ -74,8 +80,7 @@ function expectConsistentDuel(battle: BattleState) {
 
 describe("encounters", () => {
   test("a lone player in a building starts nothing; a second player entering starts a duel with the full result", async () => {
-    const a = track(await GameClient.join(server, "alice1"));
-    const b = track(await GameClient.join(server, "bob1"));
+    const [a, b] = await joinTogether("alice1", "bob1");
     await a.walkInto("tavern");
     await sleep(1_000);
     expect(a.all("BATTLE_STARTED")).toHaveLength(0);
@@ -96,8 +101,7 @@ describe("encounters", () => {
   });
 
   test("players in different buildings do not fight", async () => {
-    const a = track(await GameClient.join(server, "alice2"));
-    const b = track(await GameClient.join(server, "bob2"));
+    const [a, b] = await joinTogether("alice2", "bob2");
     await a.walkInto("tavern");
     await b.walkInto("bank");
     await sleep(2_500);
@@ -132,8 +136,7 @@ describe("duels and rewards", () => {
   });
 
   test("a duel uses the player's current stats and gear from D1, not what they had when they joined", async () => {
-    const a = track(await GameClient.join(server, "alice4"));
-    const b = track(await GameClient.join(server, "bob4"));
+    const [a, b] = await joinTogether("alice4", "bob4");
     // Changed after both are connected.
     server.db.run("UPDATE users SET attack = 3, defense = 4, stamina = 5, weapon_bonus = 7, armor_bonus = 5 WHERE id = 'alice4'");
     server.db.run("UPDATE users SET attack = 4, defense = 4, stamina = 4 WHERE id = 'bob4'");
@@ -175,11 +178,12 @@ describe("dropping out of a duel", () => {
     // The opponent is not told they left: the duel is still going.
     expect(a.all("PLAYER_LEFT", mark)).toHaveLength(0);
 
-    // A new ticket for the same room is issued and the duel is restored, with every round, to resume playback.
-    const ticket = await post(server, "/api/ws-ticket", "bob6", { roomId: b.roomId });
-    expect(ticket.status).toBe(200);
+    // The player's join leads straight back to the same match, and the duel is restored with every round to
+    // resume playback.
+    const roomBefore = b.roomId;
     const mark2 = b.mark();
-    await b.connect(ticket.json.roomId, ticket.json.wsTicket);
+    await b.reconnect();
+    expect(b.roomId).toBe(roomBefore);
     const sync = b.all("SYNC_STATE", mark2)[0];
     expect(sync.battle?.id).toBe(started.battle.id);
     expect(sync.battle?.reveal).toEqual(started.battle.reveal);
@@ -203,21 +207,25 @@ describe("dropping out of a duel", () => {
 });
 
 describe("rematches", () => {
-  test("finished opponents standing together do not fight again, but a newcomer fights one of them", async () => {
-    const { a, b } = await meetInTavern("alice8", "bob8");
-    await a.waitFor("BATTLE_ENDED", undefined, 20_000);
-    const startedBefore = a.all("BATTLE_STARTED").length;
+  test("after a duel the eliminated player is out; the winner stays and fights the next player", async () => {
+    const [a, b, c] = await joinTogether("alice8", "bob8", "cara8");
+    await a.walkInto("tavern");
+    await b.walkInto("tavern");
+    const end = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
+    const winner = end.winnerId === "alice8" ? a : b;
+    const loser = winner === a ? b : a;
 
-    // Past the 3s post-battle immunity, nothing happens while both just stand there.
-    await sleep(5_000);
-    expect(a.all("BATTLE_STARTED")).toHaveLength(startedBefore);
-    expect(b.all("BATTLE_STARTED")).toHaveLength(startedBefore);
+    // The loser is out of the match (no spectating); the winner and the newcomer are the two left.
+    const out = await loser.waitFor("ELIMINATED");
+    expect(out).toMatchObject({ place: 3, playersTotal: 3 });
+    expect(winner.all("ELIMINATED")).toHaveLength(0);
+    expect(c.all("PLAYER_LEFT").map((m) => m.playerId)).toEqual([loser.userId]);
 
-    // A newcomer walking in is matched with one of the idle players.
-    const c = track(await GameClient.join(server, "cara8"));
+    // Past the 3s post-battle immunity the winner fights whoever walks in next.
+    await sleep(3_200);
     await c.walkInto("tavern");
     const started = await c.waitFor("BATTLE_STARTED");
-    expect([started.battle.player1Id, started.battle.player2Id]).toContain("cara8");
-    await c.waitFor("BATTLE_ENDED", undefined, 20_000);
+    expect([started.battle.player1Id, started.battle.player2Id].sort()).toEqual([winner.userId, "cara8"].sort());
+    await c.waitFor("GAME_OVER", undefined, 20_000);
   });
 });

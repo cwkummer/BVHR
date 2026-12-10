@@ -1,6 +1,6 @@
 /**
  * HTTP rate limits against a real Worker with its rate limit bindings: sign-in per client IP (10 a minute),
- * and joins and reconnect tickets per user and route (30 a minute each).
+ * and joins and leaving a match per user and route (30 a minute each).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { post } from "./support/client";
@@ -63,15 +63,12 @@ describe("rate limits", () => {
     expect((await post(server, "/api/join", "b")).status).toBe(200);
   });
 
-  test("reconnect tickets have their own limit, separate from joins", async () => {
-    // User "a" is out of joins, but its ticket allowance is untouched.
+  test("leaving a match has its own limit, separate from joins", async () => {
+    // User "a" is out of joins, but its leave allowance is untouched.
     expect((await post(server, "/api/join", "a")).status).toBe(429);
-    expect((await post(server, "/api/ws-ticket", "a", { roomId: "na-overworld-1" })).status).toBe(200);
+    expect((await post(server, "/api/match/leave", "a")).status).toBe(200);
 
-    const statuses = await sendUntilRefused(
-      30,
-      async () => (await post(server, "/api/ws-ticket", "b", { roomId: "na-overworld-1" })).status
-    );
+    const statuses = await sendUntilRefused(30, async () => (await post(server, "/api/match/leave", "b")).status);
     const refusedAt = statuses.indexOf(429);
     expect(refusedAt).toBeGreaterThanOrEqual(30);
     expect(refusedAt).toBeLessThanOrEqual(60);

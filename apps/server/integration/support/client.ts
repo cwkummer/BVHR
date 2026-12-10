@@ -44,6 +44,25 @@ export async function upgradeStatus(
   return res.status;
 }
 
+/** Polls `/api/join` until the player is in a match (rather than the lobby) and returns where to connect. */
+export async function waitForMatch(
+  server: TestServer,
+  userId: string,
+  timeoutMs = 20_000
+): Promise<{ roomId: string; wsTicket: string }> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const res = await post(server, "/api/join", userId);
+    if (res.status === 200 && res.json.status === "match") return res.json;
+    if (res.status !== 200 || res.json.status !== "lobby") {
+      throw new Error(`/api/join for ${userId}: ${res.status} ${JSON.stringify(res.json)}`);
+    }
+    if (Date.now() > deadline) throw new Error(`${userId} was not put into a match within ${timeoutMs}ms`);
+    // The real client polls every few seconds; `/api/join` allows 30 requests a minute per user.
+    await sleep(1_000);
+  }
+}
+
 export class GameClient {
   readonly messages: ServerMessage[] = [];
   selfId = "";
@@ -60,31 +79,42 @@ export class GameClient {
     readonly userId: string
   ) {}
 
-  /** Joins through matchmaking (`/api/join`) and connects. */
-  static async join(server: TestServer, userId: string, body: unknown = {}): Promise<GameClient> {
+  /**
+   * Queues in the lobby (polling `/api/join` like the real client) until the player is assigned to a match, then
+   * connects to it. A match needs another player to start, so queue the others at the same time (see `joinMatch`).
+   */
+  static async join(server: TestServer, userId: string, timeoutMs = 20_000): Promise<GameClient> {
     const client = new GameClient(server, userId);
-    const res = await post(server, "/api/join", userId, body);
-    if (res.status !== 200) throw new Error(`/api/join failed for ${userId}: ${res.status} ${JSON.stringify(res.json)}`);
-    await client.connect(res.json.roomId, res.json.wsTicket);
+    const { roomId, wsTicket } = await waitForMatch(server, userId, timeoutMs);
+    await client.connect(roomId, wsTicket);
     return client;
   }
 
-  /** Connects to a specific room through `/api/ws-ticket`. */
-  static async joinRoom(server: TestServer, userId: string, roomId: string): Promise<GameClient> {
-    const client = new GameClient(server, userId);
-    await client.reconnect(roomId);
-    return client;
+  /** Queues every listed player at once and returns their connected clients, in the same order. */
+  static joinMatch(server: TestServer, userIds: string[]): Promise<GameClient[]> {
+    return Promise.all(userIds.map((id) => GameClient.join(server, id)));
   }
 
-  /** (Re)connects using a fresh ticket for `roomId` (defaults to the current room). */
-  async reconnect(roomId = this.roomId): Promise<void> {
-    const res = await post(this.server, "/api/ws-ticket", this.userId, { roomId });
-    if (res.status !== 200) throw new Error(`/api/ws-ticket failed for ${this.userId}: ${res.status} ${JSON.stringify(res.json)}`);
+  /** (Re)connects to the player's match using a fresh ticket from `/api/join`. */
+  async reconnect(): Promise<void> {
+    const res = await post(this.server, "/api/join", this.userId);
+    if (res.status !== 200 || res.json.status !== "match") {
+      throw new Error(`/api/join did not return a match for ${this.userId}: ${res.status} ${JSON.stringify(res.json)}`);
+    }
     await this.connect(res.json.roomId, res.json.wsTicket);
   }
 
-  /** Opens the socket and resolves after the first `SYNC_STATE`; rejects if the upgrade is refused. */
-  async connect(roomId: string, ticket: string, headers?: Record<string, string>): Promise<void> {
+  /**
+   * Opens the socket and resolves after the first `SYNC_STATE`; rejects if the upgrade is refused. Use
+   * `connect(..., { expectSync: false })` for a player who is out or whose match is over: the room then sends
+   * `ELIMINATED` or `GAME_OVER` and closes instead of syncing.
+   */
+  async connect(
+    roomId: string,
+    ticket: string,
+    headers?: Record<string, string>,
+    options: { expectSync?: boolean } = {}
+  ): Promise<void> {
     this.roomId = roomId;
     this.closeCode = null;
     const mark = this.messages.length;
@@ -100,7 +130,7 @@ export class GameClient {
       this.ws.onopen = () => resolve();
       this.ws.onerror = () => reject(new Error(`WebSocket to ${roomId} failed for ${this.userId}`));
     });
-    await this.waitFor("SYNC_STATE", undefined, 5_000, mark);
+    if (options.expectSync !== false) await this.waitFor("SYNC_STATE", undefined, 5_000, mark);
   }
 
   private onMessage(raw: string) {

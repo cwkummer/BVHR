@@ -1,6 +1,8 @@
 /**
- * Stateful regional shard Durable Object (`GameRoom`): the orchestrator that wires real-time movement,
- * zone encounters, duels and the reward outbox to the Durable Object runtime (sockets, SQLite, alarms).
+ * Match Durable Object (`GameRoom`): one instance is one match. The lobby creates it for a fixed roster
+ * (`initMatch`); it runs real-time movement, zone encounters, duels, elimination and the reward outbox on the
+ * Durable Object runtime (sockets, SQLite, alarms); and when the match is over and its result is safely in D1 it
+ * wipes its own storage, so the room exists only for one game.
  * The logic that does not need the runtime lives in `./room/*` so it can be unit tested on its own:
  *   movement.ts, duels.ts, rate-limit.ts, snapshots.ts  - pure game rules
  *   encounters.ts                                       - who fights whom
@@ -22,12 +24,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { and, eq, lte, min } from "drizzle-orm";
+import { and, count, eq, isNull, lte, min } from "drizzle-orm";
 import migrations from "../drizzle-do/migrations/migrations";
-import { players, battles, type PlayerRow } from "./db/do-schema";
+import { players, battles, matchState, roster, type MatchStateRow, type PlayerRow } from "./db/do-schema";
 import { parsePlayerIdHeader, type PlayerDuelStats, type PlayerIdentity } from "./player-identity";
-import { ROOM_HARD_CAP, ROOM_SOFT_CAP } from "shared/shard-config";
-import type { BattleState, ClientMessage, DuelReveal, ServerMessage } from "shared/protocol";
+import {
+  CLOSE_ELIMINATED,
+  CLOSE_MATCH_OVER,
+  type BattleState,
+  type ClientMessage,
+  type DuelReveal,
+  type MatchInfo,
+  type MatchResults,
+  type ServerMessage
+} from "shared/protocol";
 import type { Env } from "./index";
 import { BATTLE_REWARD_GOLD, BATTLE_REWARD_XP, POST_BATTLE_IMMUNITY_MS } from "./combat";
 import { cryptoRandom, type RandomSource } from "./duel/random";
@@ -47,6 +57,16 @@ import { SocketHub } from "./room/socket-hub";
 const ENCOUNTER_RETRY_MS = 2_000;
 const MOVEMENT_TICK_MS = 50;
 const POSITION_FLUSH_MS = 1_000;
+/** How long to wait before retrying the final D1 write of a finished match. */
+const FINALIZE_RETRY_MS = 5_000;
+
+/** What the lobby tells a new room: its id, region, fixed roster and how long the match may last. */
+export type MatchSpec = {
+  matchId: string;
+  region: string;
+  players: { id: string; username: string }[];
+  maxMinutes: number;
+};
 
 export class GameRoom extends DurableObject<Env> {
   db: DrizzleSqliteDODatabase;
@@ -61,6 +81,10 @@ export class GameRoom extends DurableObject<Env> {
   private lastPositionFlushAt = 0;
   // Earliest time a failed encounter start (D1 stats unavailable) may be retried; null when not backing off.
   private encounterRetryAt: number | null = null;
+  // Earliest time the final D1 write of a finished match may be retried; null when not backing off.
+  private finalizeRetryAt: number | null = null;
+  // Set once the room has wiped its storage after the match; it then refuses everything.
+  private wiped = false;
   // Where duel dice and initiative come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
@@ -89,14 +113,48 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Handles internal occupancy/player queries (`/internal/stats`) and WebSocket upgrade
-   * requests forwarded by the Worker entry point.
+   * Called by the lobby (over RPC) to turn this room into a match with a fixed roster. Repeating the call for a
+   * match that already exists changes nothing, so the lobby can safely retry.
+   */
+  async initMatch(spec: MatchSpec): Promise<void> {
+    if (this.getMatch()) return;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.db
+        .insert(matchState)
+        .values({
+          id: spec.matchId,
+          region: spec.region,
+          startedAt: now,
+          endsAt: now + spec.maxMinutes * 60_000,
+          status: "ACTIVE"
+        })
+        .run();
+      for (const p of spec.players) {
+        this.db.insert(roster).values({ playerId: p.id, username: p.username }).run();
+      }
+    });
+    await this.syncNextAlarm();
+  }
+
+  /**
+   * Whether `playerId` may leave this match for the lobby: they are on the roster and either eliminated or the
+   * match is over. Called by the Worker for "Back to lobby" while the match is still running.
+   */
+  canLeave(playerId: string): boolean {
+    if (this.wiped) return true;
+    const match = this.getMatch();
+    if (!match || match.status === "FINISHED") return true;
+    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    return !entry || entry.place !== null;
+  }
+
+  /**
+   * Handles WebSocket upgrade requests forwarded by the Worker entry point. Only players on the match's roster
+   * get in; an eliminated player, or anyone arriving after the match ended, is told so and disconnected.
    */
   async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname === "/internal/stats") {
-      return this.handleInternalStats(url);
-    }
+    if (this.wiped) return Response.json({ error: "This match is over" }, { status: 404 });
 
     if (request.headers.get("Upgrade") !== "websocket") {
       return Response.json({ error: "Expected WebSocket upgrade" }, { status: 426 });
@@ -106,6 +164,13 @@ export class GameRoom extends DurableObject<Env> {
     if (!playerId) {
       return Response.json({ error: "Missing or invalid player id header" }, { status: 400 });
     }
+    const match = this.getMatch();
+    if (!match) return Response.json({ error: "No such match" }, { status: 404 });
+    if (!this.db.select().from(roster).where(eq(roster.playerId, playerId)).get()) {
+      return Response.json({ error: "You are not in this match" }, { status: 403 });
+    }
+    const early = this.refusalFor(playerId);
+    if (early) return early;
 
     // Read the player's username and combat stats from D1 (one query) before touching any room state: the
     // await lets other events interleave, so the capacity check and player creation below must run after
@@ -122,14 +187,9 @@ export class GameRoom extends DurableObject<Env> {
     }
     const { identity: profile } = record;
 
-    const existingPlayer = this.state.get(profile.id);
-    // Reject brand-new joins once the shard reaches ROOM_HARD_CAP; allow existing players to reconnect.
-    if (!existingPlayer && this.getCurrentOccupancy() >= ROOM_HARD_CAP) {
-      return Response.json(
-        { error: "Room is at hard capacity", maxPlayers: ROOM_HARD_CAP },
-        { status: 503 }
-      );
-    }
+    // Re-read the match after the await: it may have finished or the player may have been eliminated meanwhile.
+    const gone = this.refusalFor(profile.id);
+    if (gone) return gone;
 
     const [client, server] = Object.values(new WebSocketPair());
     this.hub.accept(server, profile.id);
@@ -141,26 +201,50 @@ export class GameRoom extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /**
-   * Computes current shard occupancy as the max of tracked `LivePlayer` records and open sockets.
-   */
-  private getCurrentOccupancy(): number {
-    return Math.max(this.state.size, this.hub.openCount());
+  // ---------------------------------------------------------------------------------------------
+  // The match
+  // ---------------------------------------------------------------------------------------------
+
+  private getMatch(): MatchStateRow | undefined {
+    return this.db.select().from(matchState).get();
+  }
+
+  private rosterCounts(): { alive: number; total: number } {
+    const all = this.db.select({ n: count() }).from(roster).get()?.n ?? 0;
+    const alive = this.db.select({ n: count() }).from(roster).where(isNull(roster.place)).get()?.n ?? 0;
+    return { alive, total: all };
+  }
+
+  private matchInfo(match: MatchStateRow): MatchInfo {
+    const { alive, total } = this.rosterCounts();
+    return { playersAlive: alive, playersTotal: total, endsAt: match.endsAt };
   }
 
   /**
-   * Responds to `/internal/stats` probes from the Worker router with current occupancy and
-   * optional player membership (`hasPlayer`) for shard resume checks.
+   * For a player who may not play any more (the match is over, or they were eliminated) returns a WebSocket
+   * that delivers that news and closes at once, so the client can show the right screen; null for a player
+   * who is still in the game.
    */
-  private handleInternalStats(url: URL): Response {
-    const playerId = url.searchParams.get("playerId");
-    return Response.json({
-      count: this.getCurrentOccupancy(),
-      hasPlayer: playerId ? this.state.has(playerId) : false,
-      maxPlayers: ROOM_SOFT_CAP,
-      softCap: ROOM_SOFT_CAP,
-      hardCap: ROOM_HARD_CAP
-    });
+  private refusalFor(playerId: string): Response | null {
+    const match = this.getMatch();
+    if (!match) return null;
+    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    let message: ServerMessage;
+    let code: number;
+    if (match.status === "FINISHED" && match.resultsJson) {
+      message = { type: "GAME_OVER", results: JSON.parse(match.resultsJson) as MatchResults };
+      code = CLOSE_MATCH_OVER;
+    } else if (entry && entry.place !== null) {
+      message = { type: "ELIMINATED", place: entry.place, playersTotal: this.rosterCounts().total };
+      code = CLOSE_ELIMINATED;
+    } else {
+      return null;
+    }
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept();
+    server.send(JSON.stringify(message));
+    server.close(code, "Not playing");
+    return new Response(null, { status: 101, webSocket: client });
   }
 
   /**
@@ -214,7 +298,8 @@ export class GameRoom extends DurableObject<Env> {
       serverNow: Date.now(),
       selfId,
       players: Array.from(this.state.values(), toPlayerSnapshot),
-      battle: rawBattle ? toBattleState(rawBattle) : null
+      battle: rawBattle ? toBattleState(rawBattle) : null,
+      match: this.matchInfo(this.getMatch()!)
     };
     server.send(JSON.stringify(syncMsg));
 
@@ -565,11 +650,15 @@ export class GameRoom extends DurableObject<Env> {
       gold: BATTLE_REWARD_GOLD
     };
 
-    // Atomically remove the battle, free the players with their immunity, and enqueue the reward.
+    // Atomically remove the battle, free the winner with their immunity, enqueue the reward, and eliminate the
+    // loser (which ends the match if one player is left).
+    const loserId = battle.player1Id === battle.winnerId ? battle.player2Id : battle.player1Id;
+    const outcome: { elimination?: { place: number; results: MatchResults | null } } = {};
     this.ctx.storage.transactionSync(() => {
       this.db.delete(battles).where(eq(battles.id, battle.id)).run();
       resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
       this.outbox.enqueue(reward, now);
+      outcome.elimination = this.eliminateInTx(loserId, now);
     });
 
     // Tell players the duel is over before touching D1 so a slow D1 call never delays the result.
@@ -583,6 +672,7 @@ export class GameRoom extends DurableObject<Env> {
         log: `${winner?.username ?? "The winner"} defeated ${loser?.username ?? "their opponent"} in ${reveal.rounds.length} rounds!`,
         reward: { xp: reward.xp, gold: reward.gold }
       });
+      this.announceElimination(loserId, outcome.elimination);
       this.pruneDisconnectedPlayers(participantIds);
     }
 
@@ -592,6 +682,118 @@ export class GameRoom extends DurableObject<Env> {
       console.error("Failed to award D1 battle rewards; retained in outbox for retry:", err);
     }
     await this.syncNextAlarm().catch((err) => console.error("Failed to resync alarm:", err));
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Elimination and the end of the match
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Eliminates `loserId` (call inside `transactionSync`): they place as many players as were alive, leave the
+   * world, and if only one player is left the match finishes with that player as the winner. Returns the place
+   * and the results when the match finished, or null if the player was already out.
+   */
+  private eliminateInTx(loserId: string, now: number): { place: number; results: MatchResults | null } | undefined {
+    const entry = this.db.select().from(roster).where(eq(roster.playerId, loserId)).get();
+    if (!entry || entry.place !== null) return undefined;
+    const { alive } = this.rosterCounts();
+    this.db.update(roster).set({ place: alive, eliminatedAt: now }).where(eq(roster.playerId, loserId)).run();
+    this.state.delete(loserId);
+    this.db.delete(players).where(eq(players.id, loserId)).run();
+    const results = alive - 1 <= 1 ? this.finishMatchInTx("last_standing", now) : null;
+    return { place: alive, results };
+  }
+
+  /**
+   * Ends the match (call inside `transactionSync`): survivors take first place (all of them, if time ran out),
+   * the results are stored, and everyone leaves the world. Returns the results.
+   */
+  private finishMatchInTx(endedBy: MatchResults["endedBy"], now: number): MatchResults {
+    const match = this.getMatch()!;
+    this.db.update(roster).set({ place: 1, eliminatedAt: now }).where(isNull(roster.place)).run();
+    const rows = this.db.select().from(roster).all();
+    const placements = rows
+      .map((r) => ({ playerId: r.playerId, username: r.username, place: r.place ?? 1 }))
+      .sort((a, b) => a.place - b.place || a.username.localeCompare(b.username));
+    const winners = placements.filter((p) => p.place === 1);
+    const results: MatchResults = {
+      matchId: match.id,
+      winnerId: winners.length === 1 ? winners[0].playerId : null,
+      endedBy,
+      placements
+    };
+    this.db.update(matchState).set({ status: "FINISHED", resultsJson: JSON.stringify(results) }).where(eq(matchState.id, match.id)).run();
+    this.db.delete(players).run();
+    this.state.clear();
+    return results;
+  }
+
+  /**
+   * Tells everyone what an elimination did (after the transaction committed): the loser is told their place and
+   * disconnected, the others see them leave, and if the match is over everyone gets the results.
+   */
+  private announceElimination(
+    loserId: string,
+    elimination: { place: number; results: MatchResults | null } | undefined
+  ): void {
+    if (!elimination) return;
+    // The final duel's loser hears the whole result (like everyone else) rather than just their own place.
+    if (elimination.results) {
+      this.announceMatchOver(elimination.results);
+      return;
+    }
+    const { total, alive } = this.rosterCounts();
+    this.hub.sendToPlayers([loserId], { type: "ELIMINATED", place: elimination.place, playersTotal: total });
+    this.hub.closePlayer(loserId, CLOSE_ELIMINATED, "Eliminated");
+    this.hub.broadcast({ type: "PLAYER_LEFT", playerId: loserId });
+    this.hub.broadcast({ type: "MATCH_UPDATE", playersAlive: alive });
+  }
+
+  private announceMatchOver(results: MatchResults): void {
+    this.hub.broadcast({ type: "GAME_OVER", results });
+    this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");
+    this.finalizeRetryAt = Date.now();
+  }
+
+  /** Ends the match when its time limit has passed and no duel is still being played. */
+  private finishIfTimeUp(now: number): void {
+    const match = this.getMatch();
+    if (!match || match.status !== "ACTIVE" || now < match.endsAt) return;
+    if (this.db.select().from(battles).get()) return;
+    let results: MatchResults | undefined;
+    this.ctx.storage.transactionSync(() => {
+      results = this.finishMatchInTx("time_limit", now);
+    });
+    if (results) this.announceMatchOver(results);
+  }
+
+  /**
+   * Once the match is over: credits any reward still queued, records the result in D1 (what a player sees if they
+   * come back later) and then wipes this room's storage. Anything that fails is retried, so a D1 outage delays
+   * the wipe but never loses a reward or the result.
+   */
+  private async finalizeMatch(now: number): Promise<void> {
+    const match = this.getMatch();
+    if (!match || match.status !== "FINISHED") return;
+    if (this.finalizeRetryAt !== null && now < this.finalizeRetryAt) return;
+    this.finalizeRetryAt = null;
+    try {
+      await this.outbox.flushDue(Date.now(), true);
+      if (this.outbox.nextRetryAt() !== undefined) throw new Error("rewards still waiting for D1");
+      await this.env.DB.prepare(
+        "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?"
+      )
+        .bind(now, match.resultsJson, match.id)
+        .run();
+    } catch (err) {
+      console.error(`Match ${match.id} is over but could not be finalized yet; retrying:`, err);
+      this.finalizeRetryAt = Date.now() + FINALIZE_RETRY_MS;
+      return;
+    }
+    this.wiped = true;
+    this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -609,11 +811,16 @@ export class GameRoom extends DurableObject<Env> {
       .where(eq(battles.status, "ACTIVE"))
       .get();
 
+    const match = this.getMatch();
+    const finished = match?.status === "FINISHED";
     await this.alarms.schedule(
       earliestTime([
         battleRow?.nextEnd,
-        this.outbox.nextRetryAt(),
-        earliestCooldownExpiry(this.state.values(), Date.now()),
+        // A running match ends at its time limit, but not while a duel is still being played.
+        match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
+        // A finished match waits only for its rewards and result to reach D1 before it wipes itself.
+        finished ? (this.finalizeRetryAt ?? Date.now()) : this.outbox.nextRetryAt(),
+        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now()),
         this.encounterRetryAt
       ])
     );
@@ -643,7 +850,13 @@ export class GameRoom extends DurableObject<Env> {
 
     await this.outbox.flushDue(Date.now());
     this.pruneDisconnectedPlayers(Array.from(participantIds));
-    await this.startDueEncounters(Date.now());
+    this.finishIfTimeUp(Date.now());
+    if (this.getMatch()?.status === "FINISHED") {
+      await this.finalizeMatch(Date.now());
+      if (this.wiped) return;
+    } else {
+      await this.startDueEncounters(Date.now());
+    }
     await this.syncNextAlarm();
   }
 }

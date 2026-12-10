@@ -51,6 +51,24 @@ export class SocketHub {
     }
   }
 
+  /** Closes every socket of `playerId` (code and reason are delivered to the client). */
+  closePlayer(playerId: string, code: number, reason: string): void {
+    for (const ws of this.ctx.getWebSockets(playerId)) this.closeQuietly(ws, code, reason);
+  }
+
+  /** Closes every socket in the room. */
+  closeAll(code: number, reason: string): void {
+    for (const ws of this.ctx.getWebSockets()) this.closeQuietly(ws, code, reason);
+  }
+
+  private closeQuietly(ws: WebSocket, code: number, reason: string): void {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Already closing or closed.
+    }
+  }
+
   /** Sends to every open socket except `exclude`; one broken socket cannot stop delivery to the rest. */
   broadcast(payload: ServerMessage, exclude?: WebSocket): void {
     const msg = JSON.stringify(payload);

@@ -87,6 +87,34 @@ export type BattleState = {
   reveal: DuelReveal;
 };
 
+/** One player's final standing: 1 is the winner, and a player eliminated while N were alive places Nth. */
+export type MatchPlacement = { playerId: string; username: string; place: number };
+
+/** How a match ended and who placed where. `winnerId` is null when time ran out with several survivors. */
+export type MatchResults = {
+  matchId: string;
+  winnerId: string | null;
+  endedBy: "last_standing" | "time_limit";
+  /** Best place first. Survivors of a timed-out match all share place 1. */
+  placements: MatchPlacement[];
+};
+
+/** Live match numbers for the HUD, sent with `SYNC_STATE` and kept up to date by `MATCH_UPDATE`. */
+export type MatchInfo = { playersAlive: number; playersTotal: number; endsAt: number };
+
+/** Where the regional lobby stands for a player waiting in it. `startsAt` is null until enough have queued. */
+export type LobbyStatus = {
+  queued: number;
+  minPlayers: number;
+  maxPlayers: number;
+  startsAt: number | null;
+  serverNow: number;
+};
+
+/** WebSocket close codes with a meaning to the client (it does not reconnect after either). */
+export const CLOSE_ELIMINATED = 4002;
+export const CLOSE_MATCH_OVER = 4003;
+
 /**
  * Messages sent by connected clients over the room WebSocket.
  */
@@ -96,7 +124,20 @@ export type ClientMessage = { type: "WASD"; dx: -1 | 0 | 1; dy: -1 | 0 | 1 };
  * Messages broadcast or unicast by `GameRoom` to connected clients.
  */
 export type ServerMessage =
-  | { type: "SYNC_STATE"; serverNow: number; selfId: string; players: PlayerSnapshot[]; battle: BattleState | null }
+  | {
+      type: "SYNC_STATE";
+      serverNow: number;
+      selfId: string;
+      players: PlayerSnapshot[];
+      battle: BattleState | null;
+      match: MatchInfo;
+    }
+  | { type: "MATCH_UPDATE"; playersAlive: number }
+  // This player lost a duel and is out; the room then closes their socket (`CLOSE_ELIMINATED`). There is no
+  // spectating.
+  | { type: "ELIMINATED"; place: number; playersTotal: number }
+  // The match is over; sent to everyone still connected, then the room closes their sockets (`CLOSE_MATCH_OVER`).
+  | { type: "GAME_OVER"; results: MatchResults }
   | { type: "SNAPSHOT"; players: Array<{ id: string; x: number; y: number; currentZoneId: string | null }> }
   | { type: "PLAYER_JOINED"; player: PlayerSnapshot }
   | { type: "PLAYER_LEFT"; playerId: string }

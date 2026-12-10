@@ -11,7 +11,7 @@ export type { AppType };
 /**
  * Creates a Hono RPC client targeting the same origin ("/").
  * When `authToken` is provided, attaches a `Bearer` Authorization header to every request
- * so session-authenticated endpoints (/api/me, /api/join, /api/ws-ticket) can verify identity.
+ * so session-authenticated endpoints (/api/me, /api/join, /api/match/leave) can verify identity.
  */
 export function createApiClient(authToken?: string) {
   return hc<AppType>("/", {
@@ -27,8 +27,8 @@ export const publicApiClient = createApiClient();
 
 // Inferred 200 OK response types derived directly from the server route definitions.
 export type GoogleAuthSuccess = InferResponseType<typeof publicApiClient.api.auth.google.$post, 200>;
-export type JoinRoomSuccess = InferResponseType<typeof publicApiClient.api.join.$post, 200>;
-export type WsTicketSuccess = InferResponseType<typeof publicApiClient.api["ws-ticket"]["$post"], 200>;
+/** What `/api/join` answers: the player's match (with a ticket), the results of a finished match, or the lobby. */
+export type JoinSuccess = InferResponseType<typeof publicApiClient.api.join.$post, 200>;
 
 /**
  * Extracts a human-readable error message from a failed `fetch`/Hono `Response`.
