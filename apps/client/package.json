@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc -b ../server && (tsc -b & a=$!; tsc -p tsconfig.test.json & b=$!; wait $a; x=$?; wait $b; y=$?; exit $((x + y)))",
-    "build": "tsc -b && vite build"
+    "typecheck": "tsgo -b ../server && (tsgo -b & a=$!; tsgo -p tsconfig.test.json & b=$!; wait $a; x=$?; wait $b; y=$?; exit $((x + y)))",
+    "typecheck:tsc": "tsc -b ../server && (tsc -b & a=$!; tsc -p tsconfig.test.json & b=$!; wait $a; x=$?; wait $b; y=$?; exit $((x + y)))",
+    "build": "tsgo -b && vite build"
   },
   "dependencies": {
     "hono": "^4.7.0",
@@ -28,7 +29,7 @@
   "_comment_scripts": {
     "dev": "Starts the Vite development server with HMR and backend proxy rules.",
     "typecheck": "Typechecks the client against the server's emitted AppType declarations.",
-    "build": "Runs strict TypeScript typechecking (tsc --noEmit) before creating the production bundle in dist/."
+    "build": "Runs strict TypeScript typechecking (tsgo) before creating the production bundle in dist/."
   },
   "_comment_dependencies": {
     "hono": "Provides typed RPC client utilities (hono/client) matching the server's AppType export.",

@@ -227,7 +227,8 @@ To see two players, use a second browser profile with another Google account.
 
 | Command | What it runs | Time |
 |---|---|---|
-| `bun run typecheck` | `shared`, then the server (including test files), then the client | seconds |
+| `bun run typecheck` | `shared`, then the server (including test files), then the client, with the native TypeScript compiler (`tsgo`, a dev-preview build pinned in `package.json`) | about 2 seconds |
+| `bun run typecheck:tsc` | The same checks with the standard `tsc`; use it to cross-check if `tsgo` ever disagrees | about 8 seconds |
 | `bun run test` | Unit tests in `apps/server/src/__tests__` | seconds |
 | `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 2 minutes (files run in parallel) |
 

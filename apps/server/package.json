@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc -b && tsc -p tsconfig.test.json"
+    "typecheck": "tsgo -b && tsgo -p tsconfig.test.json",
+    "typecheck:tsc": "tsc -b && tsc -p tsconfig.test.json"
   },
   "dependencies": {
     "drizzle-orm": "^0.40.0",
