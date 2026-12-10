@@ -10,6 +10,7 @@ import type { UserProfile } from "../db/d1-schema";
 import {
   USERNAME_MAX_LENGTH,
   candidateUsername,
+  d1UserStore,
   findOrCreateUser,
   randomHexSuffix,
   type GoogleUser,
@@ -152,5 +153,29 @@ describe("findOrCreateUser", () => {
     ]);
     expect(x).not.toBeNull();
     expect(y?.id).toBe(x?.id);
+  });
+});
+
+describe("d1UserStore", () => {
+  /** A stand-in for the Drizzle D1 query builder that records what the store asks of it. */
+  function fakeDb(rows: unknown[]) {
+    const calls: string[] = [];
+    const db = {
+      select: () => ({ from: () => ({ where: async () => (calls.push("select"), rows) }) }),
+      insert: () => ({ values: (v: unknown) => ({ onConflictDoNothing: async () => void calls.push(`insert:${(v as { username: string }).username}`) }) })
+    };
+    return { db: db as never, calls };
+  }
+
+  test("finds a user by Google account, or nothing", async () => {
+    const user = { id: "u1", username: "Hero-1" };
+    expect(await d1UserStore(fakeDb([user]).db).findByGoogleSub("sub")).toBe(user as never);
+    expect(await d1UserStore(fakeDb([]).db).findByGoogleSub("sub")).toBeUndefined();
+  });
+
+  test("inserts a new user, ignoring conflicts", async () => {
+    const { db, calls } = fakeDb([]);
+    await d1UserStore(db).insertIgnoringConflicts({ id: "u1", googleSub: "s", email: "e", username: "Hero-1", weaponBonus: 0, armorBonus: 0 });
+    expect(calls).toEqual(["insert:Hero-1"]);
   });
 });
