@@ -300,7 +300,7 @@ To see two players, use a second browser profile with another Google account.
 | `bun run test:do`          | Durable Object tests (`apps/server/do-tests`): the `Lobby` and `GameRoom` classes run inside the real Workers runtime under vitest, with a controlled clock and no sockets                                            | a few seconds                           |
 | `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database                                                                                                                                    | about 2 minutes (files run in parallel) |
 
-Integration tests need no network, secrets or Google account. They cover connections and rosters, live duel rounds (default attack, flee),
+Integration tests need no network, secrets or Google account. They cover connections and rosters, travel between buildings (trip timing, who can see whom), live duel rounds (default attack, flee),
 per-lobby stat choice, lobby and match flow and rate limits. See
 [`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
 file.
@@ -427,7 +427,10 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   may be dropped from the queue. The lobby screen warns about this, and the build screen explains it when it happens.
   A longer timeout for hidden tabs was rejected on purpose: matches have fixed rosters, so a slot held by someone who
   has walked away costs the other players a no-show.
-- **Stalled matches:** a player who stays in a building nobody else visits cannot be forced into a duel,
-  so a match like that runs to its time limit (20 minutes) and the survivors share first place.
+- **Stalled matches:** a player who stays in a building nobody else visits cannot be forced into a duel. Everyone
+  starts in a different building, so if nobody travels there is no fight at all and the match runs to its time limit
+  (20 minutes), with the survivors sharing first place.
+- **Passive play pays:** hit points never regenerate and a duel gives no reward, so a player who stays in a building
+  and lets others fight each other has an advantage over the winners. Nothing in the rules discourages it yet.
 - **One lobby per region:** a single lobby Durable Object serializes all queueing for a continent; that is plenty
   for hundreds of players, but a very large region would need several lobbies.
