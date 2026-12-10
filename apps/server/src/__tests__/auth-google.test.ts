@@ -88,11 +88,19 @@ describe("Google ID token verification", () => {
     ).resolves.toBeDefined();
   });
 
-  test("display name is capped at 20 characters, and falls back to the email prefix when there is no name", async () => {
+  test("the starting name is the Google name, cleaned to the characters a name may contain, and capped at 20", async () => {
     const long = await verifyGoogleIdTokenWithJwks(await idToken({ name: "x".repeat(50) }), CLIENT_ID);
-    expect(long.name).toHaveLength(20);
-    const noName = await verifyGoogleIdTokenWithJwks(await idToken({ name: undefined }), CLIENT_ID);
-    expect(noName.name).toBe("Player");
+    expect(long.name).toBe("x".repeat(20));
+    expect(long.isDefaultHero).toBe(false);
+    const odd = await verifyGoogleIdTokenWithJwks(await idToken({ name: "  Zoë   O'Brien 🎉 " }), CLIENT_ID);
+    expect(odd.name).toBe("Zoë O'Brien");
+  });
+
+  test("with no usable Google name the player gets the generated Hero name, never part of their e-mail address", async () => {
+    for (const name of [undefined, "", "   ", "🎉🎉🎉", "Al"]) {
+      const user = await verifyGoogleIdTokenWithJwks(await idToken({ name }), CLIENT_ID);
+      expect(user).toMatchObject({ name: "Hero", isDefaultHero: true });
+    }
   });
 
   const rejected: Array<[string, Record<string, unknown>]> = [

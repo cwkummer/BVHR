@@ -14,6 +14,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import type { MatchResults } from "shared/protocol";
 import { parseMatchId } from "shared/shard-config";
+import { checkUsername } from "shared/username";
 import {
   GoogleKeysUnavailableError,
   mintSessionToken,
@@ -31,7 +32,7 @@ import type { Lobby } from "./lobby";
 import type { MatchConfigEnv } from "./match-config";
 import { type PlayerDuelStats, parseChosenStats } from "./player-identity";
 import { locationHintFor, resolveContinent } from "./regions";
-import { d1UserStore, findOrCreateUser, type GoogleUser, toPublicProfile } from "./user-provisioning";
+import { d1UserStore, findOrCreateUser, type GoogleUser, renameUser, toPublicProfile } from "./user-provisioning";
 
 export { GameRoom } from "./game-room";
 export { Lobby } from "./lobby";
@@ -203,9 +204,41 @@ const app = baseApp
         const response = await respondForMatch(now.matchId);
         if (response) return response;
       }
-      return c.json({ status: "choose_stats" as const }, 200);
+      return c.json({ status: "choose_stats" as const, username: user.username }, 200);
     }
     return c.json({ status: "lobby" as const, lobby: status }, 200);
+  })
+  // Changes the player's name, which every opponent sees. The name must follow the naming rules (shared/username.ts) and
+  // be unused by anyone else, ignoring capitals. It cannot change while the player is in a match: a match shows the
+  // names it started with, and the results record them.
+  .post("/api/username", async (c) => {
+    const auth = await authenticate(c);
+    if (!auth) return c.json({ error: "Invalid or expired session token" }, 401);
+    const { userId } = auth;
+    if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `username:${userId}`))) {
+      return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
+    }
+
+    let body: { username?: unknown };
+    try {
+      body = await c.req.json<{ username?: unknown }>();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const checked = checkUsername(body?.username);
+    if (!checked.ok) return c.json({ error: checked.error, code: "INVALID_USERNAME" as const }, 400);
+
+    const d1 = drizzle(c.env.DB);
+    const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
+    if (!user) return c.json({ error: "Player not found" }, 404);
+    if (user.matchId) return c.json({ error: "You can't change your name during a match." }, 409);
+
+    const result = await renameUser(d1UserStore(d1), userId, checked.username);
+    if (result === "missing") return c.json({ error: "Player not found" }, 404);
+    if (result === "taken") {
+      return c.json({ error: "That name is already taken.", code: "USERNAME_TAKEN" as const }, 409);
+    }
+    return c.json({ username: checked.username }, 200);
   })
   // "Leave queue": takes the player out of their region's lobby queue. They are then asked to choose stats again the
   // next time they ask `/api/join`. 409 if a match has already been made for them (they must play it).

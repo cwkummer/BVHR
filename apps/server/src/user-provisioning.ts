@@ -9,11 +9,12 @@
 
 import { eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { USERNAME_MAX_LENGTH } from "shared/username";
 import { d1Query } from "./cf-async";
 import { type UserProfile, users } from "./db/d1-schema";
 
-/** Longest username (and the length Google names are truncated to). */
-export const USERNAME_MAX_LENGTH = 20;
+export { USERNAME_MAX_LENGTH };
+
 /** Random suffix length: 8 hex characters (32 bits). */
 const SUFFIX_HEX_LENGTH = 8;
 /** `-` plus the hex suffix. */
@@ -24,9 +25,9 @@ const MAX_PROVISION_ATTEMPTS = 5;
 export type GoogleUser = {
   googleSub: string;
   email: string;
-  /** Google's display name (or e-mail prefix), or "Hero" when `isDefaultHero`. */
+  /** Google's display name cleaned up as a username, or "Hero" when `isDefaultHero`. */
   name: string;
-  /** True when Google gave us no usable name, so a generated `Hero-xxxxxxxx` name is used. */
+  /** True when Google gave us no usable name (none, or nothing left once unusable characters are dropped), so a generated `Hero-xxxxxxxx` name is used. */
   isDefaultHero: boolean;
 };
 
@@ -37,6 +38,8 @@ export type UserStore = {
   findByGoogleSub(googleSub: string): Promise<UserProfile | undefined>;
   /** Inserts the user; a unique-constraint conflict (username, Google id or id) is silently ignored. */
   insertIgnoringConflicts(user: NewUser): Promise<void>;
+  /** Changes a user's username: "taken" when another user has it (ignoring case), "missing" when there is no such user. */
+  updateUsername(id: string, username: string): Promise<"ok" | "taken" | "missing">;
 };
 
 /** Eight random lowercase hex characters. */
@@ -91,6 +94,12 @@ export async function findOrCreateUser(
   return null;
 }
 
+/** Whether a database error is a unique-index conflict (D1 reports it in the message, sometimes on the error's cause). */
+export function isUniqueViolation(err: unknown): boolean {
+  const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  return /UNIQUE constraint failed/i.test(text(err)) || /UNIQUE constraint failed/i.test(text((err as Error)?.cause));
+}
+
 /** Backs `UserStore` with the global D1 `users` table. */
 export function d1UserStore(db: DrizzleD1Database): UserStore {
   return {
@@ -100,6 +109,18 @@ export function d1UserStore(db: DrizzleD1Database): UserStore {
     },
     async insertIgnoringConflicts(user) {
       await d1Query(db.insert(users).values(user).onConflictDoNothing());
+    },
+    async updateUsername(id, username) {
+      try {
+        const changed = await d1Query(
+          db.update(users).set({ username }).where(eq(users.id, id)).returning({ id: users.id }),
+        );
+        return changed.length > 0 ? "ok" : "missing";
+      } catch (err) {
+        // The unique index on the lower-cased username rejected it: someone else has that name.
+        if (isUniqueViolation(err)) return "taken";
+        throw err;
+      }
     },
   };
 }
@@ -119,4 +140,12 @@ export function toPublicProfile(profile: UserProfile): PublicUserProfile {
     weaponBonus: profile.weaponBonus,
     armorBonus: profile.armorBonus,
   };
+}
+
+/**
+ * Gives a user a new username, already checked against the naming rules (`checkUsername`). Names must be unique
+ * ignoring case; the database enforces that, so two players asking for the same name at once cannot both get it.
+ */
+export function renameUser(store: UserStore, id: string, username: string): Promise<"ok" | "taken" | "missing"> {
+  return store.updateUsername(id, username);
 }

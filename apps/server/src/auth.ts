@@ -4,6 +4,7 @@
  * for long-lived session tokens vs. short-lived room-bound WebSocket tickets.
  */
 import { sign, verify } from "hono/jwt";
+import { usernameFromGoogleName } from "shared/username";
 
 type GoogleJwk = JsonWebKey & {
   kid?: string;
@@ -177,8 +178,8 @@ async function fetchGoogleKeys(): Promise<Map<string, CryptoKey>> {
 
 /**
  * Verifies a Google ID token JWT against Google's JWKS public keys and validates standard claims
- * (`iss`, `aud`, `exp`, `nbf`, `sub`, `email`, `email_verified`). Also normalizes a display name
- * and flags whether a fallback "Hero" name was used.
+ * (`iss`, `aud`, `exp`, `nbf`, `sub`, `email`, `email_verified`). Also turns the display name into
+ * a valid username and flags whether a fallback "Hero" name was used.
  */
 export async function verifyGoogleIdTokenWithJwks(
   idToken: string,
@@ -238,10 +239,12 @@ export async function verifyGoogleIdTokenWithJwks(
     throw new Error("Invalid Google ID token claims");
   }
 
-  const emailPrefix = payload.email.split("@")[0]?.trim() || "";
-  const explicitOrEmailName = (payload.name || emailPrefix).trim().slice(0, 20);
-  const isDefaultHero = explicitOrEmailName.length === 0;
-  const cleanName = isDefaultHero ? "Hero" : explicitOrEmailName;
+  // The starting name is the Google display name, cleaned to the characters names may contain. The e-mail address is
+  // never used for a name (it would show part of it to every opponent): with no usable display name the player is
+  // given a generated "Hero-..." name. Either way they can change it.
+  const googleName = usernameFromGoogleName(payload.name);
+  const isDefaultHero = googleName === null;
+  const cleanName = googleName ?? "Hero";
 
   return {
     googleSub: payload.sub,

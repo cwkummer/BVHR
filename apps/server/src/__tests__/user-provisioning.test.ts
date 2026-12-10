@@ -14,8 +14,10 @@ import {
   d1UserStore,
   findOrCreateUser,
   type GoogleUser,
+  isUniqueViolation,
   type NewUser,
   randomHexSuffix,
+  renameUser,
   toPublicProfile,
   USERNAME_MAX_LENGTH,
   type UserStore,
@@ -51,6 +53,15 @@ function sqliteStore(db: Database): UserStore {
         `INSERT OR IGNORE INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus)
          VALUES (?, ?, ?, ?, ?, ?)`,
       ).run(u.id, u.googleSub, u.email, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0);
+    },
+    async updateUsername(id, username) {
+      try {
+        const result = db.query("UPDATE users SET username = ? WHERE id = ?").run(username, id);
+        return result.changes > 0 ? "ok" : "missing";
+      } catch (err) {
+        if (isUniqueViolation(err)) return "taken";
+        throw err;
+      }
     },
   };
 }
@@ -208,6 +219,26 @@ describe("d1UserStore", () => {
     });
     expect(calls).toEqual(["insert:Hero-1"]);
   });
+
+  /** A stand-in for `db.update(...).set(...).where(...).returning(...)` that resolves or rejects as told. */
+  const updateDb = (outcome: () => Promise<unknown[]>) =>
+    ({ update: () => ({ set: () => ({ where: () => ({ returning: outcome }) }) }) }) as never;
+
+  test("renaming reports ok when a row changed and missing when none did", async () => {
+    expect(await d1UserStore(updateDb(async () => [{ id: "u1" }])).updateUsername("u1", "New")).toBe("ok");
+    expect(await d1UserStore(updateDb(async () => [])).updateUsername("u1", "New")).toBe("missing");
+  });
+
+  test("renaming reports taken when the unique index rejects the name, and rethrows any other failure", async () => {
+    const taken = updateDb(async () => {
+      throw new Error("D1_ERROR: UNIQUE constraint failed: index 'users_username_lower_unique'");
+    });
+    expect(await d1UserStore(taken).updateUsername("u1", "Bob")).toBe("taken");
+    const down = updateDb(async () => {
+      throw new Error("D1 is down");
+    });
+    await expect(d1UserStore(down).updateUsername("u1", "Bob")).rejects.toThrow("D1 is down");
+  });
 });
 
 describe("findOrCreateUser defaults", () => {
@@ -216,6 +247,7 @@ describe("findOrCreateUser defaults", () => {
     const store: UserStore = {
       findByGoogleSub: async () => (inserted[0] ? ({ ...inserted[0] } as never) : undefined),
       insertIgnoringConflicts: async (u) => void inserted.push(u),
+      updateUsername: async () => "ok",
     };
     const user = await findOrCreateUser(store, {
       googleSub: "s1",
@@ -249,5 +281,55 @@ describe("toPublicProfile", () => {
     const profile = toPublicProfile(row as never);
     expect(profile).toEqual({ id: "u1", username: "Hero", weaponBonus: 2, armorBonus: 1 });
     expect(Object.keys(profile).sort()).toEqual(["armorBonus", "id", "username", "weaponBonus"]);
+  });
+});
+
+describe("renameUser", () => {
+  async function twoUsers() {
+    const db = openUsersDb();
+    const store = sqliteStore(db);
+    const a = await findOrCreateUser(store, named("Alice"));
+    const b = await findOrCreateUser(store, named("Bob"));
+    return { store, db, a: a!, b: b! };
+  }
+  const nameOf = (db: Database, id: string) =>
+    (db.query("SELECT username FROM users WHERE id = ?").get(id) as { username: string }).username;
+
+  test("changes the name", async () => {
+    const { store, db, a } = await twoUsers();
+    expect(await renameUser(store, a.id, "Alice The Bold")).toBe("ok");
+    expect(nameOf(db, a.id)).toBe("Alice The Bold");
+  });
+
+  test("a name another player has is refused, whatever its capitals, and the old name is kept", async () => {
+    const { store, db, a } = await twoUsers();
+    expect(await renameUser(store, a.id, "Bob")).toBe("taken");
+    expect(await renameUser(store, a.id, "bOB")).toBe("taken");
+    expect(nameOf(db, a.id)).toBe("Alice");
+  });
+
+  test("a player may change the capitals of their own name", async () => {
+    const { store, db, a } = await twoUsers();
+    expect(await renameUser(store, a.id, "ALICE")).toBe("ok");
+    expect(nameOf(db, a.id)).toBe("ALICE");
+  });
+
+  test("an unknown player is reported missing", async () => {
+    const { store } = await twoUsers();
+    expect(await renameUser(store, "no-such-id", "Whoever")).toBe("missing");
+  });
+});
+
+describe("isUniqueViolation", () => {
+  test("recognises a unique-index conflict in the message or in the cause, and nothing else", () => {
+    expect(
+      isUniqueViolation(new Error("D1_ERROR: UNIQUE constraint failed: index 'users_username_lower_unique'")),
+    ).toBe(true);
+    expect(
+      isUniqueViolation(new Error("Failed query", { cause: new Error("UNIQUE constraint failed: users.x") })),
+    ).toBe(true);
+    expect(isUniqueViolation("UNIQUE constraint failed")).toBe(true);
+    expect(isUniqueViolation(new Error("D1 is down"))).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
   });
 });

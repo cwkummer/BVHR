@@ -14,10 +14,12 @@ const USERS = Array.from({ length: 24 }, (_, n) => `u${String(n).padStart(2, "0"
 let nextUser = 0;
 /** `n` users no earlier test has touched. */
 const fresh = (n: number) => USERS.slice(nextUser, (nextUser += n));
+/** Players for the naming tests, which only read and change names (their names are U-style: "N00", "N01", ...). */
+const NAME_USERS = Array.from({ length: 6 }, (_, n) => `n${String(n).padStart(2, "0")}`);
 const joinTogether = async (userIds: string[]) => (await GameClient.joinMatch(server, userIds)).map(track);
 
 beforeAll(async () => {
-  server = await startServer(USERS.map((id) => ({ id, username: id.toUpperCase() })));
+  server = await startServer([...USERS, ...NAME_USERS].map((id) => ({ id, username: id.toUpperCase() })));
 }, 120_000);
 
 afterEach(async () => {
@@ -32,7 +34,7 @@ afterAll(async () => {
 
 describe("authentication", () => {
   test("API routes reject a missing or invalid session token", async () => {
-    for (const path of ["/api/join", "/api/match/leave"]) {
+    for (const path of ["/api/join", "/api/match/leave", "/api/username"]) {
       const none = await fetch(server.baseUrl + path, { method: "POST", body: "{}" });
       expect(none.status).toBe(401);
       const bad = await fetch(server.baseUrl + path, {
@@ -150,5 +152,72 @@ describe("a match's roster", () => {
     expect(second.closeCode).toBeNull();
     // The player is still in the room exactly once.
     expect(second.all("SYNC_STATE")[0].players.filter((p) => p.id === a)).toHaveLength(1);
+  });
+});
+
+describe("choosing a name", () => {
+  const nameInDb = (id: string) =>
+    (server.db.query("SELECT username FROM users WHERE id = ?").get(id) as { username: string }).username;
+
+  test("the player is told their current name when they are asked to choose a build", async () => {
+    const res = await post(server, "/api/join", "n00");
+    expect(res.json).toEqual({ status: "choose_stats", username: "N00" });
+  });
+
+  test("a new name is saved tidied, shown to the player straight away, and kept", async () => {
+    const res = await post(server, "/api/username", "n01", { username: "  Sir   Lancelot " });
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ username: "Sir Lancelot" });
+    expect(nameInDb("n01")).toBe("Sir Lancelot");
+    expect((await post(server, "/api/join", "n01")).json).toEqual({ status: "choose_stats", username: "Sir Lancelot" });
+  });
+
+  test("a name someone else has is refused whatever its capitals, and the player keeps their own", async () => {
+    // n03 already has the name "N03" (the test users are named after their ids).
+    for (const taken of ["N03", "n03", "n03 "]) {
+      const res = await post(server, "/api/username", "n02", { username: taken });
+      expect(res.status).toBe(409);
+      expect(res.json).toMatchObject({ code: "USERNAME_TAKEN" });
+    }
+    expect(nameInDb("n02")).toBe("N02");
+  });
+
+  test("a player can change the capitals of their own name, or save it again", async () => {
+    expect((await post(server, "/api/username", "n03", { username: "n03" })).status).toBe(200);
+    expect(nameInDb("n03")).toBe("n03");
+    expect((await post(server, "/api/username", "n03", { username: "n03" })).status).toBe(200);
+  });
+
+  test("a name that breaks the rules is refused with the reason", async () => {
+    const cases: Array<[unknown, RegExp]> = [
+      ["ab", /at least 3/],
+      ["x".repeat(21), /at most 20/],
+      ["Hero 🎉", /letters, numbers/],
+      ["-Alice", /start and end/i],
+      [42, /Enter a name/],
+      [undefined, /Enter a name/],
+    ];
+    for (const [username, reason] of cases) {
+      const res = await post(server, "/api/username", "n04", { username });
+      expect(res.status).toBe(400);
+      expect(res.json).toMatchObject({ code: "INVALID_USERNAME" });
+      expect((res.json as { error: string }).error).toMatch(reason);
+    }
+    const notJson = await fetch(`${server.baseUrl}/api/username`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await server.token("n04")}` },
+      body: "{nope",
+    });
+    expect(notJson.status).toBe(400);
+    expect(nameInDb("n04")).toBe("N04");
+  });
+
+  test("the name cannot be changed during a match", async () => {
+    const [a, b] = fresh(2);
+    await joinTogether([a, b]);
+    const res = await post(server, "/api/username", a, { username: "Sneaky Switch" });
+    expect(res.status).toBe(409);
+    expect((res.json as { error: string }).error).toMatch(/during a match/);
+    expect(nameInDb(a)).toBe(a.toUpperCase());
   });
 });
