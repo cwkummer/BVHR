@@ -44,7 +44,11 @@ export const roster = sqliteTable("roster", {
   // their last connection ends; null while they are connected. A player away too long forfeits (see `room/forfeit.ts`).
   absentSince: integer("absent_since"),
   // Whether the player has ever connected to this match (a no-show forfeits sooner than a player who dropped).
-  hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false)
+  hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false),
+  // Where the player last stood on the map (null until they first spawn), so a player who drops out and comes
+  // back returns to the same spot instead of the spawn point.
+  x: real("x"),
+  y: real("y")
 });
 
 export const players = sqliteTable("players", {

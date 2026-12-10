@@ -52,6 +52,7 @@ import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
 import { dueForfeits, nextForfeitDeadline, type ForfeitTimes } from "./room/forfeit";
 import { LIVENESS_CHECK_MS, isSilent } from "./room/liveness";
+import { spawnFor } from "./room/spawn";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
 import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
@@ -203,7 +204,7 @@ export class GameRoom extends DurableObject<Env> {
     this.hub.closeSuperseded(profile.id, server);
     this.db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, profile.id)).run();
 
-    const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile);
+    const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile, entry);
     this.sendInitialSync(server, profile.id, player, isNewJoin);
     // Start the periodic check for silent sockets now that someone is connected.
     await this.syncNextAlarm();
@@ -261,7 +262,10 @@ export class GameRoom extends DurableObject<Env> {
    * Re-syncs an existing `LivePlayer` on reconnect (resetting movement/dirty state and refreshing
    * D1 stats when outside combat) or inserts and registers a brand-new player row.
    */
-  private hydrateOrCreatePlayer(profile: PlayerIdentity): { player: LivePlayer; isNewJoin: boolean } {
+  private hydrateOrCreatePlayer(
+    profile: PlayerIdentity,
+    entry: { x: number | null; y: number | null }
+  ): { player: LivePlayer; isNewJoin: boolean } {
     const existing = this.state.get(profile.id);
 
     if (existing) {
@@ -278,12 +282,14 @@ export class GameRoom extends DurableObject<Env> {
       return { player: existing, isNewJoin: false };
     }
 
+    // A player coming back (or a first-time player) appears where they last stood, or at the spawn point.
+    const spawn = spawnFor(entry);
     const row: PlayerRow = {
       id: profile.id,
       username: profile.username,
-      x: 120,
-      y: 120,
-      currentZoneId: null,
+      x: spawn.x,
+      y: spawn.y,
+      currentZoneId: spawn.currentZoneId,
       battleId: null,
       battleCooldownUntil: 0
     };
@@ -326,6 +332,8 @@ export class GameRoom extends DurableObject<Env> {
     this.markAbsent(playerId, Date.now());
     const p = this.state.get(playerId);
     if (!p) return;
+    // Remember where they stood so they return to the same spot.
+    this.db.update(roster).set({ x: p.x, y: p.y }).where(eq(roster.playerId, playerId)).run();
     p.dx = 0;
     p.dy = 0;
     if (!p.battleId) {
@@ -534,6 +542,7 @@ export class GameRoom extends DurableObject<Env> {
           .set({ x: p.x, y: p.y, currentZoneId: p.currentZoneId })
           .where(eq(players.id, p.id))
           .run();
+        this.db.update(roster).set({ x: p.x, y: p.y }).where(eq(roster.playerId, p.id)).run();
         p.dirty = false;
       }
     });

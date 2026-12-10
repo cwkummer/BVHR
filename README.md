@@ -309,8 +309,9 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 - **Not yet tested:** a real Cloudflare deployment (continent routing and Durable Object location hints have only
   run locally), real Google sign-in, and a real D1 outage. These are covered by mocks and local simulations only.
 - **Gameplay:** there are no rewards, and gear doesn't change yet (gear bonuses are stored, all 0). Any two players in a building
-  battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
-  every join.
+  battle automatically, without a consent step. Players first appear at (120, 120); a player who drops and
+  returns reappears where they last stood (not armed for a fight, so returning never starts a duel by itself). While
+  away (up to the forfeit limit) their character is off the map and cannot be fought.
 - **Client tests:** the client has a few unit tests (result wording, API errors); components and the room hook are
   covered only by manual and Playwright smoke runs.
 - **Lobby polling:** players in the lobby poll `/api/join` every second (the server forgets a player after 3

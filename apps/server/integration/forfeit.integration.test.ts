@@ -1,6 +1,7 @@
 /**
  * The forfeit rule against a real Worker and room: a player who never connects, or who drops and stays away, is
- * eliminated, so the match ends instead of waiting for them; a player who comes back in time is not. The test
+ * eliminated, so the match ends instead of waiting for them; a player who comes back in time is not, and returns
+ * to the spot where they dropped. The test
  * server shortens the limits to 4 s (no-show) and 6 s (dropped).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -12,7 +13,7 @@ const clients: GameClient[] = [];
 
 beforeAll(async () => {
   server = await startServer(
-    ["f1", "f2", "f3", "f4", "f5", "f6", "f7"].map((id) => ({ id, username: id.toUpperCase() })),
+    ["f1", "f2", "f3", "f4", "f5", "f6", "f8", "f9"].map((id) => ({ id, username: id.toUpperCase() })),
     { vars: { MATCH_NO_SHOW_SECONDS: "4", MATCH_ABSENT_SECONDS: "6", MATCH_MAX_PLAYERS: "2" } }
   );
 }, 120_000);
@@ -57,5 +58,20 @@ describe("forfeiting", () => {
     expect(a.all("ELIMINATED")).toHaveLength(0);
     expect(b.isOpen).toBe(true);
     expect((await post(server, "/api/join", "f6")).json.status).toBe("match");
+  }, 60_000);
+
+  test("a player who drops and returns reappears where they stood, not at the spawn point", async () => {
+    const [a, b] = await GameClient.joinMatch(server, ["f8", "f9"]);
+    clients.push(a, b);
+    await a.walkInto("tavern");
+    const [x, y] = [a.x, a.y];
+    expect(a.zone).toBe("tavern");
+    expect(Math.hypot(x - 120, y - 120)).toBeGreaterThan(50); // really somewhere else than the spawn point
+
+    await a.close();
+    await sleep(1_500);
+    await a.reconnect();
+    expect(Math.hypot(a.x - x, a.y - y)).toBeLessThan(1);
+    expect(a.zone).toBe("tavern");
   }, 60_000);
 });
