@@ -70,8 +70,6 @@ export function useGameRoom(
 ) {
   const wsRef = useRef<WebSocket | null>(null);
   const positionsRef = useRef<Map<string, EntityPos>>(new Map());
-  // Tracks whether `initialWsTicket` has already been consumed for the active `roomId`.
-  const consumedInitialTicketRef = useRef<{ roomId: string; ticket: string } | null>(null);
   const onShardUnavailableRef = useRef(onShardUnavailable);
   onShardUnavailableRef.current = onShardUnavailable;
 
@@ -99,16 +97,10 @@ export function useGameRoom(
       return;
     }
 
-    // Reset ticket consumption tracking whenever the target room or initial ticket changes.
-    if (
-      consumedInitialTicketRef.current &&
-      (consumedInitialTicketRef.current.roomId !== roomId ||
-        consumedInitialTicketRef.current.ticket !== initialWsTicket)
-    ) {
-      consumedInitialTicketRef.current = null;
-    }
     setSynced(false);
 
+    // The initial ticket is for the first connection of each run of this effect; later ones mint their own.
+    let initialTicketUsed = false;
     let reconnectTimer: ReturnType<typeof setTimeout>;
     let pingTimer: ReturnType<typeof setInterval>;
     let pongTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -127,15 +119,8 @@ export function useGameRoom(
     const connect = async () => {
       if (isUnmounted) return;
       let ticket: string;
-      const hasUnusedInitialTicket =
-        Boolean(initialWsTicket) &&
-        consumedInitialTicketRef.current?.roomId === roomId &&
-        consumedInitialTicketRef.current?.ticket === initialWsTicket;
-      if (hasUnusedInitialTicket && initialWsTicket) {
-        consumedInitialTicketRef.current = { roomId, ticket: "" };
-        ticket = initialWsTicket;
-      } else if (initialWsTicket && consumedInitialTicketRef.current === null) {
-        consumedInitialTicketRef.current = { roomId, ticket: "" };
+      if (initialWsTicket && !initialTicketUsed) {
+        initialTicketUsed = true;
         ticket = initialWsTicket;
       } else {
         try {
