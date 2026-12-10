@@ -918,6 +918,16 @@ describe("PlaceLine", () => {
     expect(host.textContent).toBe("On the road to C2 · arrives in 9 s");
   });
 
+  test("counts the seconds down while the trip goes on", async () => {
+    const trip: Trip = { playerId: "me", username: "Me", from: 4, to: 7, departedAt: 0, arrivesAt: Date.now() + 1_300 };
+    const host = await mount(<PlaceLine self={me({ buildingId: null, trip })} map={map} clockOffsetMs={0} />);
+    expect(host.textContent).toBe("On the road to C2 · arrives in 2 s");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(host.textContent).toBe("On the road to C2 · arrives in 1 s");
+  });
+
   test("says it is still finding the building before the first sync", async () => {
     const host = await mount(<PlaceLine self={null} map={null} clockOffsetMs={0} />);
     expect(host.textContent).toBe("Finding your building…");

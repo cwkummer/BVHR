@@ -55,6 +55,11 @@ describe("pairing in a building", () => {
     ]); // e is left over and waits
   });
 
+  test("arrival time decides who is paired, not the id", () => {
+    // "a" arrived last, so the two earlier arrivals fight and "a" keeps waiting.
+    expect(ids(pairWaitingPlayers([occ("a", 1, 30), occ("c", 1, 20), occ("b", 1, 10)]))).toEqual([[1, "b", "c"]]);
+  });
+
   test("a tie in arrival time is broken by departure time, then by id", () => {
     expect(ids(pairWaitingPlayers([occ("z", 1, 5, { departedAt: 1 }), occ("y", 1, 5, { departedAt: 2 })]))).toEqual([
       [1, "z", "y"],
