@@ -1,0 +1,340 @@
+/**
+ * Tests for `useGameRoom` against a fake WebSocket in a small DOM (happy-dom): how server messages become
+ * state, how the heartbeat measures latency, and what happens when the socket closes for each reason.
+ * Timers are captured, not run, so reconnect and failover steps are triggered by hand.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { BattleState, DuelRound, PlayerSnapshot, ServerMessage } from "shared/protocol";
+import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER } from "shared/protocol";
+import { useGameRoom } from "../hooks/useGameRoom";
+
+class FakeWebSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  constructor(public url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = FakeWebSocket.CLOSED;
+  }
+  open() {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
+  }
+  message(msg: ServerMessage | "pong") {
+    this.onmessage?.({ data: msg === "pong" ? msg : JSON.stringify(msg) });
+  }
+  serverClose(code: number) {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({ code });
+  }
+}
+
+type Timer = { fn: () => void; ms: number; id: number; live: boolean };
+let timers: Timer[] = [];
+const real = {
+  setTimeout: globalThis.setTimeout,
+  clearTimeout: globalThis.clearTimeout,
+  setInterval: globalThis.setInterval,
+  clearInterval: globalThis.clearInterval
+};
+const saved: Record<string, unknown> = {};
+const GLOBALS = ["window", "document", "WebSocket", "IS_REACT_ACT_ENVIRONMENT"];
+
+beforeAll(() => {
+  const win = new Window({ url: "https://game.test/" });
+  for (const k of GLOBALS) saved[k] = (globalThis as Record<string, unknown>)[k];
+  Object.assign(globalThis, { window: win, document: win.document, WebSocket: FakeWebSocket, IS_REACT_ACT_ENVIRONMENT: true });
+});
+afterAll(() => {
+  for (const k of GLOBALS) {
+    if (saved[k] === undefined) delete (globalThis as Record<string, unknown>)[k];
+    else (globalThis as Record<string, unknown>)[k] = saved[k];
+  }
+});
+
+beforeEach(() => {
+  FakeWebSocket.instances = [];
+  timers = [];
+  let next = 1;
+  const add = (fn: () => void, ms: number) => {
+    const id = next++;
+    timers.push({ fn, ms, id, live: true });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  };
+  const cancel = (id: unknown) => {
+    const t = timers.find((x) => x.id === id);
+    if (t) t.live = false;
+  };
+  Object.assign(globalThis, { setTimeout: add, setInterval: add, clearTimeout: cancel, clearInterval: cancel });
+});
+afterEach(() => Object.assign(globalThis, real));
+
+const player = (id: string, over: Partial<PlayerSnapshot> = {}): PlayerSnapshot =>
+  ({ id, username: id.toUpperCase(), x: 10, y: 20, currentZoneId: null, ...over }) as PlayerSnapshot;
+
+const battleState = (over: Partial<BattleState> = {}): BattleState => ({
+  id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: [] as never, rounds: [],
+  round: 1, roundStartedAt: 1000, roundEndsAt: 3750, roundMs: 2750, status: "ACTIVE", myAction: null, ...over
+});
+
+const syncMsg = (over: Record<string, unknown> = {}): ServerMessage =>
+  ({
+    type: "SYNC_STATE", selfId: "me", serverNow: Date.now() + 5000, players: [player("me"), player("bob")],
+    battle: null, match: { playersAlive: 2, playersTotal: 2, endsAt: 99 }, ...over
+  }) as unknown as ServerMessage;
+
+type Hook = ReturnType<typeof useGameRoom>;
+type Setup = { hook: () => Hook; root: Root; shard: { calls: number }; ws: () => FakeWebSocket };
+
+async function mount(opts: { ticket?: string | null; fetch?: (room: string) => Promise<string> } = {}): Promise<Setup> {
+  let current!: Hook;
+  const shard = { calls: 0 };
+  const fetchTicket = opts.fetch ?? (async () => "fresh");
+  const ticket = opts.ticket === undefined ? "t1" : opts.ticket;
+  function Probe() {
+    current = useGameRoom("na-room", ticket, fetchTicket, () => void shard.calls++);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  return { hook: () => current, root, shard, ws: () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1] };
+}
+const run = (fn: () => void) => act(async () => fn());
+const unmount = (s: Setup) => act(async () => s.root.unmount());
+
+describe("useGameRoom", () => {
+  test("connects to the room with the initial ticket, then syncs state", async () => {
+    const s = await mount();
+    expect(s.ws().url).toBe("wss://game.test/ws/na-room?ticket=t1");
+    await run(() => s.ws().open());
+    expect(s.hook().connected).toBe(true);
+    expect(s.hook().synced).toBe(false);
+
+    await run(() => s.ws().message(syncMsg()));
+    expect(s.hook().synced).toBe(true);
+    expect(s.hook().selfId).toBe("me");
+    expect(Object.keys(s.hook().roster).sort()).toEqual(["bob", "me"]);
+    expect(s.hook().positionsRef.current.get("bob")).toMatchObject({ x: 10, y: 20, targetX: 10 });
+    expect(s.hook().matchInfo?.playersAlive).toBe(2);
+    expect(Math.abs(s.hook().clockOffsetMs - 5000)).toBeLessThan(500);
+    await unmount(s);
+  });
+
+  test("snapshots move targets; joins and leaves update roster and positions", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().message(syncMsg()));
+    await run(() => s.ws().message({ type: "SNAPSHOT", players: [player("bob", { x: 50, y: 60 })] } as unknown as ServerMessage));
+    expect(s.hook().positionsRef.current.get("bob")).toMatchObject({ x: 10, targetX: 50, targetY: 60 });
+    await run(() => s.ws().message({ type: "PLAYER_JOINED", player: player("cat") } as unknown as ServerMessage));
+    expect(s.hook().roster.cat?.username).toBe("CAT");
+    await run(() => s.ws().message({ type: "PLAYER_LEFT", playerId: "bob" } as unknown as ServerMessage));
+    expect(s.hook().roster.bob).toBeUndefined();
+    expect(s.hook().positionsRef.current.has("bob")).toBe(false);
+    await run(() => s.ws().message({ type: "MATCH_UPDATE", playersAlive: 1 } as unknown as ServerMessage));
+    expect(s.hook().matchInfo?.playersAlive).toBe(1);
+    await unmount(s);
+  });
+
+  test("ignores malformed frames", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().onmessage?.({ data: "{not json" }));
+    expect(s.hook().connected).toBe(true);
+    await unmount(s);
+  });
+
+  test("pings on open and turns the pong round trip into a one-way delay", async () => {
+    let now = 1000;
+    const realNow = performance.now.bind(performance);
+    performance.now = () => now;
+    try {
+      const s = await mount();
+      await run(() => s.ws().open());
+      expect(s.ws().sent).toEqual(["ping"]);
+      now = 1120;
+      await run(() => s.ws().message("pong"));
+      expect(s.hook().latencyMs).toBe(60);
+      await unmount(s);
+    } finally {
+      performance.now = realNow;
+    }
+  });
+
+  test("a missing pong gives up on the socket and schedules a reconnect", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    // Two 5 s timers exist after opening: the ping interval, then the pong deadline.
+    const fiveSecond = timers.filter((t) => t.live && t.ms === 5000);
+    expect(fiveSecond).toHaveLength(2);
+    const pongTimeout = fiveSecond[1];
+    expect(pongTimeout).toBeDefined();
+    await run(() => pongTimeout!.fn());
+    expect(s.hook().connected).toBe(false);
+    expect(timers.some((t) => t.live && t.ms >= 1000 && t.ms < 1400)).toBe(true);
+    await unmount(s);
+  });
+
+  test("a duel: choice is sent and remembered, rounds are added, the result is kept until dismissed", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().message(syncMsg({ battle: battleState() })));
+    expect(s.hook().battle?.id).toBe("b1");
+
+    await run(() => s.hook().sendDuelAction("FLEE"));
+    expect(JSON.parse(s.ws().sent[1])).toEqual({ type: "DUEL_ACTION", battleId: "b1", round: 1, action: "FLEE" });
+    expect(s.hook().battle?.myAction).toBe("FLEE");
+
+    const round: DuelRound = { round: 1, firstAttackerId: "me", actions: {}, attacks: [], fledIds: [] };
+    await run(() =>
+      s.ws().message({
+        type: "ROUND_RESOLVED", battleId: "b1", round, serverNow: Date.now(),
+        next: { round: 2, startedAt: 4000, endsAt: 6750 }
+      } as unknown as ServerMessage)
+    );
+    expect(s.hook().battle).toMatchObject({ round: 2, roundStartedAt: 4000, roundEndsAt: 6750, myAction: null });
+    expect(s.hook().battle?.rounds).toHaveLength(1);
+
+    // A round for some other duel is ignored.
+    await run(() =>
+      s.ws().message({ type: "ROUND_RESOLVED", battleId: "other", round, serverNow: Date.now(), next: null } as unknown as ServerMessage)
+    );
+    expect(s.hook().battle?.rounds).toHaveLength(1);
+
+    await run(() =>
+      s.ws().message({
+        type: "BATTLE_ENDED", outcome: "fled", loserId: null, fledIds: ["me"], participantIds: ["me", "bob"], log: "x"
+      } as unknown as ServerMessage)
+    );
+    expect(s.hook().battle).toBeNull();
+    expect(s.hook().battleResult).toMatchObject({ outcome: "fled", fledIds: ["me"] });
+    await run(() => s.hook().dismissBattleResult());
+    expect(s.hook().battleResult).toBeNull();
+    await unmount(s);
+  });
+
+  test("duel actions are not sent without a duel", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.hook().sendDuelAction("ATTACK"));
+    expect(s.ws().sent).toEqual(["ping"]);
+    await run(() => s.hook().sendWASD(1, 0));
+    expect(JSON.parse(s.ws().sent[1])).toEqual({ type: "WASD", dx: 1, dy: 0 });
+    await unmount(s);
+  });
+
+  test("elimination and game over are recorded and the socket is not reopened", async () => {
+    for (const [code, msg] of [
+      [CLOSE_ELIMINATED, { type: "ELIMINATED", place: 4, playersTotal: 9 }],
+      [CLOSE_MATCH_OVER, { type: "GAME_OVER", results: { matchId: "m", winnerId: "bob", endedBy: "last_standing", placements: [] } }]
+    ] as const) {
+      const s = await mount();
+      await run(() => s.ws().open());
+      await run(() => s.ws().message(msg as unknown as ServerMessage));
+      if (msg.type === "ELIMINATED") expect(s.hook().eliminated).toEqual({ place: 4, playersTotal: 9 });
+      else expect(s.hook().gameOver?.winnerId).toBe("bob");
+      timers = [];
+      await run(() => s.ws().serverClose(code));
+      expect(timers.filter((t) => t.live)).toHaveLength(0);
+      expect(FakeWebSocket.instances.length).toBe(1);
+      await unmount(s);
+      FakeWebSocket.instances = [];
+    }
+  });
+
+  test("close code 4001 marks the tab superseded without reconnecting; reconnectNow tries again", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    timers = [];
+    await run(() => s.ws().serverClose(4001));
+    expect(s.hook().superseded).toBe(true);
+    expect(timers.filter((t) => t.live)).toHaveLength(0);
+    await run(() => s.hook().reconnectNow());
+    expect(s.hook().superseded).toBe(false);
+    expect(FakeWebSocket.instances.length).toBe(2);
+    await unmount(s);
+  });
+
+  test("an ordinary close reconnects with a fresh ticket after a backoff", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    timers = [];
+    await run(() => s.ws().serverClose(1006));
+    expect(s.hook().connected).toBe(false);
+    const retry = timers.find((t) => t.live);
+    expect(retry && retry.ms >= 1000 && retry.ms < 1400).toBe(true);
+    await run(async () => retry!.fn());
+    expect(FakeWebSocket.instances.length).toBe(2);
+    expect(s.ws().url).toContain("ticket=fresh");
+    await unmount(s);
+  });
+
+  test("three connections that never open hand over to matchmaking", async () => {
+    const s = await mount();
+    for (let i = 0; i < 3; i++) {
+      timers = [];
+      await run(() => s.ws().serverClose(1006));
+      if (i < 2) await run(async () => timers.find((t) => t.live)!.fn());
+    }
+    expect(s.shard.calls).toBe(1);
+    expect(FakeWebSocket.instances.length).toBe(3);
+    await unmount(s);
+  });
+
+  test("a ticket refused because the room is gone hands over to matchmaking", async () => {
+    const s = await mount({
+      ticket: null,
+      fetch: async () => {
+        throw Object.assign(new Error("gone"), { name: "RoomUnavailableError" });
+      }
+    });
+    expect(s.shard.calls).toBe(1);
+    expect(FakeWebSocket.instances.length).toBe(0);
+    await unmount(s);
+  });
+
+  test("an expired session stops retrying quietly", async () => {
+    const s = await mount({
+      ticket: null,
+      fetch: async () => {
+        throw Object.assign(new Error("expired"), { name: "AuthExpiredError" });
+      }
+    });
+    expect(s.shard.calls).toBe(0);
+    expect(timers.filter((t) => t.live)).toHaveLength(0);
+    await unmount(s);
+  });
+
+  test("another ticket failure retries with backoff", async () => {
+    const s = await mount({
+      ticket: null,
+      fetch: async () => {
+        throw new Error("network");
+      }
+    });
+    expect(timers.filter((t) => t.live && t.ms >= 1000)).toHaveLength(1);
+    await unmount(s);
+  });
+
+  test("unmounting closes the socket and drops the state", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().message(syncMsg()));
+    const ws = s.ws();
+    await unmount(s);
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+  });
+});
