@@ -269,17 +269,27 @@ describe("StatChoiceScreen name", () => {
   });
 });
 describe("StatChoiceScreen", () => {
-  test("Join is disabled until a build is picked, then sends that build", async () => {
+  test("4/4/4 is preselected so Join works right away", async () => {
     const chosen: unknown[] = [];
     const host = await mount(<StatChoiceScreen onChoose={async (b) => void chosen.push(b)} onSignOut={() => {}} />);
-    expect(button(host, "Join lobby").disabled).toBe(true);
-    const radios = [...host.querySelectorAll('[role="radio"]')] as HTMLElement[];
-    await click(radios[0]);
-    expect(radios[0].getAttribute("aria-checked")).toBe("true");
+    const checked = [...host.querySelectorAll('[role="radio"][aria-checked="true"]')];
+    expect(checked).toHaveLength(1);
+    expect(checked[0].textContent).toContain("ATK 4 · DEF 4 · STA 4");
     expect(button(host, "Join lobby").disabled).toBe(false);
     await click(button(host, "Join lobby"));
-    expect(chosen).toHaveLength(1);
+    expect(chosen).toEqual([{ attack: 4, defense: 4, stamina: 4 }]);
+  });
+
+  test("picking another build sends that build instead", async () => {
+    const chosen: unknown[] = [];
+    const host = await mount(<StatChoiceScreen onChoose={async (b) => void chosen.push(b)} onSignOut={() => {}} />);
+    const radios = [...host.querySelectorAll('[role="radio"]')] as HTMLElement[];
+    const other = radios.find((r) => !r.textContent?.includes("ATK 4 · DEF 4 · STA 4")) as HTMLElement;
+    await click(other);
+    expect(other.getAttribute("aria-checked")).toBe("true");
+    await click(button(host, "Join lobby"));
     const b = chosen[0] as { attack: number; defense: number; stamina: number };
+    expect(b).not.toEqual({ attack: 4, defense: 4, stamina: 4 });
     expect(b.attack + b.defense + b.stamina).toBe(12);
   });
 
