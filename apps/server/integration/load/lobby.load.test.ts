@@ -9,6 +9,8 @@
  *   LOAD_QUEUE     players queueing, 2 to 1000 (default 300)
  *   LOAD_ARRIVAL   seconds over which they arrive, 0 for all at once (default 10)
  *   LOAD_SEED      seed for arrival times (default 1)
+ *   LOAD_START_WAIT  seconds the lobby waits before starting a match that is not full (default 3); with fewer than 20
+ *                  players queued this is how long they all wait and poll
  *   LOAD_MAX_P95_MS  the 95th-percentile request time the test accepts (default 2000)
  *
  * It checks that nobody is lost or put in two matches, that no request fails or is rate-limited, that D1 agrees with
@@ -30,7 +32,7 @@ const ARRIVAL_S = intEnv("LOAD_ARRIVAL", 10, 0, 600);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 const MAX_PLAYERS = 20;
-const START_WAIT_S = 3;
+const START_WAIT_S = intEnv("LOAD_START_WAIT", 3, 1, 600);
 /** Every poll may take this long (95th percentile) on a local Worker. */
 const MAX_P95_REQUEST_MS = intEnv("LOAD_MAX_P95_MS", 2_000, 1, 600_000);
 /** Everyone must be matched by this long after arriving (the wait for a countdown plus a little). */

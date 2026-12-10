@@ -307,7 +307,8 @@ The load tests (`apps/server/integration/load/`) are off unless `LOAD_TEST=1` is
 match ends with each player placed once, that no socket closes unexpectedly, that rounds resolve close to their deadline
 and that the Worker logs no crash (`LOAD_PLAYERS`, `LOAD_MATCHES`). `test:load:lobby` has a crowd queue and poll like the
 real client (`LOAD_QUEUE`, `LOAD_ARRIVAL`) and checks that everyone is matched exactly once, that D1 agrees with what the
-players were told, that no request fails and that polls stay fast (`LOAD_MAX_P95_MS`). Local numbers only compare one change
+players were told, that no request fails and that polls stay fast (`LOAD_MAX_P95_MS`; `LOAD_START_WAIT` sets how long a
+not-full queue waits). `test:load:crowd` is the same test with 1000 players arriving over 5 seconds. Local numbers only compare one change
 with another; they say little about Cloudflare's real latency.
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, travel between buildings (trip timing, who can see whom), live duel rounds (default attack, flee),
