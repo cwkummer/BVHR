@@ -71,6 +71,7 @@ import {
   battleById,
   battleForAction,
   completeArrival,
+  connect,
   deleteBattle,
   dueArrivals,
   dueBattleIds,
@@ -91,6 +92,7 @@ import {
 } from "./room/queries";
 import { MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, type TokenBucket, tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState } from "./room/recovery";
+import { RosterCache } from "./room/roster-cache";
 import { toBattleState, toSelfState, toTrip } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
 import { fleeDestinations, startingBuildings } from "./room/travel";
@@ -119,6 +121,7 @@ export class GameRoom extends DurableObject<Env> {
   db: DrizzleSqliteDODatabase;
   // The room's SQL, for the statements written out by hand (see `room/queries.ts`); counted like `db` when the stats are on.
   private readonly sql: SqlStorage;
+  private readonly rosterCache = new RosterCache();
   private readonly hub: SocketHub;
   private readonly alarms: AlarmScheduler;
   private readonly battleQueue = new KeyedSerialQueue();
@@ -221,6 +224,7 @@ export class GameRoom extends DurableObject<Env> {
       });
     });
     this.mayHaveAbsent = true; // every player starts away, until they connect
+    this.rosterCache.clear();
     await this.syncNextAlarm();
   }
 
@@ -261,7 +265,7 @@ export class GameRoom extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair());
     this.hub.accept(server, playerId);
     this.hub.closeSuperseded(playerId, server);
-    this.db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, playerId)).run();
+    connect(this.sql, this.rosterCache, playerId);
     this.buckets.delete(playerId);
 
     this.sendInitialSync(server, entry);
@@ -287,7 +291,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private rosterRow(playerId: string): RosterRow | undefined {
-    return playerRow(this.sql, playerId);
+    return playerRow(this.sql, this.rosterCache, playerId);
   }
 
   private rosterCounts(): { alive: number; total: number } {
@@ -376,7 +380,7 @@ export class GameRoom extends DurableObject<Env> {
   /** Starts the forfeit clock for a player with no connection (keeps the earlier time if it is already running). */
   private markAbsent(playerId: string, now: number): void {
     this.mayHaveAbsent = true;
-    markAbsent(this.sql, playerId, now);
+    markAbsent(this.sql, this.rosterCache, playerId, now);
   }
 
   /** Alive players who are away from the match; no question is asked while none can be. */
@@ -542,7 +546,7 @@ export class GameRoom extends DurableObject<Env> {
   private startTripInTx(entry: RosterRow, to: number, durationMs: number, now: number): Trip {
     this.stats.trips++;
     const arrivesAt = now + durationMs;
-    startTrip(this.sql, entry.playerId, to, now, arrivesAt);
+    startTrip(this.sql, this.rosterCache, entry.playerId, to, now, arrivesAt);
     return {
       playerId: entry.playerId,
       username: entry.username,
@@ -560,7 +564,7 @@ export class GameRoom extends DurableObject<Env> {
   private completeArrivals(now: number): void {
     const due = dueArrivals(this.sql, now);
     for (const p of due) {
-      completeArrival(this.sql, p.playerId, p.travelTo!, p.arrivesAt);
+      completeArrival(this.sql, this.rosterCache, p.playerId, p.travelTo!, p.arrivesAt);
       this.sendSelf(p.playerId, { ...p, buildingId: p.travelTo!, travelTo: null, arrivedAt: p.arrivesAt });
       this.dirtyBuildings.add(p.travelTo!);
       this.startDueDuels(now);
@@ -641,7 +645,7 @@ export class GameRoom extends DurableObject<Env> {
 
     this.ctx.storage.transactionSync(() => {
       insertBattle(this.sql, battle);
-      for (const id of [p1.id, p2.id]) setBattle(this.sql, id, battle.id);
+      for (const id of [p1.id, p2.id]) setBattle(this.sql, this.rosterCache, id, battle.id);
     });
 
     for (const id of [p1.id, p2.id]) {
@@ -727,7 +731,7 @@ export class GameRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       deleteBattle(this.sql, battle.id);
       participantIds.forEach((id, i) => {
-        leaveDuel(this.sql, id, resolved.hpHalf[i]);
+        leaveDuel(this.sql, this.rosterCache, id, resolved.hpHalf[i]);
       });
       if (resolved.defeatedId) outcome.elimination = this.eliminateInTx(resolved.defeatedId, now);
       const map = this.map();
@@ -786,7 +790,7 @@ export class GameRoom extends DurableObject<Env> {
     const entry = this.rosterRow(loserId);
     if (!entry || entry.place !== null) return undefined;
     const { alive } = this.rosterCounts();
-    eliminate(this.sql, loserId, alive, now);
+    eliminate(this.sql, this.rosterCache, loserId, alive, now);
     this.cachedAlive = null;
     const results = alive - 1 <= 1 ? this.finishMatchInTx("last_standing", now) : null;
     return { place: alive, results };
@@ -799,6 +803,7 @@ export class GameRoom extends DurableObject<Env> {
   private finishMatchInTx(endedBy: MatchResults["endedBy"], now: number): MatchResults {
     const match = this.getMatch()!;
     this.db.update(roster).set({ place: 1, eliminatedAt: now, travelTo: null }).where(isNull(roster.place)).run();
+    this.rosterCache.clear();
     this.cachedAlive = null;
     const rows = this.db.select().from(roster).all();
     const placements = rows
@@ -882,6 +887,7 @@ export class GameRoom extends DurableObject<Env> {
       console.log(`[match-stats] ${JSON.stringify(summary)}`);
     }
     this.wiped = true;
+    this.rosterCache.clear();
     this.cachedMatch = null;
     this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");
     await storageDeleteAlarm(this.ctx.storage);

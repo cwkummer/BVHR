@@ -6,6 +6,7 @@
  * each, and compare the rows with what the query builder returns.
  */
 import type { BattleRow, RosterRow } from "../db/do-schema";
+import type { RosterCache } from "./roster-cache";
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -27,6 +28,7 @@ export const ROSTER_SQL = {
 
 /** The room's writes and the duel reads, as plain SQL too (see the top of the file). */
 export const WRITE_SQL = {
+  connect: "UPDATE roster SET absent_since = NULL, has_connected = 1 WHERE player_id = ?",
   startTrip: "UPDATE roster SET travel_to = ?, departed_at = ?, arrives_at = ? WHERE player_id = ?",
   completeArrival: "UPDATE roster SET building_id = ?, travel_to = NULL, arrived_at = ? WHERE player_id = ?",
   markAbsent: "UPDATE roster SET absent_since = ? WHERE player_id = ? AND absent_since IS NULL AND place IS NULL",
@@ -94,9 +96,14 @@ export const insideBuildings = (sql: SqlStorage, buildingIds: number[]) =>
 /** Every alive player inside a building. */
 export const insideAnyBuilding = (sql: SqlStorage) => rows(sql, ROSTER_SQL.insideAnyBuilding);
 
-/** One player. */
-export const playerRow = (sql: SqlStorage, playerId: string): RosterRow | undefined =>
-  rows(sql, ROSTER_SQL.playerRow, playerId)[0];
+/** One player, from the cache when the room has read them before (see `roster-cache.ts`). */
+export const playerRow = (sql: SqlStorage, cache: RosterCache, playerId: string): RosterRow | undefined => {
+  const cached = cache.get(playerId);
+  if (cached) return cached;
+  const row = rows(sql, ROSTER_SQL.playerRow, playerId)[0];
+  if (row) cache.set(row);
+  return row;
+};
 
 /** When the current round of the next duel to end is due (null when no duel is being played). */
 export const nextRoundEnd = (sql: SqlStorage) => single(sql, ROSTER_SQL.nextRoundEnd);
@@ -110,29 +117,61 @@ export const dueBattleIds = (sql: SqlStorage, dueBy: number): string[] =>
 
 const run = (sql: SqlStorage, query: string, ...params: SqlStorageValue[]) => void sql.exec(query, ...params);
 
+/** A player connects: they are no longer away, and have now connected at least once. */
+export const connect = (sql: SqlStorage, cache: RosterCache, playerId: string) => {
+  run(sql, WRITE_SQL.connect, playerId);
+  cache.patch(playerId, { absentSince: null, hasConnected: true });
+};
+
 /** Starts a player's trip. */
-export const startTrip = (sql: SqlStorage, playerId: string, to: number, departedAt: number, arrivesAt: number) =>
+export const startTrip = (
+  sql: SqlStorage,
+  cache: RosterCache,
+  playerId: string,
+  to: number,
+  departedAt: number,
+  arrivesAt: number,
+) => {
   run(sql, WRITE_SQL.startTrip, to, departedAt, arrivesAt, playerId);
+  cache.patch(playerId, { travelTo: to, departedAt, arrivesAt });
+};
 
 /** Puts a player into the building their trip ended at. */
-export const completeArrival = (sql: SqlStorage, playerId: string, buildingId: number, arrivedAt: number) =>
+export const completeArrival = (
+  sql: SqlStorage,
+  cache: RosterCache,
+  playerId: string,
+  buildingId: number,
+  arrivedAt: number,
+) => {
   run(sql, WRITE_SQL.completeArrival, buildingId, arrivedAt, playerId);
+  cache.patch(playerId, { buildingId, travelTo: null, arrivedAt });
+};
 
 /** Starts a player's absence clock (keeps the earlier time when it is running; never for a player who is out). */
-export const markAbsent = (sql: SqlStorage, playerId: string, now: number) =>
+export const markAbsent = (sql: SqlStorage, cache: RosterCache, playerId: string, now: number) => {
   run(sql, WRITE_SQL.markAbsent, now, playerId);
+  const row = cache.get(playerId);
+  if (row && row.absentSince === null && row.place === null) cache.patch(playerId, { absentSince: now });
+};
 
 /** Marks a player as being in a duel. */
-export const setBattle = (sql: SqlStorage, playerId: string, battleId: string) =>
+export const setBattle = (sql: SqlStorage, cache: RosterCache, playerId: string, battleId: string) => {
   run(sql, WRITE_SQL.setBattle, battleId, playerId);
+  cache.patch(playerId, { battleId });
+};
 
 /** Takes a player out of their duel and keeps the hit points they have left. */
-export const leaveDuel = (sql: SqlStorage, playerId: string, hpHalf: number) =>
+export const leaveDuel = (sql: SqlStorage, cache: RosterCache, playerId: string, hpHalf: number) => {
   run(sql, WRITE_SQL.leaveDuel, hpHalf, playerId);
+  cache.patch(playerId, { battleId: null, hpHalf });
+};
 
 /** Puts a player out of the match in the given place. */
-export const eliminate = (sql: SqlStorage, playerId: string, place: number, at: number) =>
+export const eliminate = (sql: SqlStorage, cache: RosterCache, playerId: string, place: number, at: number) => {
   run(sql, WRITE_SQL.eliminate, place, at, playerId);
+  cache.patch(playerId, { place, eliminatedAt: at, battleId: null, travelTo: null });
+};
 
 /** Stores a new duel. */
 export const insertBattle = (sql: SqlStorage, b: BattleRow) =>

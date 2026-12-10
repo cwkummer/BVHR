@@ -9,6 +9,7 @@ import {
   battleById,
   battleForAction,
   completeArrival,
+  connect,
   deleteBattle,
   dueArrivals,
   dueBattleIds,
@@ -28,6 +29,7 @@ import {
   startTrip,
   travellers,
 } from "../src/room/queries";
+import { RosterCache } from "../src/room/roster-cache";
 
 const player = (id: string) => ({
   id,
@@ -123,11 +125,11 @@ test("the hand-written queries return exactly what the query builder's rows say"
     expect(nextArrival(sql)).toBe(300);
     sql.exec("UPDATE roster SET arrives_at = 500 WHERE player_id = 'b'");
     expect(nextArrival(sql)).toBe(500);
-    for (const r of all) expect(playerRow(sql, r.playerId)).toEqual(r);
-    expect(playerRow(sql, "nobody")).toBeUndefined();
+    for (const r of all) expect(playerRow(sql, new RosterCache(), r.playerId)).toEqual(r);
+    expect(playerRow(sql, new RosterCache(), "nobody")).toBeUndefined();
     // A duel's player has a duel id and hit points; a player who has connected has a boolean flag.
-    expect(playerRow(sql, "d")).toMatchObject({ battleId: "x", hpHalf: 17, hasConnected: false });
-    expect(playerRow(sql, "c")).toMatchObject({ hasConnected: true });
+    expect(playerRow(sql, new RosterCache(), "d")).toMatchObject({ battleId: "x", hpHalf: 17, hasConnected: false });
+    expect(playerRow(sql, new RosterCache(), "c")).toMatchObject({ hasConnected: true });
 
     // Duels: two active ones with different deadlines, and one that is over.
     const duel = (id: string, endsAt: number, status: string) =>
@@ -195,10 +197,17 @@ test("the hand-written writes leave the same rows as the query builder statement
       const sql = state.storage.sql;
       const db = drizzle(state.storage);
       seed(sql);
+      const cache = new RosterCache();
+      const ids = ["a", "b", "c", "d", "e"];
+      for (const id of ids) playerRow(sql, cache, id); // every row is cached before the changes begin
       const out: Record<string, unknown> = {};
       const step = (name: string, raw: () => void, builder: () => void) => {
         (how === "raw" ? raw : builder)();
         out[name] = dump(sql);
+        // The cache has followed every change the same way the database did.
+        if (how === "raw") {
+          for (const id of ids) expect(cache.get(id), `${name}: ${id}`).toEqual(playerRow(sql, new RosterCache(), id));
+        }
       };
 
       step(
@@ -218,8 +227,8 @@ test("the hand-written writes leave the same rows as the query builder statement
       step(
         "put players in the duel",
         () => {
-          setBattle(sql, "c", "x2");
-          setBattle(sql, "d", "x2");
+          setBattle(sql, cache, "c", "x2");
+          setBattle(sql, cache, "d", "x2");
         },
         () => {
           db.update(roster).set({ battleId: "x2" }).where(eq(roster.playerId, "c")).run();
@@ -265,7 +274,7 @@ test("the hand-written writes leave the same rows as the query builder statement
       );
       step(
         "start a trip",
-        () => startTrip(sql, "a", 4, 1000, 1300),
+        () => startTrip(sql, cache, "a", 4, 1000, 1300),
         () =>
           db
             .update(roster)
@@ -275,7 +284,7 @@ test("the hand-written writes leave the same rows as the query builder statement
       );
       step(
         "complete a trip",
-        () => completeArrival(sql, "c", 3, 500),
+        () => completeArrival(sql, cache, "c", 3, 500),
         () =>
           db
             .update(roster)
@@ -285,12 +294,12 @@ test("the hand-written writes leave the same rows as the query builder statement
       );
       step(
         "end the duel for a fighter",
-        () => leaveDuel(sql, "b", 3),
+        () => leaveDuel(sql, cache, "b", 3),
         () => db.update(roster).set({ battleId: null, hpHalf: 3 }).where(eq(roster.playerId, "b")).run(),
       );
       step(
         "eliminate a player on a trip",
-        () => eliminate(sql, "a", 4, 1400),
+        () => eliminate(sql, cache, "a", 4, 1400),
         () =>
           db
             .update(roster)
@@ -299,8 +308,13 @@ test("the hand-written writes leave the same rows as the query builder statement
             .run(),
       );
       step(
+        "connect",
+        () => connect(sql, cache, "d"),
+        () => db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, "d")).run(),
+      );
+      step(
         "mark absent: new",
-        () => markAbsent(sql, "b", 1500),
+        () => markAbsent(sql, cache, "b", 1500),
         () =>
           db
             .update(roster)
@@ -310,7 +324,7 @@ test("the hand-written writes leave the same rows as the query builder statement
       );
       step(
         "mark absent: keeps the earlier time",
-        () => markAbsent(sql, "d", 1600),
+        () => markAbsent(sql, cache, "d", 1600),
         () =>
           db
             .update(roster)
@@ -320,7 +334,7 @@ test("the hand-written writes leave the same rows as the query builder statement
       );
       step(
         "mark absent: not for a player who is out",
-        () => markAbsent(sql, "e", 1700),
+        () => markAbsent(sql, cache, "e", 1700),
         () =>
           db
             .update(roster)
@@ -338,7 +352,7 @@ test("the hand-written writes leave the same rows as the query builder statement
 
   const a = await run(mine, "raw");
   const b = await run(reference, "builder");
-  expect(Object.keys(a)).toHaveLength(14);
+  expect(Object.keys(a)).toHaveLength(15);
   for (const name of Object.keys(b)) expect(a[name], name).toEqual(b[name]);
 });
 
@@ -361,5 +375,29 @@ test("the hand-written duel reads return what the query builder's rows say", asy
       player1Id: "a",
     });
     expect(battleForAction(sql, "missing")).toBeUndefined();
+  });
+});
+
+test("a player's row is read from the database once, then from the cache", async () => {
+  const stub = await roomWithPlayers("cache-reads");
+  await runInDurableObject(stub, async (_room, state) => {
+    const sql = state.storage.sql;
+    const cache = new RosterCache();
+    let reads = 0;
+    const counted = {
+      exec: (query: string, ...params: never[]) => {
+        reads++;
+        return sql.exec(query, ...params);
+      },
+    } as unknown as SqlStorage;
+    const first = playerRow(counted, cache, "a");
+    expect(playerRow(counted, cache, "a")).toBe(first);
+    expect(reads).toBe(1);
+    expect(playerRow(counted, cache, "nobody")).toBeUndefined();
+    expect(playerRow(counted, cache, "nobody")).toBeUndefined(); // a missing player is looked for each time
+    expect(reads).toBe(3);
+    cache.clear();
+    expect(playerRow(counted, cache, "a")).toEqual(first);
+    expect(reads).toBe(4);
   });
 });

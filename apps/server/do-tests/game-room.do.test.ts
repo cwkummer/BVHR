@@ -176,6 +176,17 @@ describe("the alarm", () => {
     expect(room.alarm).toBeNull();
   });
 
+  test("when the match finishes the cached rows show the places it gave the survivors", async () => {
+    const { stub } = await newMatch(120);
+    const places = await runInDurableObject(stub, (room, state) => {
+      const r = room as unknown as Spied & { finishMatchInTx(endedBy: string, now: number): unknown };
+      for (const id of ["a", "b", "c"]) r.rosterRow(id); // cached, nobody has a place yet
+      state.storage.transactionSync(() => r.finishMatchInTx("time_limit", Date.now()));
+      return ["a", "b", "c"].map((id) => (r.rosterRow(id) as { place: number | null }).place);
+    });
+    expect(places).toEqual([1, 1, 1]);
+  });
+
   test("a socket that closes after the room has wiped itself is ignored (the close frames arrive after the wipe)", async () => {
     const { stub } = await newMatch(120);
     clock.advance(NO_SHOW_MS + 1_000);
@@ -216,11 +227,19 @@ describe("recording the result", () => {
     expect((await recordedMatch(matchId)).status).toBe("ACTIVE"); // ... but not in D1 yet
     expect(waiting.alarm).toBe(Date.now() + FINALIZE_RETRY_MS);
 
+    // While the room waits for D1, a player's row is read again (a message, or a reconnecting player).
+    await runInDurableObject(stub, (room) => (room as unknown as Spied).rosterRow("a"));
+
     await breakD1(stub, false);
     clock.advance(FINALIZE_RETRY_MS);
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect((await recordedMatch(matchId)).status).toBe("FINISHED");
     expect((await inspect(stub)).tables).toEqual([]);
+    // The wiped room keeps no roster rows in memory.
+    const cached = await runInDurableObject(stub, (room) =>
+      (room as unknown as { rosterCache: { get(id: string): unknown } }).rosterCache.get("a"),
+    );
+    expect(cached).toBeUndefined();
   });
 });
 
@@ -273,9 +292,13 @@ const whereabouts = (stub: DurableObjectStub<GameRoom>) =>
     battles: state.storage.sql.exec("SELECT COUNT(*) AS n FROM battles").toArray()[0].n as number,
   }));
 
+/** The room keeps the roster rows it has read: a test that changes them with SQL makes it read them again. */
+const forgetRosterRows = (room: unknown) => (room as { rosterCache: { clear(): void } }).rosterCache.clear();
+
 /** Puts a player in a building, as if they had been there since `arrivedAt`. */
 const putIn = (stub: DurableObjectStub<GameRoom>, id: string, building: number, arrivedAt = Date.now()) =>
-  runInDurableObject(stub, (_room, state) => {
+  runInDurableObject(stub, (room, state) => {
+    forgetRosterRows(room); // the room cannot see a change made with SQL
     state.storage.sql.exec(
       "UPDATE roster SET building_id = ?, arrived_at = ?, travel_to = NULL WHERE player_id = ?",
       building,
