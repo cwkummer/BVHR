@@ -51,12 +51,14 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
   // Out of time: a choice made now would arrive too late, so the buttons lock until the next round.
   const locked = left <= 0;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rounds.length is the trigger; scroll to the newest entry when one is added
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [rounds.length]);
 
   const actionButton = (action: DuelAction, label: string, tone: string) => (
     <button
+      type="button"
       onClick={() => onAction(action)}
       disabled={locked}
       aria-pressed={choice === action}
@@ -154,6 +156,7 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
           {rounds.map((r) => (
             <div key={r.round}>
               {r.attacks.map((a, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: each round's attack list is append-only and never reordered
                 <div key={i}>
                   &gt; R{r.round}: {describe(a)}
                 </div>

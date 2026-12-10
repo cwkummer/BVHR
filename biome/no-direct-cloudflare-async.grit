@@ -1,0 +1,21 @@
+language js
+
+or {
+  `$obj.storage.$method($...)` where {
+    $method <: or {
+      `get`,
+      `put`,
+      `delete`,
+      `deleteAll`,
+      `list`,
+      `setAlarm`,
+      `getAlarm`,
+      `deleteAlarm`,
+      `sync`
+    },
+    register_diagnostic(span=$method, message="Call Durable Object storage through the helpers in cf-async.ts, so a missing await is caught by noFloatingPromises.", severity="error")
+  },
+  `$obj.DB.$method($...)` where {
+    register_diagnostic(span=$method, message="Call D1 through the helpers in cf-async.ts, so a missing await is caught by noFloatingPromises.", severity="error")
+  }
+}

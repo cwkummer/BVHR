@@ -1,3 +1,5 @@
+import { storageDeleteAlarm, storageSetAlarm } from "../cf-async";
+
 /**
  * Durable Object alarm scheduling: pure helpers for choosing the next wake-up time and a small wrapper
  * that avoids redundant storage calls.
@@ -49,11 +51,11 @@ export class AlarmScheduler {
   async schedule(at: number | null): Promise<void> {
     if (at !== null) {
       if (this.scheduledAt === at) return;
-      await this.storage.setAlarm(at);
+      await storageSetAlarm(this.storage, at);
       this.scheduledAt = at;
     } else {
       if (this.scheduledAt === null) return;
-      await this.storage.deleteAlarm();
+      await storageDeleteAlarm(this.storage);
       this.scheduledAt = null;
     }
   }

@@ -92,6 +92,7 @@ export function MatchEndScreen({ myId, results, eliminated, onBack }: Props) {
           </p>
         )}
         <button
+          type="button"
           onClick={() => void back()}
           disabled={busy}
           className="mt-6 py-2 px-6 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-sm cursor-pointer"

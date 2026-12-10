@@ -236,15 +236,13 @@ describe("useGameRoom", () => {
 
     // A round for some other duel is ignored.
     await run(() =>
-      s
-        .ws()
-        .message({
-          type: "ROUND_RESOLVED",
-          battleId: "other",
-          round,
-          serverNow: Date.now(),
-          next: null,
-        } as unknown as ServerMessage),
+      s.ws().message({
+        type: "ROUND_RESOLVED",
+        battleId: "other",
+        round,
+        serverNow: Date.now(),
+        next: null,
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battle?.rounds).toHaveLength(1);
 
@@ -481,41 +479,35 @@ describe("useGameRoom edge cases", () => {
     await run(() => s.ws().open());
     await run(() => s.ws().message(syncMsg({ battle: battleState() })));
     await run(() =>
-      s
-        .ws()
-        .message({
-          type: "BATTLE_ENDED",
-          outcome: "fled",
-          loserId: null,
-          fledIds: ["me"],
-          participantIds: ["me", "bob"],
-          log: "x",
-        } as unknown as ServerMessage),
+      s.ws().message({
+        type: "BATTLE_ENDED",
+        outcome: "fled",
+        loserId: null,
+        fledIds: ["me"],
+        participantIds: ["me", "bob"],
+        log: "x",
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battleResult).not.toBeNull();
     await run(() =>
-      s
-        .ws()
-        .message({
-          type: "BATTLE_STARTED",
-          battle: battleState({ id: "b2" }),
-          serverNow: Date.now(),
-        } as unknown as ServerMessage),
+      s.ws().message({
+        type: "BATTLE_STARTED",
+        battle: battleState({ id: "b2" }),
+        serverNow: Date.now(),
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battle?.id).toBe("b2");
     expect(s.hook().battleResult).toBeNull();
 
     const round: DuelRound = { round: 1, firstAttackerId: "me", actions: {}, attacks: [], fledIds: [] };
     await run(() =>
-      s
-        .ws()
-        .message({
-          type: "ROUND_RESOLVED",
-          battleId: "b2",
-          round,
-          serverNow: Date.now(),
-          next: null,
-        } as unknown as ServerMessage),
+      s.ws().message({
+        type: "ROUND_RESOLVED",
+        battleId: "b2",
+        round,
+        serverNow: Date.now(),
+        next: null,
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battle).toMatchObject({ round: 1, roundEndsAt: 3750 });
     expect(s.hook().battle?.rounds).toHaveLength(1);

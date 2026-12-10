@@ -22,11 +22,10 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { and, count, eq, isNull, lte, min } from "drizzle-orm";
-import { DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
+import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import {
   type BattleOutcome,
-  type BattleState,
   CLOSE_ELIMINATED,
   CLOSE_MATCH_OVER,
   type ClientMessage,
@@ -38,6 +37,7 @@ import {
   type ServerMessage,
 } from "shared/protocol";
 import migrations from "../drizzle-do/migrations/migrations";
+import { d1Run, storageDeleteAlarm, storageDeleteAll } from "./cf-async";
 import { POST_BATTLE_IMMUNITY_MS } from "./combat";
 import { battles, type MatchStateRow, matchState, type PlayerRow, players, roster } from "./db/do-schema";
 import { cryptoRandom, type RandomSource } from "./duel/random";
@@ -65,7 +65,6 @@ import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
 import { spawnFor } from "./room/spawn";
 
-const ENCOUNTER_RETRY_MS = 2_000;
 const MOVEMENT_TICK_MS = 50;
 const POSITION_FLUSH_MS = 1_000;
 /** How long to wait before retrying the final D1 write of a finished match. */
@@ -643,7 +642,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!p.battleId || msg.battleId !== p.battleId) return;
     if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
     const battle = this.db.select().from(battles).where(eq(battles.id, p.battleId)).get();
-    if (!battle || battle.status !== "ACTIVE") return;
+    if (battle?.status !== "ACTIVE") return;
     // A choice made just before the timer ran out may arrive a moment after it: it still counts (see `ACTION_GRACE_MS`).
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     if (msg.round !== battle.round || !isActionOnTime(Date.now(), battle.roundEndsAt, config)) return;
@@ -664,7 +663,7 @@ export class GameRoom extends DurableObject<Env> {
     const now = Date.now();
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     const resolveAt = battle ? roundResolveAt(battle.roundEndsAt, config) : 0;
-    if (!battle || battle.status !== "ACTIVE" || resolveAt > now) return;
+    if (battle?.status !== "ACTIVE" || resolveAt > now) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
     const present = participantIds.map((id) => this.state.get(id)).filter((p): p is LivePlayer => p !== undefined);
@@ -848,7 +847,7 @@ export class GameRoom extends DurableObject<Env> {
   /** Ends the match when its time limit has passed and no duel is still being played. */
   private finishIfTimeUp(now: number): void {
     const match = this.getMatch();
-    if (!match || match.status !== "ACTIVE" || now < match.endsAt) return;
+    if (match?.status !== "ACTIVE" || now < match.endsAt) return;
     if (this.db.select().from(battles).get()) return;
     let results: MatchResults | undefined;
     this.ctx.storage.transactionSync(() => {
@@ -864,15 +863,14 @@ export class GameRoom extends DurableObject<Env> {
    */
   private async finalizeMatch(now: number): Promise<void> {
     const match = this.getMatch();
-    if (!match || match.status !== "FINISHED") return;
+    if (match?.status !== "FINISHED") return;
     if (this.finalizeRetryAt !== null && now < this.finalizeRetryAt) return;
     this.finalizeRetryAt = null;
     try {
-      await this.env.DB.prepare(
-        "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?",
-      )
-        .bind(now, match.resultsJson, match.id)
-        .run();
+      await d1Run(this.env.DB, {
+        sql: "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?",
+        params: [now, match.resultsJson, match.id],
+      });
     } catch (err) {
       console.error(`Match ${match.id} is over but could not be finalized yet; retrying:`, err);
       this.finalizeRetryAt = Date.now() + FINALIZE_RETRY_MS;
@@ -880,8 +878,8 @@ export class GameRoom extends DurableObject<Env> {
     }
     this.wiped = true;
     this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    await storageDeleteAlarm(this.ctx.storage);
+    await storageDeleteAll(this.ctx.storage);
   }
 
   // ---------------------------------------------------------------------------------------------

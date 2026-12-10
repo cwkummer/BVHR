@@ -12,7 +12,7 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
-import type { LobbyStatus, MatchResults } from "shared/protocol";
+import type { MatchResults } from "shared/protocol";
 import { parseMatchId } from "shared/shard-config";
 import {
   GoogleKeysUnavailableError,

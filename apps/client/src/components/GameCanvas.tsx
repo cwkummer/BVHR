@@ -32,6 +32,7 @@ export function GameCanvas({ myId, positionsRef, movementLocked, sendWASD }: Pro
 
   // Instantiate and initialize the PixiJS scene once per (myId, positionsRef, sendWASD) binding,
   // and cleanly destroy all GPU/DOM resources on unmount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is not read inside; bumping it restarts the graphics
   useEffect(() => {
     if (!hostRef.current) return;
     const controller = new GameSceneController(

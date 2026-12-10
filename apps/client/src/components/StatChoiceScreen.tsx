@@ -58,7 +58,9 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Pro
         </p>
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Builds">
           {builds.map((b, i) => (
+            // biome-ignore lint/a11y/useSemanticElements: a card-style radio built from a button inside a radiogroup is valid ARIA
             <button
+              type="button"
               key={`${b.attack}/${b.defense}/${b.stamina}`}
               role="radio"
               aria-checked={selected === i}
@@ -81,15 +83,24 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Pro
         )}
         <div className="mt-5 flex items-center justify-between">
           {onCancel ? (
-            <button onClick={onCancel} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
               Back to lobby
             </button>
           ) : (
-            <button onClick={onSignOut} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer"
+            >
               Sign out
             </button>
           )}
           <button
+            type="button"
             disabled={!build || busy}
             onClick={() => void confirm()}
             className="py-2 px-6 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-sm cursor-pointer"

@@ -45,7 +45,7 @@ describe("authentication", () => {
   });
 
   test("the profile endpoint returns game data but not the e-mail address or Google id", async () => {
-    const res = await fetch(server.baseUrl + "/api/me", {
+    const res = await fetch(`${server.baseUrl}/api/me`, {
       headers: { Authorization: `Bearer ${await server.token("u00")}` },
     });
     expect(res.status).toBe(200);
@@ -109,7 +109,7 @@ describe("a match's roster", () => {
     await waitUntil(
       () =>
         clients3.every(
-          (c, i) =>
+          (c) =>
             new Set([
               ...c.all("SYNC_STATE")[0].players.map((p) => p.id),
               ...c.all("PLAYER_JOINED").map((m) => m.player.id),

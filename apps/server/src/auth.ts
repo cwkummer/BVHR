@@ -119,7 +119,7 @@ async function getGoogleKeyMap(forceRefresh = false): Promise<Map<string, Crypto
       return jwksCache.keys;
     }
   }
-  if (inFlightJwks) {
+  if (inFlightJwks !== null) {
     return inFlightJwks;
   }
 

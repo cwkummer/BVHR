@@ -14,6 +14,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { LobbyStatus } from "shared/protocol";
 import { type Continent, newMatchId } from "shared/shard-config";
+import { d1Batch, storageDeleteAlarm, storageGet, storagePut, storageSetAlarm } from "./cf-async";
 import type { Env } from "./index";
 import { matchConfigFromEnv } from "./match-config";
 import type { PlayerDuelStats } from "./player-identity";
@@ -40,7 +41,7 @@ export class Lobby extends DurableObject<Env> {
 
   private async load(region: Continent): Promise<LobbyState> {
     if (!this.loaded) {
-      this.loaded = (await this.ctx.storage.get<LobbyState>("state")) ?? {
+      this.loaded = (await storageGet<LobbyState>(this.ctx.storage, "state")) ?? {
         region,
         queue: [],
         startsAt: null,
@@ -51,7 +52,7 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private async save(state: LobbyState): Promise<void> {
-    await this.ctx.storage.put("state", state);
+    await storagePut(this.ctx.storage, "state", state);
   }
 
   /**
@@ -148,8 +149,8 @@ export class Lobby extends DurableObject<Env> {
     if (retry) next = now + START_RETRY_MS;
     else if (state.startsAt !== null) next = state.startsAt;
     else if (state.queue.length > 0) next = Math.min(...state.queue.map((e) => e.seenAt)) + LOBBY_STALE_MS + 50;
-    if (next !== null) await this.ctx.storage.setAlarm(next);
-    else await this.ctx.storage.deleteAlarm();
+    if (next !== null) await storageSetAlarm(this.ctx.storage, next);
+    else await storageDeleteAlarm(this.ctx.storage);
   }
 
   /**
@@ -170,16 +171,15 @@ export class Lobby extends DurableObject<Env> {
         players: pending.players,
         maxMinutes: config.maxMinutes,
       });
-      await this.env.DB.batch([
-        this.env.DB.prepare(
-          "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)",
-        ).bind(pending.matchId, state.region, Date.now()),
-        ...pending.players.map((p) =>
-          this.env.DB.prepare("UPDATE users SET match_id = ? WHERE id = ? AND match_id IS NULL").bind(
-            pending.matchId,
-            p.id,
-          ),
-        ),
+      await d1Batch(this.env.DB, [
+        {
+          sql: "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)",
+          params: [pending.matchId, state.region, Date.now()],
+        },
+        ...pending.players.map((p) => ({
+          sql: "UPDATE users SET match_id = ? WHERE id = ? AND match_id IS NULL",
+          params: [pending.matchId, p.id],
+        })),
       ]);
       state.pending = null;
       await this.save(state);

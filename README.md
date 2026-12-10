@@ -227,6 +227,7 @@ To see two players, use a second browser profile with another Google account.
 
 | Command                    | What it runs                                                                                                                                                  | Time                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `bun run lint`             | Biome lint and format check (`bun run lint:fix` applies fixes). Direct Cloudflare storage and D1 calls are banned outside `apps/server/src/cf-async.ts`       | under a second                          |
 | `bun run typecheck`        | `shared`, then the server (including test files), then the client, with the native TypeScript compiler (`tsgo`, a dev-preview build pinned in `package.json`) | about 2 seconds                         |
 | `bun run typecheck:tsc`    | The same checks with the standard `tsc`; use it to cross-check if `tsgo` ever disagrees                                                                       | about 8 seconds                         |
 | `bun run test`             | Unit tests in `apps/server/src/__tests__`                                                                                                                     | seconds                                 |

@@ -216,7 +216,7 @@ export default function App() {
    * Google would sign in as a different account or the player signed out while it was running.
    */
   const refreshSession = useCallback((): Promise<boolean> => {
-    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    if (refreshInFlightRef.current !== null) return refreshInFlightRef.current;
     const epoch = joinEpochRef.current;
     const previousSubject = authRef.current ? sessionTokenSubject(authRef.current.token) : null;
     const attempt = (async () => {
@@ -438,6 +438,7 @@ export default function App() {
 
   // Automatically ask `/api/join` once authenticated, or when the user clicks Retry World Join. A player with no
   // match is answered `choose_stats`: they pick their stats for the game, then join the lobby with them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce is not read inside; changing it is how Retry re-runs the join
   useEffect(() => {
     if (!signedIn) {
       inFlightJoinRef.current = null;
@@ -558,6 +559,7 @@ export default function App() {
         <div className="flex items-center gap-2">
           {auth && (
             <button
+              type="button"
               onClick={() => {
                 setJoinError(null);
                 setRetryNonce((n) => n + 1);
@@ -568,6 +570,7 @@ export default function App() {
             </button>
           )}
           <button
+            type="button"
             // Without a session this is only dismissing an expiry notice.
             onClick={auth ? signOut : () => setJoinError(null)}
             className="px-4 py-2 rounded bg-slate-800 text-white text-sm border border-slate-600 cursor-pointer"
@@ -668,6 +671,7 @@ export default function App() {
               <div className="mt-2 flex items-center gap-2">
                 {superseded && (
                   <button
+                    type="button"
                     onClick={reconnectNow}
                     className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer"
                   >
@@ -675,6 +679,7 @@ export default function App() {
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={signOut}
                   className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
                 >

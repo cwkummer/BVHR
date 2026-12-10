@@ -26,6 +26,7 @@ export function ErrorPanel({ title, message, detail, onRetry, children }: Props)
       <div className="flex items-center gap-2">
         {onRetry && (
           <button
+            type="button"
             onClick={onRetry}
             className="px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm cursor-pointer"
           >
@@ -33,6 +34,7 @@ export function ErrorPanel({ title, message, detail, onRetry, children }: Props)
           </button>
         )}
         <button
+          type="button"
           onClick={() => window.location.reload()}
           className="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 text-white text-sm border border-slate-600 cursor-pointer"
         >

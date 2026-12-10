@@ -91,6 +91,7 @@ export function useGameRoom(
   const battleRef = useRef<BattleState | null>(null);
   battleRef.current = battle;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reconnectNonce is not read inside; bumping it forces a fresh connection
   useEffect(() => {
     if (!fetchWsTicket || !roomId) {
       setSynced(false);

@@ -78,6 +78,7 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
         )}
         <div className="mt-5 flex items-center justify-center gap-2">
           <button
+            type="button"
             onClick={onChangeBuild}
             disabled={leaving}
             className="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-sm border border-slate-600 cursor-pointer"
@@ -85,6 +86,7 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
             Change build
           </button>
           <button
+            type="button"
             onClick={() => void leave()}
             disabled={leaving}
             className="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-sm border border-slate-600 cursor-pointer"
@@ -92,7 +94,11 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
             {leaving ? "Leaving..." : "Leave queue"}
           </button>
         </div>
-        <button onClick={onSignOut} className="mt-4 text-sm text-slate-400 hover:text-slate-200 cursor-pointer">
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="mt-4 text-sm text-slate-400 hover:text-slate-200 cursor-pointer"
+        >
           Sign out
         </button>
       </div>

@@ -1,4 +1,4 @@
-# Runs on every push: typecheck + unit tests, and the integration suite against a real local Worker,
+# Runs on every push: lint, typecheck + unit tests, and the integration suite against a real local Worker,
 # Durable Object and D1 (`wrangler dev`, no Cloudflare account or secrets needed). The integration suite is not
 # repeated on `main` for a commit that already passed it on a branch.
 name: CI
@@ -39,6 +39,7 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      - run: bun run lint
       - run: bun run typecheck
       - run: bun run test --coverage
 
