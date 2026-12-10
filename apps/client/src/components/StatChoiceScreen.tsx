@@ -18,13 +18,15 @@ type Props = {
   username?: string;
   /** Saves a new name; rejects with a readable message. */
   onRename?: (username: string) => Promise<void>;
+  /** Why the player is back here, such as being dropped from the queue; shown above the builds. */
+  notice?: string | null;
 };
 
 const builds = statArrays();
 const hp = (stamina: number) => DUEL_CONFIG.HP_BASE + DUEL_CONFIG.HP_PER_STAMINA * stamina;
 const dr = (stamina: number) => stamina / DUEL_CONFIG.DR_STAMINA_DIVISOR - DUEL_CONFIG.DR_OFFSET;
 
-export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current, username, onRename }: Props) {
+export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current, username, onRename, notice }: Props) {
   const currentIndex = current
     ? builds.findIndex(
         (b) => b.attack === current.attack && b.defense === current.defense && b.stamina === current.stamina,
@@ -63,6 +65,14 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current, usern
         <p className="mt-1 text-sm text-slate-400">
           This build is for this game only; you choose again next time. Stamina sets your health and damage reduction.
         </p>
+        {notice && (
+          <p
+            role="status"
+            className="mt-3 rounded border border-amber-400/40 bg-amber-400/10 p-2 text-sm text-amber-200"
+          >
+            {notice}
+          </p>
+        )}
         {username !== undefined && onRename && <NameEditor username={username} onRename={onRename} />}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Builds">
           {builds.map((b, i) => (

@@ -51,7 +51,7 @@ const matchOf = async (userId: string) =>
 const inspect = (stub: DurableObjectStub<Lobby>) =>
   runInDurableObject(stub, async (_lobby, state) => ({
     saved: await storageGet<{
-      queue: { userId: string; username: string; seenAt: number; stats: typeof STATS }[];
+      queue: { userId: string; username: string; stats: typeof STATS }[];
       startsAt: number | null;
       pending: unknown;
     }>(state.storage, "state"),
@@ -94,13 +94,19 @@ describe("queueing", () => {
     expect((await inspect(stub)).alarm).toBe(START + LOBBY_STALE_MS + 50);
   });
 
-  test("a second player starts the countdown, and the alarm is set for its end", async () => {
+  test("a second player starts the countdown; the early alarm is kept and moves to the countdown's end when it goes off", async () => {
     const [a, b] = await newPlayers(2);
     const stub = freshLobby();
     await stub.join("na", a, STATS);
     advance(1_000);
     const status = await stub.join("na", b, STATS);
     expect(status).toMatchObject({ queued: 2, startsAt: START + 1_000 + COUNTDOWN_MS });
+    // The alarm set for A is earlier than the countdown's end, so it stays (an early alarm only sets the next one).
+    expect((await inspect(stub)).alarm).toBe(START + LOBBY_STALE_MS + 50);
+    advance(LOBBY_STALE_MS - 1_000 + 50);
+    await stub.join("na", a, null);
+    await stub.join("na", b, null);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect((await inspect(stub)).alarm).toBe(START + 1_000 + COUNTDOWN_MS);
   });
 
@@ -112,9 +118,18 @@ describe("queueing", () => {
     const status = await stub.join("na", { ...a, username: "Renamed" }, { ...STATS, attack: 9 });
     expect(status?.queued).toBe(1);
     const { saved } = await inspect(stub);
-    expect(saved?.queue).toEqual([
-      { ...a, username: "Renamed", seenAt: START + 2_000, stats: { ...STATS, attack: 9 } },
-    ]);
+    expect(saved?.queue).toEqual([{ ...a, username: "Renamed", stats: { ...STATS, attack: 9 } }]);
+  });
+
+  test("polling again keeps the player from being dropped, though nothing about them is saved", async () => {
+    const [a] = await newPlayers(1);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    advance(2_000);
+    await stub.join("na", a, null);
+    advance(2_000); // 4 s since the join, but only 2 s since the last poll
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await inspect(stub)).saved?.queue).toHaveLength(1);
   });
 
   test("polling again with no stats keeps the stats the player already chose", async () => {
@@ -169,6 +184,74 @@ describe("leaving and going quiet", () => {
     const { saved, alarm } = await inspect(stub);
     expect(saved?.queue).toEqual([]);
     expect(alarm).toBeNull();
+  });
+});
+
+describe("storage writes", () => {
+  /** Counts the writes a callback makes to the lobby's storage. */
+  const countWrites = (stub: DurableObjectStub<Lobby>, fn: (lobby: Lobby) => Promise<unknown>) =>
+    runInDurableObject(stub, async (lobby, state) => {
+      const put = vi.spyOn(state.storage, "put");
+      const setAlarm = vi.spyOn(state.storage, "setAlarm");
+      await fn(lobby);
+      const counts = { puts: put.mock.calls.length, alarms: setAlarm.mock.calls.length };
+      put.mockRestore();
+      setAlarm.mockRestore();
+      return counts;
+    });
+
+  test("a plain refresh of a queued player writes nothing and does not re-arm the alarm", async () => {
+    const [a] = await newPlayers(1);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    advance(1_000);
+    expect(await countWrites(stub, (l) => l.join("na", a, null))).toEqual({ puts: 0, alarms: 0 });
+  });
+
+  test("joining, changing stats or a name, and leaving each still save", async () => {
+    const [a, b] = await newPlayers(2);
+    const stub = freshLobby();
+    expect((await countWrites(stub, (l) => l.join("na", a, STATS))).puts).toBe(1);
+    expect((await countWrites(stub, (l) => l.join("na", a, { ...STATS, attack: 9 }))).puts).toBe(1);
+    expect((await countWrites(stub, (l) => l.join("na", { ...a, username: "New" }, null))).puts).toBe(1);
+    expect((await countWrites(stub, (l) => l.join("na", b, STATS))).puts).toBe(1); // starts the countdown
+    expect((await countWrites(stub, (l) => l.leave("na", b.userId))).puts).toBe(1);
+  });
+
+  test("an alarm that goes off early saves nothing and sets the next one", async () => {
+    const [a, b] = await newPlayers(2);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    await stub.join("na", b, STATS);
+    advance(LOBBY_STALE_MS - 100);
+    await stub.join("na", a, null);
+    await stub.join("na", b, null);
+    advance(200); // the alarm set at the start is now due, but both players were seen a moment ago
+    const counts = await countWrites(stub, (l) => l.alarm());
+    expect(counts.puts).toBe(0);
+    expect((await inspect(stub)).alarm).toBe(START + COUNTDOWN_MS);
+  });
+
+  test("after a restart saved players count as just seen, and the ones who are gone are dropped soon after", async () => {
+    const [a] = await newPlayers(1);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    advance(LOBBY_STALE_MS - 100);
+    // A restart: nothing but storage is remembered.
+    await runInDurableObject(stub, async (lobby) => {
+      Object.assign(lobby as unknown as Record<string, unknown>, {
+        loaded: null,
+        seen: new Map(),
+        savedJson: null,
+        armedAt: undefined,
+      });
+    });
+    advance(2_000); // 5 s after the join: stale by the old clock, but the restart counted them as seen
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await inspect(stub)).saved?.queue).toHaveLength(1);
+    advance(LOBBY_STALE_MS + 100);
+    await runDurableObjectAlarm(stub);
+    expect((await inspect(stub)).saved?.queue).toEqual([]);
   });
 });
 

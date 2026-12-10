@@ -24,12 +24,20 @@ import { locationHintFor } from "./regions";
 export const LOBBY_STALE_MS = 3_000;
 const START_RETRY_MS = 2_000;
 
-type QueueEntry = { userId: string; username: string; stats: PlayerDuelStats; seenAt: number };
+type QueueEntry = { userId: string; username: string; stats: PlayerDuelStats };
 type Pending = { matchId: string; players: (PlayerDuelStats & { id: string; username: string })[] };
 type LobbyState = { region: Continent; queue: QueueEntry[]; startsAt: number | null; pending: Pending | null };
 
 export class Lobby extends DurableObject<Env> {
   private loaded: LobbyState | null = null;
+  // When each queued player last asked. Kept in memory only: it changes on every poll, and saving it would write the
+  // whole queue to storage once a second per player. After a restart a saved player with no record counts as just seen (see
+  // `seenAt`), and the ones who are really gone are dropped a few seconds later.
+  private seen = new Map<string, number>();
+  // What was last written to storage, so an unchanged state is not written again.
+  private savedJson: string | null = null;
+  // The time the alarm is set for: a number, null when none is set, undefined when unknown (after a restart).
+  private armedAt: number | null | undefined = undefined;
   // Serializes `join` and `alarm`: starting a match awaits other objects, and nothing may interleave with it.
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -43,6 +51,7 @@ export class Lobby extends DurableObject<Env> {
   private async loadExisting(): Promise<LobbyState | null> {
     if (!this.loaded) {
       this.loaded = (await storageGet<LobbyState>(this.ctx.storage, "state")) ?? null;
+      this.savedJson = this.loaded ? JSON.stringify(this.loaded) : null;
     }
     return this.loaded;
   }
@@ -54,8 +63,25 @@ export class Lobby extends DurableObject<Env> {
     return this.loaded;
   }
 
+  /** Writes the state to storage unless it is the same as what was last written. */
   private async save(state: LobbyState): Promise<void> {
+    const json = JSON.stringify(state);
+    if (json === this.savedJson) return;
     await storagePut(this.ctx.storage, "state", state);
+    this.savedJson = json;
+  }
+
+  /** Sets the alarm for `at`, or clears it when `at` is null; leaves it alone when it is already armed early enough. */
+  private async arm(at: number | null, now: number): Promise<void> {
+    if (at === null) {
+      if (this.armedAt !== null) await storageDeleteAlarm(this.ctx.storage);
+      this.armedAt = null;
+      return;
+    }
+    // An alarm that goes off early only finds nothing to do and sets the next one, so a later `at` needs no new write.
+    if (this.armedAt !== undefined && this.armedAt !== null && this.armedAt > now && this.armedAt <= at) return;
+    await storageSetAlarm(this.ctx.storage, at);
+    this.armedAt = at;
   }
 
   /**
@@ -73,14 +99,14 @@ export class Lobby extends DurableObject<Env> {
       const now = Date.now();
       const existing = state.queue.find((e) => e.userId === player.userId);
       if (existing) {
-        existing.seenAt = now;
         existing.username = player.username;
         if (stats) existing.stats = stats;
       } else if (stats) {
-        state.queue.push({ ...player, stats, seenAt: now });
+        state.queue.push({ ...player, stats });
       } else {
         return null;
       }
+      this.seen.set(player.userId, now);
       await this.advance(state, now);
       return this.status(state);
     });
@@ -95,6 +121,7 @@ export class Lobby extends DurableObject<Env> {
       const state = await this.load(region);
       const before = state.queue.length;
       state.queue = state.queue.filter((e) => e.userId !== userId);
+      this.seen.delete(userId);
       if (state.queue.length !== before) await this.advance(state, Date.now());
     });
   }
@@ -102,9 +129,15 @@ export class Lobby extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.exclusive(async () => {
       // An alarm is only ever armed after a join, so there is state to advance; an unused lobby has nothing to do.
+      this.armedAt = null; // this alarm has just gone off, so none is set now
       const state = await this.loadExisting();
       if (state) await this.advance(state, Date.now());
     });
+  }
+
+  /** When the player last asked; a player with no record (not seen since a restart) counts as seen `now`. */
+  private seenAt(entry: QueueEntry, now: number): number {
+    return this.seen.get(entry.userId) ?? now;
   }
 
   private status(state: LobbyState): LobbyStatus {
@@ -129,7 +162,7 @@ export class Lobby extends DurableObject<Env> {
     if (state.pending && !(await this.commit(state))) retry = true;
 
     while (!retry) {
-      state.queue = state.queue.filter((e) => now - e.seenAt <= LOBBY_STALE_MS);
+      state.queue = state.queue.filter((e) => now - this.seenAt(e, now) <= LOBBY_STALE_MS);
       if (state.queue.length < config.minPlayers) {
         state.startsAt = null;
         break;
@@ -149,12 +182,15 @@ export class Lobby extends DurableObject<Env> {
     }
 
     await this.save(state);
+    // Forget players who are no longer queued (dropped, or in the match just made).
+    this.seen = new Map(state.queue.map((e) => [e.userId, this.seenAt(e, now)]));
     let next: number | null = null;
     if (retry) next = now + START_RETRY_MS;
     else if (state.startsAt !== null) next = state.startsAt;
-    else if (state.queue.length > 0) next = Math.min(...state.queue.map((e) => e.seenAt)) + LOBBY_STALE_MS + 50;
-    if (next !== null) await storageSetAlarm(this.ctx.storage, next);
-    else await storageDeleteAlarm(this.ctx.storage);
+    else if (state.queue.length > 0) {
+      next = Math.min(...state.queue.map((e) => this.seenAt(e, now))) + LOBBY_STALE_MS + 50;
+    }
+    await this.arm(next, now);
   }
 
   /**

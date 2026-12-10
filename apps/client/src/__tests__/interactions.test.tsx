@@ -12,10 +12,13 @@ import type { BattleState, PlayerSnapshot } from "shared/protocol";
 import { BattleModal } from "../components/BattleModal";
 import { BattleResultModal } from "../components/BattleResultModal";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { JoinErrorScreen } from "../components/JoinErrorScreen";
 import { LobbyScreen } from "../components/LobbyScreen";
 import { MatchEndScreen } from "../components/MatchEndScreen";
 import { NameEditor } from "../components/NameEditor";
+import { SignOutConfirm } from "../components/SignOutConfirm";
 import { StatChoiceScreen } from "../components/StatChoiceScreen";
+import { useLobbyPoll } from "../hooks/useLobbyPoll";
 
 const GLOBALS = [
   "window",
@@ -590,5 +593,143 @@ describe("ErrorPanel buttons", () => {
     } finally {
       loc.reload = saved;
     }
+  });
+});
+
+describe("JoinErrorScreen", () => {
+  test("with a session it offers Try again and Sign out", async () => {
+    let retried = 0;
+    let left = 0;
+    const host = await mount(
+      <JoinErrorScreen message="Failed to join" signedIn onRetry={() => retried++} onLeave={() => left++} />,
+    );
+    expect(host.textContent).toContain("Something went wrong");
+    expect(alertText(host)).toContain("Failed to join");
+    expect(host.textContent).not.toMatch(/Matchmaking|World Join|Google Sign-In/);
+    await click(button(host, "Try again"));
+    await click(button(host, "Sign out"));
+    expect([retried, left]).toEqual([1, 1]);
+  });
+
+  test("without a session there is nothing to retry, only a way back to sign-in", async () => {
+    let left = 0;
+    const host = await mount(
+      <JoinErrorScreen message="Session expired." signedIn={false} onRetry={() => {}} onLeave={() => left++} />,
+    );
+    expect(host.textContent).not.toContain("Try again");
+    expect(host.textContent).not.toContain("Sign out");
+    await click(button(host, "Back to sign-in"));
+    expect(left).toBe(1);
+  });
+});
+
+describe("SignOutConfirm", () => {
+  test("warns about the forfeit, focuses Stay, and Sign out confirms", async () => {
+    let confirmed = 0;
+    let cancelled = 0;
+    const host = await mount(<SignOutConfirm onConfirm={() => confirmed++} onCancel={() => cancelled++} />);
+    expect(host.textContent).toContain("forfeit your match");
+    expect(document.activeElement).toBe(button(host, "Stay"));
+    await click(button(host, "Sign out"));
+    expect([confirmed, cancelled]).toEqual([1, 0]);
+  });
+
+  test("Stay and Escape both keep the player in the match, and other keys do nothing", async () => {
+    let confirmed = 0;
+    let cancelled = 0;
+    const host = await mount(<SignOutConfirm onConfirm={() => confirmed++} onCancel={() => cancelled++} />);
+    await click(button(host, "Stay"));
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" })));
+    expect([confirmed, cancelled]).toEqual([0, 2]);
+  });
+});
+
+describe("the build screen's notice and the lobby's warning", () => {
+  test("a notice is shown above the builds when given, and not otherwise", async () => {
+    const host = await mount(
+      <StatChoiceScreen onChoose={async () => {}} onSignOut={() => {}} notice="You were removed from the queue." />,
+    );
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("You were removed from the queue.");
+    document.body.innerHTML = "";
+    const plain = await mount(<StatChoiceScreen onChoose={async () => {}} onSignOut={() => {}} />);
+    expect(plain.querySelector('[role="status"]')).toBeNull();
+  });
+
+  test("the lobby tells players to keep the tab open and visible", async () => {
+    const lobby = { queued: 1, minPlayers: 2, maxPlayers: 8, startsAt: null, serverNow: Date.now() };
+    const host = await mount(
+      <LobbyScreen
+        lobby={lobby}
+        receivedAt={Date.now()}
+        onSignOut={() => {}}
+        build={null}
+        onChangeBuild={() => {}}
+        onLeave={async () => {}}
+      />,
+    );
+    expect(host.textContent).toContain("Keep this tab open and visible");
+  });
+});
+
+describe("useLobbyPoll", () => {
+  const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+  const setVisibility = (state: "visible" | "hidden") => {
+    Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+  };
+  function Harness(props: { enabled: boolean; resetKey: number; poll: () => void }) {
+    useLobbyPoll(props.enabled, props.resetKey, 40, props.poll);
+    return null;
+  }
+  const render = async (props: { enabled: boolean; resetKey: number; poll: () => void }) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(<Harness {...props} />));
+    return (next: Partial<{ enabled: boolean; resetKey: number }>) =>
+      act(async () => root.render(<Harness {...props} {...next} />));
+  };
+
+  test("polls once after the interval, again after each reset, and never while disabled", async () => {
+    let polls = 0;
+    const poll = () => void polls++;
+    const rerender = await render({ enabled: true, resetKey: 0, poll });
+    await wait(15);
+    expect(polls).toBe(0);
+    await wait(60);
+    expect(polls).toBe(1);
+    await wait(60);
+    expect(polls).toBe(1); // one poll per reset: the parent resets when the answer arrives
+    await rerender({ resetKey: 1 });
+    await wait(80);
+    expect(polls).toBe(2);
+    await rerender({ enabled: false, resetKey: 2 });
+    await wait(80);
+    expect(polls).toBe(2);
+  });
+
+  test("a tab that becomes visible is polled at once, without a second poll from the timer", async () => {
+    let polls = 0;
+    await render({ enabled: true, resetKey: 0, poll: () => void polls++ });
+    await act(async () => setVisibility("hidden"));
+    expect(polls).toBe(0);
+    await act(async () => setVisibility("visible"));
+    expect(polls).toBe(1);
+    await wait(80);
+    expect(polls).toBe(1);
+  });
+
+  test("nothing listens for visibility while disabled or after unmounting", async () => {
+    let polls = 0;
+    const rerender = await render({ enabled: false, resetKey: 0, poll: () => void polls++ });
+    await act(async () => setVisibility("visible"));
+    expect(polls).toBe(0);
+    await rerender({ enabled: true });
+    for (const r of roots) await act(async () => r.unmount());
+    roots = [];
+    await act(async () => setVisibility("visible"));
+    expect(polls).toBe(0);
   });
 });

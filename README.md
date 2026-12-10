@@ -50,8 +50,10 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
 3. **Lobby.** Once `minPlayers` (2) are queued, a countdown of `startWaitSeconds` (15) starts; when it ends, or
    `maxPlayers` (20) are queued, the first `maxPlayers` queued players become a match. The lobby creates the match's
    room with that **fixed roster**, records the match in D1 and sets each player's `users.match_id`. A player
-   who stops polling for 3 seconds leaves the queue (the client polls every second). All of these numbers are configurable
-   (`apps/server/src/match-config.ts`, `MATCH_*` variables).
+   who stops polling for 3 seconds leaves the queue (the client polls every second, and at once when a hidden tab becomes
+   visible again). All of these numbers are configurable (`apps/server/src/match-config.ts`, `MATCH_*` variables).
+   The queue is saved only when its members, stats, countdown or pending start change; when each player last polled
+   is kept in memory, so polling costs no storage writes. After a restart a saved player counts as just seen.
 4. **Sticky assignment.** A player stays assigned to their match until they leave its results or elimination
    screen, so every reload, reconnect or new tab leads back to the same match. A new ticket is just another
    `/api/join`.
@@ -396,10 +398,15 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   returns reappears where they last stood (not armed for a fight, so returning never starts a duel by itself). While
   away (up to the forfeit limit) their character is off the map and cannot be fought.
 - **Client tests:** unit and render tests cover the screens, the duel screen, the room hook, the API client and the PixiJS
-  scene controller. The `App` shell itself (sign-in, session handling, lobby polling) has no automated test; it is
+  scene controller. The `App` shell itself (sign-in, session handling, and the wiring of the screens) has no automated
+  test, though its decisions live in tested pieces (`screen-text.ts`, `useLobbyPoll`, `JoinErrorScreen`, `SignOutConfirm`); it is
   covered only by manual and Playwright smoke runs.
 - **Lobby polling:** players in the lobby poll `/api/join` every second (the server forgets a player after 3
   seconds of silence). A push channel would make starts snappier, but polling needs no extra connection.
+- **Background tabs:** browsers slow timers in hidden tabs, so a player who leaves the lobby tab in the background
+  may be dropped from the queue. The lobby screen warns about this, and the build screen explains it when it happens.
+  A longer timeout for hidden tabs was rejected on purpose: matches have fixed rosters, so a slot held by someone who
+  has walked away costs the other players a no-show.
 - **Stalled matches:** a player who is connected but never goes near another player cannot be forced into a duel,
   so a match like that runs to its time limit (20 minutes) and the survivors share first place.
 - **One lobby per region:** a single lobby Durable Object serializes all queueing for a continent; that is plenty

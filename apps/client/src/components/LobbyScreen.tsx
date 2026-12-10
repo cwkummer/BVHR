@@ -71,6 +71,9 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
           </p>
         )}
         <p className="mt-1 text-xs text-slate-500">The last player standing wins. Lose a duel and you are out.</p>
+        <p className="mt-1 text-xs text-slate-500">
+          Keep this tab open and visible. If it sits in the background you may be removed from the queue.
+        </p>
         {error && (
           <p role="alert" className="mt-3 text-sm text-rose-400">
             {error}

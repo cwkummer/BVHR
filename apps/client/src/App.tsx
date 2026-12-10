@@ -10,6 +10,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useGameRoom } from "./hooks/useGameRoom";
+import { useLobbyPoll } from "./hooks/useLobbyPoll";
 
 // Loaded on demand so the sign-in screen does not download PixiJS until a player is in a room.
 const GameCanvas = lazy(() => import("./components/GameCanvas").then((m) => ({ default: m.GameCanvas })));
@@ -19,9 +20,12 @@ import { createApiClient, type JoinSuccess, publicApiClient, readApiError } from
 import { BattleModal } from "./components/BattleModal";
 import { BattleResultModal } from "./components/BattleResultModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { JoinErrorScreen } from "./components/JoinErrorScreen";
 import { LobbyScreen } from "./components/LobbyScreen";
 import { MatchEndScreen } from "./components/MatchEndScreen";
+import { SignOutConfirm } from "./components/SignOutConfirm";
 import { StatChoiceScreen } from "./components/StatChoiceScreen";
+import { connectionStatusText, matchStatusText, QUEUE_DROPPED_NOTICE, wasDroppedFromQueue } from "./screen-text";
 import { loadSavedSession, SESSION_STORAGE_KEY, sessionTokenSubject } from "./session-token";
 
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
@@ -156,11 +160,17 @@ export default function App() {
   const myUserId = auth ? sessionTokenSubject(auth.token) : null;
   const [joined, setJoined] = useState<JoinState | null>(null);
   const session = joined?.status === "match" ? joined : null;
+  // The latest answer, readable from `runJoinRequest` to tell what changed without depending on it.
+  const joinedRef = useRef(joined);
+  joinedRef.current = joined;
   const [joinError, setJoinError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   // The build chosen for the game being queued for, and whether the player is picking a different one.
   const [chosenBuild, setChosenBuild] = useState<CoreStats | null>(null);
   const [changingBuild, setChangingBuild] = useState(false);
+  // Why the player is back on the build screen after being queued (the server dropped them), if that happened.
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
   // Monotonic epoch counter used to ignore async join completions from superseded/expired sessions.
   const joinEpochRef = useRef(0);
@@ -180,6 +190,8 @@ export default function App() {
     setAuth(null);
     setJoined(null);
     setChosenBuild(null);
+    setQueueNotice(null);
+    setConfirmingSignOut(false);
   }, []);
 
   /**
@@ -360,6 +372,12 @@ export default function App() {
 
   const signedIn = auth !== null;
 
+  // A sign-out question belongs to the match it was asked in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the room id is not read; its change closes the question
+  useEffect(() => {
+    setConfirmingSignOut(false);
+  }, [session?.roomId]);
+
   // The build picker only belongs to the lobby: leave it behind once the player is anywhere else.
   useEffect(() => {
     if (joined?.status !== "lobby") setChangingBuild(false);
@@ -385,6 +403,7 @@ export default function App() {
         .then((nextRoom) => {
           if (isCancelled?.() || joinEpochRef.current !== epoch) return;
           setJoinError(null);
+          if (wasDroppedFromQueue(joinedRef.current?.status, nextRoom.status)) setQueueNotice(QUEUE_DROPPED_NOTICE);
           setJoined(nextRoom);
         })
         .catch((err: Error) => {
@@ -419,6 +438,7 @@ export default function App() {
       const next = await requestJoin(stats);
       if (joinEpochRef.current !== epoch) return;
       setJoinError(null);
+      setQueueNotice(null);
       setChosenBuild(stats);
       setChangingBuild(false);
       setJoined(next);
@@ -453,17 +473,10 @@ export default function App() {
   }, [authedRequest]);
 
   // While waiting in the lobby, ask again every second: that keeps the player in the queue (the server drops a
-  // player it has not heard from for 3 s) and finds the match as soon as it has started.
-  useEffect(() => {
-    if (!signedIn || joined?.status !== "lobby") return;
-    const epoch = joinEpochRef.current;
-    let cancelled = false;
-    const timer = setTimeout(() => runJoinRequest(epoch, () => cancelled), LOBBY_POLL_MS);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [signedIn, joined, runJoinRequest]);
+  // player it has not heard from for 3 s) and finds the match as soon as it has started. A hidden tab's timers are
+  // slowed by the browser, so the player is also checked the moment the tab is visible again.
+  const pollLobby = useCallback(() => runJoinRequest(joinEpochRef.current), [runJoinRequest]);
+  useLobbyPoll(signedIn && joined?.status === "lobby", joined, LOBBY_POLL_MS, pollLobby);
 
   /**
    * Triggered by `useGameRoom` when the match can no longer be reached (it is over, or the player is out of it):
@@ -521,34 +534,18 @@ export default function App() {
     if (!auth) setCanvasPlayerId(null);
   }, [auth]);
 
-  // Render error screen with retry and sign-out controls if auth or shard join fails.
+  // Error screen: with a session the player can try again or sign out; without one it only dismisses the notice.
   if (joinError) {
     return (
-      <main className="w-full h-screen bg-slate-950 text-rose-400 flex flex-col items-center justify-center gap-3">
-        <div>Authentication / Matchmaking error: {joinError}</div>
-        <div className="flex items-center gap-2">
-          {auth && (
-            <button
-              type="button"
-              onClick={() => {
-                setJoinError(null);
-                setRetryNonce((n) => n + 1);
-              }}
-              className="px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm cursor-pointer"
-            >
-              Retry World Join
-            </button>
-          )}
-          <button
-            type="button"
-            // Without a session this is only dismissing an expiry notice.
-            onClick={auth ? signOut : () => setJoinError(null)}
-            className="px-4 py-2 rounded bg-slate-800 text-white text-sm border border-slate-600 cursor-pointer"
-          >
-            Back to Google Sign-In
-          </button>
-        </div>
-      </main>
+      <JoinErrorScreen
+        message={joinError}
+        signedIn={Boolean(auth)}
+        onRetry={() => {
+          setJoinError(null);
+          setRetryNonce((n) => n + 1);
+        }}
+        onLeave={auth ? signOut : () => setJoinError(null)}
+      />
     );
   }
 
@@ -570,7 +567,13 @@ export default function App() {
   // Every game starts with choosing stats, which are used for that game only.
   if (joined?.status === "choose_stats") {
     return (
-      <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} username={joined.username} onRename={renameSelf} />
+      <StatChoiceScreen
+        onChoose={chooseStats}
+        onSignOut={signOut}
+        username={joined.username}
+        onRename={renameSelf}
+        notice={queueNotice}
+      />
     );
   }
 
@@ -625,17 +628,14 @@ export default function App() {
     <main className="relative w-full h-screen bg-slate-950 select-none">
       {/* Top-left HUD overlay showing socket connection status, active player label, shard ID, and session actions */}
       <div className="absolute top-4 left-4 z-10 bg-slate-900/80 text-white px-3 py-2 rounded-lg text-xs border border-slate-700">
-        <div>Status: {connected ? "🟢 Connected" : superseded ? "🟡 Active in another tab" : "🔴 Reconnecting..."}</div>
+        <div>Status: {connectionStatusText(connected, superseded)}</div>
         {(() => {
           const liveSelf = connected && synced && selfId ? roster[selfId] : undefined;
           const activeUsername = liveSelf?.username ?? (synced ? (selfId ?? "Player") : "Syncing...");
           return (
             <>
               <div>You: {activeUsername}</div>
-              <div className="text-sky-300">
-                Match: {session.roomId}
-                {matchInfo && ` · ${matchInfo.playersAlive} of ${matchInfo.playersTotal} players left`}
-              </div>
+              <div className="text-sky-300">{matchStatusText(matchInfo)}</div>
               <div className="text-slate-400 mt-1">
                 Walk into a yellow building with another player to duel. Lose a duel and you are out; flee to leave it
                 alive.
@@ -647,12 +647,12 @@ export default function App() {
                     onClick={reconnectNow}
                     className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer"
                   >
-                    Reconnect Here
+                    Play in this tab
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={signOut}
+                  onClick={() => setConfirmingSignOut(true)}
                   className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
                 >
                   Sign out
@@ -662,6 +662,17 @@ export default function App() {
           );
         })()}
       </div>
+
+      {/* Signing out in a match forfeits it, so ask first */}
+      {confirmingSignOut && (
+        <SignOutConfirm
+          onConfirm={() => {
+            setConfirmingSignOut(false);
+            signOut();
+          }}
+          onCancel={() => setConfirmingSignOut(false)}
+        />
+      )}
 
       {/* Interactive PixiJS 2D overworld canvas; movement input locks while disconnected, unsynced, or in combat */}
       {canvasPlayerId && (
