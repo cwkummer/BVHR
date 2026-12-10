@@ -1,5 +1,5 @@
 /**
- * Unit tests covering core shared physics, player rows from D1,
+ * Unit tests covering core shared physics, the pairing of players who walk into a duel zone,
  * JWT scope isolation between session tokens and WebSocket tickets, and JWKS cache TTL clamping.
  */
 
@@ -63,7 +63,7 @@ describe("encounter matching", () => {
     ...over,
   });
 
-  test("armed entrant fights an idle player and takes the first turn", () => {
+  test("armed entrant is paired with an idle player and returned as the challenger (`first`)", () => {
     const [pair] = pickEncounterPairs([mk("idle"), mk("entrant", { zoneArmed: true })], 1000);
     expect(pair.first.id).toBe("entrant");
     expect(pair.second.id).toBe("idle");

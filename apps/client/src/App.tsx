@@ -22,6 +22,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LobbyScreen } from "./components/LobbyScreen";
 import { MatchEndScreen } from "./components/MatchEndScreen";
 import { StatChoiceScreen } from "./components/StatChoiceScreen";
+import { sessionTokenSubject } from "./session-token";
 
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
 type JoinState = JoinSuccess & { receivedAt: number };
@@ -112,17 +113,6 @@ function loadGsi(): Promise<void> {
       document.head.appendChild(script);
     }
   });
-}
-
-/** Reads the `sub` claim of a session token. Only used to compare identities, never to trust one. */
-function sessionTokenSubject(token: string): string | null {
-  try {
-    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const sub = (JSON.parse(atob(payload)) as { sub?: unknown }).sub;
-    return typeof sub === "string" ? sub : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
