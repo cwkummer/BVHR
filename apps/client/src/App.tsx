@@ -339,12 +339,19 @@ export default function App() {
    * the results of a match that has ended. Asking again is always safe.
    */
   const requestJoin = useCallback(
-    async (): Promise<JoinState> => {
-      const res = await authedRequest((token) => createApiClient(token).api.join.$post());
+    async (stats?: CoreStats): Promise<JoinState> => {
+      // The stats chosen for this game go with the request that joins the lobby; later polls carry none.
+      const res = await authedRequest((token) =>
+        fetch("/api/join", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, ...(stats ? { "Content-Type": "application/json" } : {}) },
+          body: stats ? JSON.stringify(stats) : undefined
+        })
+      );
       if (!res.ok) {
         throw new Error(await readApiError(res, "Failed to join"));
       }
-      return { ...(await res.json()), receivedAt: Date.now() };
+      return { ...((await res.json()) as JoinSuccess), receivedAt: Date.now() };
     },
     [authedRequest]
   );
@@ -359,7 +366,7 @@ export default function App() {
       if (!res.ok) {
         throw new Error(await readApiError(res, "Failed to get a reconnect ticket"));
       }
-      const data = await res.json();
+      const data = (await res.json()) as JoinSuccess;
       if (data.status !== "match" || data.roomId !== targetRoomId) {
         throw new RoomUnavailableError("This match is no longer available");
       }
@@ -369,14 +376,11 @@ export default function App() {
   );
 
   /**
-   * Validates the stored session token against `/api/me` on mount or token change.
+   * Validates the stored session token against `/api/me` on mount or token change (and learns the player's id).
    * Only forces sign-out on explicit 401; transient errors keep the current session intact.
    */
   const signedIn = auth !== null;
-  // null until `/api/me` answers; the world is joined only once the stats are known to be chosen.
-  const [statsChosen, setStatsChosen] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!signedIn) setStatsChosen(null);
     if (!signedIn) return;
     let cancelled = false;
 
@@ -385,7 +389,6 @@ export default function App() {
         if (cancelled || !res.ok) return;
         const data = await res.json();
         if (cancelled) return;
-        setStatsChosen(data.profile.statsChosen);
         setMyUserId(data.profile.id);
       })
       .catch(() => {
@@ -427,9 +430,10 @@ export default function App() {
     [requestJoin]
   );
 
-  // Automatically ask `/api/join` once authenticated with chosen stats, or when the user clicks Retry World Join.
+  // Automatically ask `/api/join` once authenticated, or when the user clicks Retry World Join. A player with no
+  // match is answered `choose_stats`: they pick their stats for the game, then join the lobby with them.
   useEffect(() => {
-    if (!signedIn || statsChosen !== true) {
+    if (!signedIn) {
       inFlightJoinRef.current = null;
       return;
     }
@@ -440,23 +444,18 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [signedIn, statsChosen, runJoinRequest, retryNonce]);
+  }, [signedIn, runJoinRequest, retryNonce]);
 
-  /** Sends the one-time stat choice; on success the join effect above starts. */
+  /** Joins the lobby with the stats chosen for this game (only for this game: the next lobby asks again). */
   const chooseStats = useCallback(
     async (stats: CoreStats) => {
-      const res = await authedRequest((token) =>
-        fetch("/api/stats", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify(stats)
-        })
-      );
-      // 409 means the choice was already saved (another tab); carry on as if we had just saved it.
-      if (!res.ok && res.status !== 409) throw new Error(await readApiError(res, "Could not save your stats"));
-      setStatsChosen(true);
+      const epoch = ++joinEpochRef.current;
+      const next = await requestJoin(stats);
+      if (joinEpochRef.current !== epoch) return;
+      setJoinError(null);
+      setJoined(next);
     },
-    [authedRequest]
+    [requestJoin]
   );
 
   // While waiting in the lobby, ask again every few seconds: that keeps the player in the queue and finds the match
@@ -509,7 +508,7 @@ export default function App() {
     eliminated,
     gameOver,
     dismissBattleResult,
-    notice,
+    sendDuelAction,
     sendWASD,
     reconnectNow
   } = useGameRoom(
@@ -574,8 +573,8 @@ export default function App() {
     );
   }
 
-  // New players choose their stats once before anything else.
-  if (statsChosen === false) {
+  // Every game starts with choosing stats, which are used for that game only.
+  if (joined?.status === "choose_stats") {
     return <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} />;
   }
 
@@ -624,12 +623,7 @@ export default function App() {
                 Match: {session.roomId}
                 {matchInfo && ` · ${matchInfo.playersAlive} of ${matchInfo.playersTotal} players left`}
               </div>
-              <div className="text-slate-400 mt-1">Walk into a yellow building with another player to duel. Lose and you are out.</div>
-              {notice && (
-                <div role="status" className="mt-1 text-amber-300">
-                  {notice}
-                </div>
-              )}
+              <div className="text-slate-400 mt-1">Walk into a yellow building with another player to duel. Lose a duel and you are out; flee to leave it alive.</div>
               <div className="mt-2 flex items-center gap-2">
                 {superseded && (
                   <button
@@ -674,10 +668,11 @@ export default function App() {
           myId={selfId}
           battle={battle}
           clockOffsetMs={clockOffsetMs}
+          onAction={sendDuelAction}
         />
       )}
 
-      {/* Outcome of the last battle (winner, final log line, reward), shown until dismissed */}
+      {/* Outcome of the last duel (victory, defeat or fled, and the final log line), shown until dismissed */}
       {!battle && battleResult && canvasPlayerId && (
         <BattleResultModal
           myId={canvasPlayerId}

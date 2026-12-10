@@ -1,7 +1,7 @@
 /**
  * Pure projections of room state into the compact values sent to clients.
  */
-import type { BattleState, BattleStatus, DuelReveal, PlayerSnapshot } from "shared/protocol";
+import type { BattleState, BattleStatus, DuelAction, DuelFighter, DuelRound, PlayerSnapshot } from "shared/protocol";
 import type { LivePlayer } from "./live-player";
 
 /**
@@ -24,28 +24,36 @@ export type BattleSource = {
   zoneId: string;
   player1Id: string;
   player2Id: string;
-  startedAt: number;
-  endsAt: number;
-  revealJson: string;
+  fightersJson: string;
+  roundsJson: string;
+  round: number;
+  roundStartedAt: number;
+  roundEndsAt: number;
+  action1: string | null;
+  action2: string | null;
   status: BattleStatus;
 };
 
+const asAction = (v: string | null): DuelAction | null => (v === "ATTACK" || v === "FLEE" ? v : null);
+
 /**
- * Projects a stored duel into the `BattleState` sent to its two players. The round length is derived from
- * the stored times, so a duel started before a config change is still played back at its own pace.
+ * Projects a stored duel into the `BattleState` sent to one of its players: the rounds resolved so far, the
+ * current round's deadline, and what that player (only) has chosen for the current round.
  */
-export function toBattleState(row: BattleSource): BattleState {
-  const reveal = JSON.parse(row.revealJson) as DuelReveal;
-  const rounds = Math.max(1, reveal.rounds.length);
+export function toBattleState(row: BattleSource, forPlayerId: string): BattleState {
+  const mine = forPlayerId === row.player1Id ? row.action1 : forPlayerId === row.player2Id ? row.action2 : null;
   return {
     id: row.id,
     zoneId: row.zoneId,
     player1Id: row.player1Id,
     player2Id: row.player2Id,
-    startedAt: row.startedAt,
-    endsAt: row.endsAt,
-    roundMs: Math.round((row.endsAt - row.startedAt) / rounds),
+    fighters: JSON.parse(row.fightersJson) as [DuelFighter, DuelFighter],
+    rounds: JSON.parse(row.roundsJson) as DuelRound[],
+    round: row.round,
+    roundStartedAt: row.roundStartedAt,
+    roundEndsAt: row.roundEndsAt,
+    roundMs: row.roundEndsAt - row.roundStartedAt,
     status: row.status,
-    reveal
+    myAction: asAction(mine)
   };
 }

@@ -20,10 +20,7 @@ export const ROUND_MS = 300;
 export type SeedUser = {
   id: string;
   username: string;
-  /** Duel stats; the defaults are the valid 5/4/3 build with no gear. Use 0/0/0 for "not chosen yet". */
-  attack?: number;
-  defense?: number;
-  stamina?: number;
+  /** Gear (stats are chosen per game when joining a lobby). */
   weaponBonus?: number;
   armorBonus?: number;
 };
@@ -35,7 +32,7 @@ export type TestServer = {
   token(userId: string): Promise<string>;
   /** A valid WebSocket ticket for `userId` and `roomId`, minted directly (the API only hands out a player's own). */
   wsTicket(userId: string, roomId: string): Promise<string>;
-  /** Direct access to the Worker's local D1 database (for assertions and for changing a user's stats). */
+  /** Direct access to the Worker's local D1 database (for assertions and for changing a user's gear). */
   db: Database;
   /** Recent Worker log output, for diagnosing a failing test. */
   logs(): string;
@@ -75,12 +72,11 @@ export async function startServer(users: SeedUser[], options: { vars?: Record<st
   db.run("PRAGMA busy_timeout = 5000");
 
   const insert = db.prepare(
-    "INSERT INTO users (id, google_sub, email, username, attack, defense, stamina, weapon_bonus, armor_bonus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus) VALUES (?, ?, ?, ?, ?, ?)"
   );
   for (const u of users) {
     insert.run(
-      u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username,
-      u.attack ?? 5, u.defense ?? 4, u.stamina ?? 3, u.weaponBonus ?? 0, u.armorBonus ?? 0
+      u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0
     );
   }
 
@@ -94,10 +90,9 @@ export async function startServer(users: SeedUser[], options: { vars?: Record<st
       "--persist-to", stateDir,
       "--var", `JWT_SECRET:${SECRET}`,
       "--var", "GOOGLE_CLIENT_ID:integration-test",
-      // Short duel rounds so a duel takes a second or two instead of about twenty.
-      "--var", `DUEL_ROUND_MS:${ROUND_MS}`,
-      // A match starts one second after two players have queued (production: 15 seconds); a test can override.
-      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", ...options.vars }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
+      // A match starts one second after two players have queued (production: 15 seconds), and duel rounds are
+      // short (production: 3 seconds); a test can override either.
+      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", DUEL_ROUND_MS: String(ROUND_MS), ...options.vars }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
       "--show-interactive-dev-session=false"
     ],
     { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } }

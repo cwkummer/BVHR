@@ -1,6 +1,6 @@
 /**
- * One-time character creation: the player picks one build (an assignment of 5/4/3 or 4/4/4 to Attack,
- * Defense and Stamina). The choice is permanent; the server rejects any second attempt.
+ * Shown every time the player joins a lobby: they pick one build (an assignment of 5/4/3 or 4/4/4 to Attack,
+ * Defense and Stamina) for that game only. The next lobby asks again.
  */
 import { useState } from "react";
 import { DUEL_CONFIG, statArrays, type CoreStats } from "shared/duel-config";
@@ -28,7 +28,7 @@ export function StatChoiceScreen({ onChoose, onSignOut }: Props) {
     try {
       await onChoose(build);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save your stats");
+      setError(err instanceof Error ? err.message : "Could not join the lobby");
       setBusy(false);
     }
   };
@@ -37,7 +37,7 @@ export function StatChoiceScreen({ onChoose, onSignOut }: Props) {
     <div className="fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="stat-title" className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-lg text-white shadow-2xl">
         <h2 id="stat-title" className="text-xl font-bold text-amber-400">Choose your build</h2>
-        <p className="mt-1 text-sm text-slate-400">This is permanent. Stamina sets your health and damage reduction.</p>
+        <p className="mt-1 text-sm text-slate-400">This build is for this game only; you choose again next time. Stamina sets your health and damage reduction.</p>
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Builds">
           {builds.map((b, i) => (
             <button
@@ -60,7 +60,7 @@ export function StatChoiceScreen({ onChoose, onSignOut }: Props) {
             onClick={() => void confirm()}
             className="py-2 px-6 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-sm cursor-pointer"
           >
-            {busy ? "Saving..." : "Confirm build"}
+            {busy ? "Joining..." : "Join lobby"}
           </button>
         </div>
       </div>

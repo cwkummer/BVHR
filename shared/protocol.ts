@@ -3,9 +3,9 @@
  * Overworld `PlayerSnapshot` broadcasts carry only identity and position; combat numbers are sent only to the
  * two players in a duel.
  *
- * A duel is resolved by the server in full the moment it starts. The two fighters get the whole result up
- * front (`DuelReveal`) and play it back one round at a time, on the schedule in `BattleState`; nothing the
- * client does changes the outcome, and the server settles the duel at `endsAt`.
+ * A duel is played in rounds of `roundMs` (3 seconds). During a round each fighter picks `ATTACK` or `FLEE`
+ * (`DUEL_ACTION`); a fighter who has not picked when the round ends attacks. The server resolves the round
+ * at its end and sends `ROUND_RESOLVED`; the duel ends when someone is defeated or flees.
  */
 
 /**
@@ -14,9 +14,6 @@
  */
 export const BATTLE_STATUSES = ["ACTIVE"] as const;
 export type BattleStatus = (typeof BATTLE_STATUSES)[number];
-
-/** XP and gold granted to a battle winner. */
-export type BattleReward = { xp: number; gold: number };
 
 /**
  * Lightweight overworld presence and identity snapshot sent for players in a shard room.
@@ -57,35 +54,45 @@ export type DuelAttack = {
   defenderHpHalf: number;
 };
 
-/** One round: who attacked first, and one or two attacks (one if the first defeated the defender). */
+/** What a fighter does in a round. Fleeing means leaving the duel at the end of the round, without attacking. */
+export const DUEL_ACTIONS = ["ATTACK", "FLEE"] as const;
+export type DuelAction = (typeof DUEL_ACTIONS)[number];
+
+/**
+ * One resolved round: who attacked first, what each fighter chose, the attacks that happened (none, one or two:
+ * a fleeing fighter does not attack, and a fighter defeated by the first attack does not strike back) and who
+ * fled (a fighter who flees and is not defeated this round leaves the duel).
+ */
 export type DuelRound = {
   round: number;
   firstAttackerId: string;
+  actions: Record<string, DuelAction>;
   attacks: DuelAttack[];
-};
-
-/** The complete, already decided result of a duel. */
-export type DuelReveal = {
-  fighters: [DuelFighter, DuelFighter];
-  rounds: DuelRound[];
-  winnerId: string;
+  fledIds: string[];
 };
 
 /**
- * An active duel, synchronized to the two participants. Round `n` (1-based) is shown from
- * `startedAt + (n - 1) × roundMs` for `roundMs`, and the duel is settled at `endsAt`.
+ * An active duel, synchronized to the two participants. `rounds` are the rounds resolved so far; the current
+ * round `round` (1-based) ends at `roundEndsAt`, when the server resolves it with whatever each fighter chose
+ * (an unchosen action is `ATTACK`). `myAction` is what the receiving player has chosen so far this round.
  */
 export type BattleState = {
   id: string;
   zoneId: string;
   player1Id: string;
   player2Id: string;
-  startedAt: number;
-  endsAt: number;
+  fighters: [DuelFighter, DuelFighter];
+  rounds: DuelRound[];
+  round: number;
+  roundStartedAt: number;
+  roundEndsAt: number;
   roundMs: number;
   status: BattleStatus;
-  reveal: DuelReveal;
+  myAction: DuelAction | null;
 };
+
+/** How a duel ended: someone was defeated, or someone fled. */
+export type BattleOutcome = "defeat" | "fled";
 
 /** One player's final standing: 1 is the winner, and a player eliminated while N were alive places Nth. */
 export type MatchPlacement = { playerId: string; username: string; place: number };
@@ -118,7 +125,10 @@ export const CLOSE_MATCH_OVER = 4003;
 /**
  * Messages sent by connected clients over the room WebSocket.
  */
-export type ClientMessage = { type: "WASD"; dx: -1 | 0 | 1; dy: -1 | 0 | 1 };
+export type ClientMessage =
+  | { type: "WASD"; dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
+  // The player's choice for the current round of their duel; the last choice before the round ends counts.
+  | { type: "DUEL_ACTION"; battleId: string; round: number; action: DuelAction };
 
 /**
  * Messages broadcast or unicast by `GameRoom` to connected clients.
@@ -142,13 +152,23 @@ export type ServerMessage =
   | { type: "PLAYER_JOINED"; player: PlayerSnapshot }
   | { type: "PLAYER_LEFT"; playerId: string }
   | { type: "BATTLE_STARTED"; serverNow: number; battle: BattleState }
-  // A battle could not start because valid player data could not be read; the server retries automatically.
-  | { type: "BATTLE_START_FAILED"; reason: "STATS_UNAVAILABLE"; retryInMs: number }
+  // A round was resolved. `next` is the following round's deadline, or null when this round ended the duel.
+  | {
+      type: "ROUND_RESOLVED";
+      battleId: string;
+      serverNow: number;
+      round: DuelRound;
+      /** Hit points left per fighter, in half-points. */
+      hpHalf: Record<string, number>;
+      next: { round: number; startedAt: number; endsAt: number } | null;
+    }
   | {
       type: "BATTLE_ENDED";
-      winnerId: string;
+      outcome: BattleOutcome;
+      /** The fighter who was defeated, or null if the duel ended because someone fled. */
+      loserId: string | null;
+      /** Fighters who fled (and were not defeated this round). */
+      fledIds: string[];
       participantIds: [string, string];
       log: string;
-      /** What the winner was paid, or null when the battle ended without a reward (e.g. an opponent vanished). */
-      reward: BattleReward | null;
     };

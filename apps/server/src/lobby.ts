@@ -15,6 +15,7 @@ import { DurableObject } from "cloudflare:workers";
 import { newMatchId, type Continent } from "shared/shard-config";
 import type { LobbyStatus } from "shared/protocol";
 import type { Env } from "./index";
+import type { PlayerDuelStats } from "./player-identity";
 import { matchConfigFromEnv } from "./match-config";
 import { locationHintFor } from "./regions";
 
@@ -22,8 +23,8 @@ import { locationHintFor } from "./regions";
 export const LOBBY_STALE_MS = 8_000;
 const START_RETRY_MS = 2_000;
 
-type QueueEntry = { userId: string; username: string; seenAt: number };
-type Pending = { matchId: string; players: { id: string; username: string }[] };
+type QueueEntry = { userId: string; username: string; stats: PlayerDuelStats; seenAt: number };
+type Pending = { matchId: string; players: (PlayerDuelStats & { id: string; username: string })[] };
 type LobbyState = { region: Continent; queue: QueueEntry[]; startsAt: number | null; pending: Pending | null };
 
 export class Lobby extends DurableObject<Env> {
@@ -53,8 +54,16 @@ export class Lobby extends DurableObject<Env> {
     await this.ctx.storage.put("state", state);
   }
 
-  /** Queues the player (or refreshes them if already queued) and returns where the lobby stands. */
-  join(region: Continent, player: { userId: string; username: string }): Promise<LobbyStatus> {
+  /**
+   * Queues the player with the stats they chose for this game (or refreshes them if already queued, replacing
+   * their stats if new ones are given) and returns where the lobby stands. A player who is not queued and gives
+   * no stats is not added: the result is null and they must choose first.
+   */
+  join(
+    region: Continent,
+    player: { userId: string; username: string },
+    stats: PlayerDuelStats | null
+  ): Promise<LobbyStatus | null> {
     return this.exclusive(async () => {
       const state = await this.load(region);
       const now = Date.now();
@@ -62,8 +71,11 @@ export class Lobby extends DurableObject<Env> {
       if (existing) {
         existing.seenAt = now;
         existing.username = player.username;
+        if (stats) existing.stats = stats;
+      } else if (stats) {
+        state.queue.push({ ...player, stats, seenAt: now });
       } else {
-        state.queue.push({ ...player, seenAt: now });
+        return null;
       }
       await this.advance(state, now);
       return this.status(state);
@@ -112,7 +124,7 @@ export class Lobby extends DurableObject<Env> {
       state.startsAt = null;
       state.pending = {
         matchId: newMatchId(state.region),
-        players: chosen.map((e) => ({ id: e.userId, username: e.username }))
+        players: chosen.map((e) => ({ id: e.userId, username: e.username, ...e.stats }))
       };
       await this.save(state);
       if (!(await this.commit(state))) retry = true;

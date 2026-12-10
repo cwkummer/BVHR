@@ -1,13 +1,7 @@
 /**
- * Trust-boundary types for `GameRoom`:
- *  - The Worker forwards only the verified user id, in the `X-Player-Id` header, after it has checked the
- *    ticket. Nothing else about the player crosses that boundary.
- *  - The room then reads that user's `username` and duel stats from D1 itself, in one query, when the
- *    player joins (`parsePlayerRecord`), and reads the stats again when a duel starts (`parseDuelStats`), so
- *    the room always uses the account's current values.
- * Everything read from the header or from D1 is range-checked before use. A player who has not made their
- * one-time stat choice has 0/0/0, which is not a valid stat array, so they read as invalid here and cannot
- * join a room.
+ * Trust-boundary types for `GameRoom`: the Worker forwards only the verified user id, in the `X-Player-Id`
+ * header, after it has checked the ticket. Nothing else about the player crosses that boundary; the room knows
+ * the player's username and stats for this game from its roster.
  */
 import { DUEL_CONFIG } from "./duel/config";
 import { isValidStatArray } from "./duel/rules";
@@ -17,7 +11,7 @@ export type PlayerIdentity = {
   username: string;
 };
 
-/** The numbers a duel needs, as stored on the account. */
+/** The numbers a duel needs: the stats chosen for this game plus the account's gear. */
 export type PlayerDuelStats = {
   attack: number;
   defense: number;
@@ -27,7 +21,6 @@ export type PlayerDuelStats = {
 };
 
 const MAX_ID_LENGTH = 64;
-const MAX_USERNAME_LENGTH = 32;
 
 const isIntInRange = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
@@ -41,31 +34,19 @@ export function parsePlayerIdHeader(rawHeader: string | null): string | null {
 }
 
 /**
- * Validates a D1 `users` row (selected as `attack`, `defense`, `stamina`, `weaponBonus`, `armorBonus`)
- * into `PlayerDuelStats`, or null if the row is absent, the stats are not a valid stat array (including
- * "not chosen yet") or a gear bonus is out of range.
+ * Validates stats chosen by a player (untrusted input from a request body) into `PlayerDuelStats` with the
+ * given gear, or null if they are not a whole-number assignment of one of the allowed stat arrays or a gear
+ * bonus is out of range.
  */
-export function parseDuelStats(row: unknown): PlayerDuelStats | null {
-  if (typeof row !== "object" || row === null) return null;
-  const { attack, defense, stamina, weaponBonus, armorBonus } = row as Record<string, unknown>;
+export function parseChosenStats(
+  chosen: unknown,
+  gear: { weaponBonus: number; armorBonus: number }
+): PlayerDuelStats | null {
+  if (typeof chosen !== "object" || chosen === null) return null;
+  const { attack, defense, stamina } = chosen as Record<string, unknown>;
   if (!isIntInRange(attack, 0, 100) || !isIntInRange(defense, 0, 100) || !isIntInRange(stamina, 0, 100)) return null;
   if (!isValidStatArray({ attack, defense, stamina })) return null;
-  if (!isIntInRange(weaponBonus, 0, DUEL_CONFIG.WEAPON_MAX)) return null;
-  if (!isIntInRange(armorBonus, 0, DUEL_CONFIG.ARMOR_MAX)) return null;
-  return { attack, defense, stamina, weaponBonus, armorBonus };
-}
-
-/**
- * Validates a D1 `users` row (selected as `username` plus the duel stats) for user `id` into the identity
- * and stats the room needs, or null if the row is absent or holds an impossible value.
- */
-export function parsePlayerRecord(
-  id: string,
-  row: unknown
-): { identity: PlayerIdentity; stats: PlayerDuelStats } | null {
-  const stats = parseDuelStats(row);
-  if (!stats) return null;
-  const { username } = row as Record<string, unknown>;
-  if (typeof username !== "string" || username.length < 1 || username.length > MAX_USERNAME_LENGTH) return null;
-  return { identity: { id, username }, stats };
+  if (!isIntInRange(gear.weaponBonus, 0, DUEL_CONFIG.WEAPON_MAX)) return null;
+  if (!isIntInRange(gear.armorBonus, 0, DUEL_CONFIG.ARMOR_MAX)) return null;
+  return { attack, defense, stamina, weaponBonus: gear.weaponBonus, armorBonus: gear.armorBonus };
 }

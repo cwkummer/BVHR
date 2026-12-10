@@ -13,6 +13,7 @@ import { isValidStatArray, statArrays } from "shared/duel-config";
 
 export { isValidStatArray, statArrays };
 import type { RandomSource } from "./random";
+import type { DuelAction } from "shared/protocol";
 
 /** A character's combat stats. Attack, Defense and Stamina are a permutation of one of `STAT_ARRAYS`. */
 export type DuelStats = {
@@ -53,10 +54,17 @@ export type AttackResult = {
 export type RoundResult = {
   round: number;
   firstAttackerId: string;
-  /** One attack if the first one defeated the defender, otherwise two. */
+  /** What each fighter chose (a fighter with no entry attacks). */
+  actions: Record<string, DuelAction>;
+  /**
+   * The attacks that happened, in order: none if both fled, one if only one fighter attacked or the first
+   * attack defeated the defender, otherwise two.
+   */
   attacks: AttackResult[];
   /** The fighter defeated this round, or null if both are still standing. */
   defeatedId: string | null;
+  /** Fighters who chose to flee and were not defeated: they leave the duel at the end of this round. */
+  fledIds: string[];
 };
 
 export type DuelState = {
@@ -214,13 +222,18 @@ export function startDuel(a: Fighter, b: Fighter): DuelState {
 /**
  * Resolves one round and returns the new state (the input state is not changed).
  *
+ * Each fighter either attacks or flees (`actions`; a missing entry means attack). A fleeing fighter does not
+ * attack, but is still hit by an enemy attack made before they leave; a fighter who flees and survives the round
+ * leaves the duel. The initiative coin decides who attacks first, and a defeated defender never strikes back.
+ *
  * Random draws, in order: the initiative coin, then the attack and defense dice of the first attack, then
- * those of the second attack if the first did not end the duel.
+ * those of the second attack if there is one. Two attacking fighters therefore draw exactly as before flee existed.
  */
 export function resolveRound(
   state: DuelState,
   rng: RandomSource,
-  config: DuelConfig = DUEL_CONFIG
+  config: DuelConfig = DUEL_CONFIG,
+  actions: Readonly<Record<string, DuelAction>> = {}
 ): { state: DuelState; result: RoundResult } {
   if (state.winnerId) throw new Error("The duel is already over");
   const fighters: [Fighter, Fighter] = [{ ...state.fighters[0] }, { ...state.fighters[1] }];
@@ -229,23 +242,28 @@ export function resolveRound(
   const firstIndex = rng.nextInt(2);
   const first = fighters[firstIndex];
   const second = fighters[1 - firstIndex];
+  const chosen: Record<string, DuelAction> = {
+    [first.id]: actions[first.id] ?? "ATTACK",
+    [second.id]: actions[second.id] ?? "ATTACK"
+  };
 
   const attacks: AttackResult[] = [];
   let defeatedId: string | null = null;
 
-  attacks.push(applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
-  if (second.hpHalf <= 0) {
-    // The defeated defender does not strike back.
-    defeatedId = second.id;
-  } else {
+  if (chosen[first.id] === "ATTACK") {
+    attacks.push(applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
+    if (second.hpHalf <= 0) defeatedId = second.id; // the defeated defender does not strike back
+  }
+  if (defeatedId === null && chosen[second.id] === "ATTACK") {
     attacks.push(applyAttack(second, first, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
     if (first.hpHalf <= 0) defeatedId = first.id;
   }
 
+  const fledIds = [first.id, second.id].filter((id) => chosen[id] === "FLEE" && id !== defeatedId);
   const winnerId = defeatedId === null ? null : defeatedId === first.id ? second.id : first.id;
   return {
     state: { round, fighters, winnerId },
-    result: { round, firstAttackerId: first.id, attacks, defeatedId }
+    result: { round, firstAttackerId: first.id, actions: chosen, attacks, defeatedId, fledIds }
   };
 }
 

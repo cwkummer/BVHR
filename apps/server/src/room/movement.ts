@@ -6,7 +6,7 @@ import type { LivePlayer } from "./live-player";
 
 type Movable = Pick<
   LivePlayer,
-  "id" | "x" | "y" | "dx" | "dy" | "dirty" | "battleId" | "encounterPending" | "currentZoneId" | "zoneArmed" | "zoneEnteredAt" | "startFailureNotified"
+  "id" | "x" | "y" | "dx" | "dy" | "dirty" | "battleId" | "currentZoneId" | "zoneArmed" | "zoneEnteredAt"
 >;
 
 export type MovedPlayer = { id: string; x: number; y: number; currentZoneId: string | null };
@@ -55,7 +55,7 @@ export function advanceMovement(
   const moved: MovedPlayer[] = [];
 
   for (const p of players) {
-    if (p.battleId || p.encounterPending || (p.dx === 0 && p.dy === 0)) continue;
+    if (p.battleId || (p.dx === 0 && p.dy === 0)) continue;
     anyoneMoving = true;
     p.dirty = true;
 
@@ -70,7 +70,6 @@ export function advanceMovement(
       p.currentZoneId = newZoneId;
       p.zoneArmed = newZoneId !== null;
       p.zoneEnteredAt = now;
-      p.startFailureNotified = false;
     }
   }
 

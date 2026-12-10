@@ -32,7 +32,7 @@ afterAll(async () => {
 
 describe("authentication", () => {
   test("API routes reject a missing or invalid session token", async () => {
-    for (const path of ["/api/join", "/api/match/leave", "/api/stats"]) {
+    for (const path of ["/api/join", "/api/match/leave"]) {
       const none = await fetch(server.baseUrl + path, { method: "POST", body: "{}" });
       expect(none.status).toBe(401);
       const bad = await fetch(server.baseUrl + path, { method: "POST", headers: { Authorization: "Bearer nope" }, body: "{}" });
@@ -47,10 +47,10 @@ describe("authentication", () => {
     expect(res.status).toBe(200);
     const { profile } = (await res.json()) as { profile: Record<string, unknown> };
     expect(profile).toMatchObject({
-      id: "u00", username: "U00", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, statsChosen: true
+      id: "u00", username: "U00", weaponBonus: 0, armorBonus: 0
     });
     expect(Object.keys(profile).sort()).toEqual(
-      ["armorBonus", "attack", "defense", "gold", "id", "stamina", "statsChosen", "username", "weaponBonus", "xp"]
+      ["armorBonus", "id", "username", "weaponBonus"]
     );
   });
 

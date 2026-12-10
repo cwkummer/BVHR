@@ -1,6 +1,6 @@
 /**
  * Unit tests for the logic extracted from GameRoom into `src/room/*`: movement, turn resolution,
- * rate limiting, per-battle queueing, alarm scheduling and reward retry backoff.
+ * rate limiting, per-battle queueing, alarm scheduling and live duel rounds.
  */
 import { describe, expect, test } from "bun:test";
 import { findZoneId, BUILDINGS } from "shared/map-zones";
@@ -8,9 +8,8 @@ import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from 
 import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { KeyedSerialQueue } from "../room/keyed-queue";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
-import { INITIAL_REWARD_RETRY_MS, nextRewardRetry } from "../room/reward-outbox";
 import { toBattleState } from "../room/snapshots";
-import { duelConfigFromEnv, playDuel } from "../room/duels";
+import { createDuelFighters, duelConfigFromEnv, resolveDuelRound } from "../room/duels";
 import { DUEL_CONFIG } from "../duel/config";
 import { seededRandom } from "../duel/random";
 
@@ -33,11 +32,9 @@ describe("movement", () => {
     dy: 0,
     dirty: false,
     battleId: null as string | null,
-    encounterPending: false,
     currentZoneId: null as string | null,
     zoneArmed: false,
     zoneEnteredAt: 0,
-    startFailureNotified: false,
     ...over
   });
 
@@ -65,22 +62,21 @@ describe("movement", () => {
     expect(moved).toEqual([{ id: "p", x: p.x, y: p.y, currentZoneId: null }]);
   });
 
-  test("idle, in-battle and encounter-pending players do not move", () => {
-    const players = [mk({ id: "idle" }), mk({ id: "b", dx: 1, battleId: "x" }), mk({ id: "e", dx: 1, encounterPending: true })];
+  test("idle and in-battle players do not move", () => {
+    const players = [mk({ id: "idle" }), mk({ id: "b", dx: 1, battleId: "x" })];
     const { anyoneMoving, moved } = advanceMovement(players, 0.1, 0);
     expect(anyoneMoving).toBe(false);
     expect(moved).toHaveLength(0);
     expect(players.every((p) => p.x === 100 && !p.dirty)).toBe(true);
   });
 
-  test("entering a building arms the player and clears the start-failure notice; leaving disarms", () => {
+  test("entering a building arms the player; leaving disarms", () => {
     const t = BUILDINGS.find((b) => b.id === "tavern")!;
-    const p = mk({ x: t.x - 1, y: t.y + 10, dx: 1, startFailureNotified: true });
+    const p = mk({ x: t.x - 1, y: t.y + 10, dx: 1 });
     advanceMovement([p], 0.1, 5000);
     expect(p.currentZoneId).toBe("tavern");
     expect(p.zoneArmed).toBe(true);
     expect(p.zoneEnteredAt).toBe(5000);
-    expect(p.startFailureNotified).toBe(false);
 
     p.dx = -1;
     p.x = t.x + 1;
@@ -106,53 +102,73 @@ describe("movement", () => {
 describe("duels for the room", () => {
   const first = { id: "a", username: "Alice", stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 } };
   const second = { id: "b", username: "Bob", stats: { attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5 } };
+  const fighters = createDuelFighters(first, second);
+  const full: [number, number] = [fighters[0].maxHpHalf, fighters[1].maxHpHalf];
 
-  test("plays a whole duel: a winner, every round, and an end time one round length per round after the start", () => {
-    const played = playDuel(first, second, seededRandom(1), 10_000);
-    expect(["a", "b"]).toContain(played.winnerId);
-    expect(played.loserId).not.toBe(played.winnerId);
-    expect(played.reveal.winnerId).toBe(played.winnerId);
-    expect(played.reveal.fighters.map((f) => f.id)).toEqual(["a", "b"]);
-    expect(played.startedAt).toBe(10_000);
-    expect(played.roundMs).toBe(DUEL_CONFIG.ROUND_MS);
-    expect(played.endsAt).toBe(10_000 + played.reveal.rounds.length * DUEL_CONFIG.ROUND_MS);
-    expect(played.reveal.fighters[0]).toMatchObject({ maxHpHalf: 38, drHalf: 1 });
-    expect(played.reveal.fighters[1]).toMatchObject({ maxHpHalf: 50, drHalf: 3, weaponBonus: 7, armorBonus: 5 });
+  test("fighters start at full health with their derived values", () => {
+    expect(fighters.map((f) => f.id)).toEqual(["a", "b"]);
+    expect(fighters[0]).toMatchObject({ maxHpHalf: 38, drHalf: 1 });
+    expect(fighters[1]).toMatchObject({ maxHpHalf: 50, drHalf: 3, weaponBonus: 7, armorBonus: 5 });
   });
 
-  test("the same seed gives the same duel, and a different seed can give another", () => {
-    const run = (seed: number) => playDuel(first, second, seededRandom(seed), 0);
+  test("with no choices both attack, and the same seed gives the same round", () => {
+    const run = (seed: number) => resolveDuelRound(fighters, full, 1, {}, seededRandom(seed));
     expect(run(5)).toEqual(run(5));
-    expect(new Set([1, 2, 3, 4, 5, 6].map((s) => JSON.stringify(run(s).reveal.rounds))).size).toBeGreaterThan(1);
+    expect(run(5).round.fledIds).toEqual([]);
+    expect(run(5).round.round).toBe(1);
   });
 
-  test("the loser, and only the loser, is at 0 HP or below at the end", () => {
-    for (let seed = 1; seed <= 50; seed++) {
-      const played = playDuel(first, second, seededRandom(seed), 0);
-      const last = played.reveal.rounds.at(-1)!.attacks.at(-1)!;
-      expect(last.defenderId).toBe(played.loserId);
-      expect(last.defenderHpHalf).toBeLessThanOrEqual(0);
+  test("a duel played all-attack always ends with exactly one loser at 0 HP or below", () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const rng = seededRandom(seed);
+      let hp = full;
+      for (let round = 1; round < 500; round++) {
+        const r = resolveDuelRound(fighters, hp, round, {}, rng);
+        hp = r.hpHalf;
+        if (r.over) {
+          expect(r.defeatedId).not.toBeNull();
+          expect(hp[r.defeatedId === "a" ? 0 : 1]).toBeLessThanOrEqual(0);
+          break;
+        }
+      }
     }
+  });
+
+  test("a fleeing fighter ends the duel, makes no attack and is not defeated by an unharmed exit", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const r = resolveDuelRound(fighters, full, 1, { a: "FLEE", b: "ATTACK" }, seededRandom(seed));
+      expect(r.over).toBe(true);
+      expect(r.round.attacks.every((x) => x.attackerId === "b")).toBe(true);
+      if (r.defeatedId === null) expect(r.fledIds).toEqual(["a"]);
+    }
+  });
+
+  test("both fleeing ends the duel with no attacks and no loser", () => {
+    const r = resolveDuelRound(fighters, full, 1, { a: "FLEE", b: "FLEE" }, seededRandom(1));
+    expect(r.over).toBe(true);
+    expect(r.round.attacks).toHaveLength(0);
+    expect(r.defeatedId).toBeNull();
+    expect(r.fledIds.sort()).toEqual(["a", "b"]);
   });
 
   test("round length can be changed with DUEL_ROUND_MS and bad values are ignored", () => {
     expect(duelConfigFromEnv("300").ROUND_MS).toBe(300);
+    expect(DUEL_CONFIG.ROUND_MS).toBe(3000);
     for (const bad of [undefined, "", "abc", "10", "100000", "1.5", "-300"]) {
       expect(duelConfigFromEnv(bad).ROUND_MS).toBe(DUEL_CONFIG.ROUND_MS);
     }
-    const played = playDuel(first, second, seededRandom(1), 0, duelConfigFromEnv("500"));
-    expect(played.roundMs).toBe(500);
-    expect(played.endsAt).toBe(played.reveal.rounds.length * 500);
   });
 
-  test("toBattleState sends the stored duel, with the round length worked out from its own times", () => {
-    const played = playDuel(first, second, seededRandom(2), 1_000, duelConfigFromEnv("400"));
-    const state = toBattleState({
-      id: "battle-1", zoneId: "tavern", player1Id: "a", player2Id: "b", startedAt: played.startedAt,
-      endsAt: played.endsAt, revealJson: JSON.stringify(played.reveal), status: "ACTIVE"
-    });
-    expect(state).toMatchObject({ id: "battle-1", zoneId: "tavern", roundMs: 400, startedAt: 1_000, endsAt: played.endsAt });
-    expect(state.reveal).toEqual(played.reveal);
+  test("toBattleState sends the stored duel and only the viewer's own choice", () => {
+    const row = {
+      id: "battle-1", zoneId: "tavern", player1Id: "a", player2Id: "b",
+      fightersJson: JSON.stringify(fighters), roundsJson: "[]", round: 1,
+      roundStartedAt: 1_000, roundEndsAt: 1_400, action1: "FLEE", action2: null, status: "ACTIVE" as const
+    };
+    const forA = toBattleState(row, "a");
+    expect(forA).toMatchObject({ id: "battle-1", zoneId: "tavern", roundMs: 400, round: 1, myAction: "FLEE" });
+    expect(forA.fighters).toEqual(fighters);
+    expect(toBattleState(row, "b").myAction).toBeNull();
   });
 });
 
@@ -244,16 +260,5 @@ describe("alarm scheduling", () => {
     s.reset();
     await s.schedule(null); // unknown state after reset: must clear again
     expect(calls.at(-1)).toBe("delete");
-  });
-});
-
-describe("reward retry backoff", () => {
-  test("grows exponentially from the initial delay and caps at five minutes", () => {
-    const first = nextRewardRetry(1, 0);
-    expect(first.attempts).toBe(2);
-    expect(first.nextRetryAt).toBe(INITIAL_REWARD_RETRY_MS * 4);
-    const delays = [1, 2, 3, 4, 5, 6, 7].map((a) => nextRewardRetry(a, 0).nextRetryAt);
-    expect(delays).toEqual([...delays].sort((x, y) => x - y));
-    expect(nextRewardRetry(40, 1000).nextRetryAt).toBe(1000 + 300_000);
   });
 });

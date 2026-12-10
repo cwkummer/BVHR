@@ -2,7 +2,7 @@
  * A scripted game client over the real HTTP API and WebSocket protocol, plus small polling helpers.
  */
 import { BUILDINGS } from "shared/map-zones";
-import type { BattleState, ClientMessage, ServerMessage } from "shared/protocol";
+import type { BattleState, ClientMessage, DuelAction, ServerMessage } from "shared/protocol";
 import type { TestServer } from "./server";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -18,12 +18,12 @@ export async function waitUntil(cond: () => boolean, timeoutMs: number, label: s
 
 export type ApiResult = { status: number; json: any };
 
-/** POSTs JSON to an API route with the user's session token. */
-export async function post(server: TestServer, path: string, userId: string, body: unknown = {}): Promise<ApiResult> {
+/** POSTs JSON to an API route with the user's session token (no body unless one is given). */
+export async function post(server: TestServer, path: string, userId: string, body?: unknown): Promise<ApiResult> {
   const res = await fetch(server.baseUrl + path, {
     method: "POST",
     headers: { Authorization: `Bearer ${await server.token(userId)}`, "content-type": "application/json" },
-    body: JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body)
   });
   return { status: res.status, json: await res.json().catch(() => null) };
 }
@@ -44,15 +44,25 @@ export async function upgradeStatus(
   return res.status;
 }
 
-/** Polls `/api/join` until the player is in a match (rather than the lobby) and returns where to connect. */
+export type ChosenStats = { attack: number; defense: number; stamina: number };
+export const DEFAULT_STATS: ChosenStats = { attack: 5, defense: 4, stamina: 3 };
+
+/**
+ * Polls `/api/join` until the player is in a match (rather than the lobby) and returns where to connect. The
+ * first call carries the stats chosen for this game (like the real client after its stat-choice screen); later
+ * polls carry no body.
+ */
 export async function waitForMatch(
   server: TestServer,
   userId: string,
-  timeoutMs = 20_000
+  timeoutMs = 20_000,
+  stats: ChosenStats = DEFAULT_STATS
 ): Promise<{ roomId: string; wsTicket: string }> {
   const deadline = Date.now() + timeoutMs;
+  let first = true;
   for (;;) {
-    const res = await post(server, "/api/join", userId);
+    const res = await post(server, "/api/join", userId, first ? stats : undefined);
+    first = false;
     if (res.status === 200 && res.json.status === "match") return res.json;
     if (res.status !== 200 || res.json.status !== "lobby") {
       throw new Error(`/api/join for ${userId}: ${res.status} ${JSON.stringify(res.json)}`);
@@ -83,16 +93,25 @@ export class GameClient {
    * Queues in the lobby (polling `/api/join` like the real client) until the player is assigned to a match, then
    * connects to it. A match needs another player to start, so queue the others at the same time (see `joinMatch`).
    */
-  static async join(server: TestServer, userId: string, timeoutMs = 20_000): Promise<GameClient> {
+  static async join(
+    server: TestServer,
+    userId: string,
+    timeoutMs = 20_000,
+    stats: ChosenStats = DEFAULT_STATS
+  ): Promise<GameClient> {
     const client = new GameClient(server, userId);
-    const { roomId, wsTicket } = await waitForMatch(server, userId, timeoutMs);
+    const { roomId, wsTicket } = await waitForMatch(server, userId, timeoutMs, stats);
     await client.connect(roomId, wsTicket);
     return client;
   }
 
   /** Queues every listed player at once and returns their connected clients, in the same order. */
-  static joinMatch(server: TestServer, userIds: string[]): Promise<GameClient[]> {
-    return Promise.all(userIds.map((id) => GameClient.join(server, id)));
+  static joinMatch(
+    server: TestServer,
+    userIds: string[],
+    statsById: Record<string, ChosenStats> = {}
+  ): Promise<GameClient[]> {
+    return Promise.all(userIds.map((id) => GameClient.join(server, id, 20_000, statsById[id] ?? DEFAULT_STATS)));
   }
 
   /** (Re)connects to the player's match using a fresh ticket from `/api/join`. */
@@ -153,6 +172,17 @@ export class GameClient {
       case "BATTLE_STARTED":
         this.battle = m.battle;
         break;
+      case "ROUND_RESOLVED":
+        if (this.battle?.id === m.battleId) {
+          this.battle = {
+            ...this.battle,
+            rounds: [...this.battle.rounds, m.round],
+            ...(m.next
+              ? { round: m.next.round, roundStartedAt: m.next.startedAt, roundEndsAt: m.next.endsAt, myAction: null }
+              : {})
+          };
+        }
+        break;
       case "BATTLE_ENDED":
         this.battle = null;
         break;
@@ -161,6 +191,13 @@ export class GameClient {
 
   send(msg: ClientMessage): void {
     this.ws.send(JSON.stringify(msg));
+  }
+
+  /** Chooses `action` for the current round of the player's duel. */
+  chooseAction(action: DuelAction): void {
+    const b = this.battle;
+    if (!b) throw new Error(`${this.userId} is not in a duel`);
+    this.send({ type: "DUEL_ACTION", battleId: b.id, round: b.round, action });
   }
 
   /** Index to pass as `from` so later waits ignore everything received so far. */

@@ -1,13 +1,12 @@
 /**
- * Plays a duel to completion and shapes the result for the wire and for storage. Pure: the random source and
- * the clock are passed in, so it is unit tested with a seeded source. The duel rules themselves live in
- * `../duel/rules.ts`.
+ * Live duels, round by round: building a duel's fighters, and resolving one round from the actions chosen.
+ * Pure: the random source and the clock are passed in, so it is unit tested with a seeded source. The duel
+ * rules themselves live in `../duel/rules.ts`.
  */
-import type { DuelFighter, DuelReveal } from "shared/protocol";
+import type { DuelAction, DuelFighter, DuelRound } from "shared/protocol";
 import { DUEL_CONFIG, type DuelConfig } from "../duel/config";
 import type { RandomSource } from "../duel/random";
-import { createFighter, runDuel } from "../duel/rules";
-import type { PlayerDuelStats } from "../player-identity";
+import { createFighter, resolveRound, type DuelStats, type Fighter } from "../duel/rules";
 
 /** Smallest and largest round length `DUEL_ROUND_MS` may set. */
 const MIN_ROUND_MS = 50;
@@ -22,71 +21,94 @@ export function duelConfigFromEnv(raw: string | undefined, base: DuelConfig = DU
   return Number.isInteger(ms) && ms >= MIN_ROUND_MS && ms <= MAX_ROUND_MS ? { ...base, ROUND_MS: ms } : base;
 }
 
-export type Duelist = { id: string; username: string; stats: PlayerDuelStats };
+export type Duelist = { id: string; username: string; stats: DuelStats };
 
-export type PlayedDuel = {
-  winnerId: string;
-  loserId: string;
-  reveal: DuelReveal;
-  startedAt: number;
-  /** When the last round has been shown: `startedAt + rounds × ROUND_MS`. */
-  endsAt: number;
-  roundMs: number;
+/** The two fighters of a new duel as sent to the players (and stored), both at full health. */
+export function createDuelFighters(
+  first: Duelist,
+  second: Duelist,
+  config: DuelConfig = DUEL_CONFIG
+): [DuelFighter, DuelFighter] {
+  const wire = (d: Duelist): DuelFighter => {
+    const f = createFighter(d.id, d.stats, config);
+    return {
+      id: d.id,
+      username: d.username,
+      attack: f.stats.attack,
+      defense: f.stats.defense,
+      stamina: f.stats.stamina,
+      weaponBonus: f.stats.weaponBonus,
+      armorBonus: f.stats.armorBonus,
+      maxHpHalf: f.maxHpHalf,
+      drHalf: f.drHalf
+    };
+  };
+  return [wire(first), wire(second)];
+}
+
+export type ResolvedRound = {
+  round: DuelRound;
+  /** Hit points left per fighter after the round, in half-points. */
+  hpHalf: [number, number];
+  defeatedId: string | null;
+  fledIds: string[];
+  /** True when this round ended the duel: someone was defeated or fled. */
+  over: boolean;
 };
 
 /**
- * Fights `first` against `second` (the initiative coin decides who attacks first each round) and returns
- * the whole result. Round `n` is shown from `startedAt + (n − 1) × ROUND_MS`.
+ * Resolves round number `roundNumber` for the two fighters, who have `hpHalf` hit points left, given what each
+ * chose (a missing choice attacks). Returns the round as sent to the players and the fighters' new hit points.
  */
-export function playDuel(
-  first: Duelist,
-  second: Duelist,
+export function resolveDuelRound(
+  fighters: readonly [DuelFighter, DuelFighter],
+  hpHalf: readonly [number, number],
+  roundNumber: number,
+  actions: Readonly<Record<string, DuelAction>>,
   rng: RandomSource,
-  now: number,
   config: DuelConfig = DUEL_CONFIG
-): PlayedDuel {
-  const a = createFighter(first.id, first.stats, config);
-  const b = createFighter(second.id, second.stats, config);
-  const result = runDuel(a, b, rng, config);
-
-  const fighter = (d: Duelist, f: typeof a): DuelFighter => ({
-    id: d.id,
-    username: d.username,
-    attack: f.stats.attack,
-    defense: f.stats.defense,
-    stamina: f.stats.stamina,
-    weaponBonus: f.stats.weaponBonus,
-    armorBonus: f.stats.armorBonus,
+): ResolvedRound {
+  const toFighter = (f: DuelFighter, hp: number): Fighter => ({
+    id: f.id,
+    stats: {
+      attack: f.attack,
+      defense: f.defense,
+      stamina: f.stamina,
+      weaponBonus: f.weaponBonus,
+      armorBonus: f.armorBonus
+    },
     maxHpHalf: f.maxHpHalf,
-    drHalf: f.drHalf
+    drHalf: f.drHalf,
+    hpHalf: hp
   });
-
-  const reveal: DuelReveal = {
-    fighters: [fighter(first, a), fighter(second, b)],
-    winnerId: result.winnerId,
-    rounds: result.log.map((r) => ({
-      round: r.round,
-      firstAttackerId: r.firstAttackerId,
-      attacks: r.attacks.map((x) => ({
-        attackerId: x.attackerId,
-        defenderId: x.defenderId,
-        attackRoll: x.attackRoll,
-        defenseRoll: x.defenseRoll,
-        attackBonus: x.attackBonus,
-        attackTotal: x.attackTotal,
-        defenseTotal: x.defenseTotal,
-        damageHalf: x.damageHalf,
-        defenderHpHalf: x.defenderHpHalf
-      }))
-    }))
+  const state = {
+    round: roundNumber - 1,
+    fighters: [toFighter(fighters[0], hpHalf[0]), toFighter(fighters[1], hpHalf[1])] as [Fighter, Fighter],
+    winnerId: null
   };
-
+  const { state: next, result } = resolveRound(state, rng, config, actions);
+  const round: DuelRound = {
+    round: result.round,
+    firstAttackerId: result.firstAttackerId,
+    actions: result.actions,
+    attacks: result.attacks.map((x) => ({
+      attackerId: x.attackerId,
+      defenderId: x.defenderId,
+      attackRoll: x.attackRoll,
+      defenseRoll: x.defenseRoll,
+      attackBonus: x.attackBonus,
+      attackTotal: x.attackTotal,
+      defenseTotal: x.defenseTotal,
+      damageHalf: x.damageHalf,
+      defenderHpHalf: x.defenderHpHalf
+    })),
+    fledIds: result.fledIds
+  };
   return {
-    winnerId: result.winnerId,
-    loserId: result.loserId,
-    reveal,
-    startedAt: now,
-    endsAt: now + result.rounds * config.ROUND_MS,
-    roundMs: config.ROUND_MS
+    round,
+    hpHalf: [next.fighters[0].hpHalf, next.fighters[1].hpHalf],
+    defeatedId: result.defeatedId,
+    fledIds: result.fledIds,
+    over: result.defeatedId !== null || result.fledIds.length > 0
   };
 }

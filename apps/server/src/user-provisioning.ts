@@ -80,12 +80,6 @@ export async function findOrCreateUser(
       googleSub: googleUser.googleSub,
       email: googleUser.email,
       username: candidateUsername(googleUser, attempt, hex),
-      xp: 0,
-      gold: 50,
-      // Duel stats start unchosen (0/0/0); the player picks their array once, after their first sign-in.
-      attack: 0,
-      defense: 0,
-      stamina: 0,
       weaponBonus: 0,
       armorBonus: 0
     });

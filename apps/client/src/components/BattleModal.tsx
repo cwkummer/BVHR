@@ -1,52 +1,88 @@
 /**
- * Duel screen shown while the local player is in an active duel. The server decided the whole duel up front;
- * this plays it back on the shared schedule (`duelFrame`), so a reconnect lands mid-duel at the right round.
- * Shows both fighters' HP and a log of the attacks revealed so far. There is nothing to click: rounds are automatic.
+ * Duel screen shown while the local player is in an active duel. Every round lasts a few seconds (the bar at
+ * the top vanishes over the round): each player picks Attack or Flee, and a player who picks nothing attacks.
+ * The room resolves the round when the time is up and sends the result, which is added to the log. The deadline
+ * comes from the server's clock (`clockOffsetMs`), so a reconnect lands mid-round with the right time left.
  */
 import { useEffect, useRef, useState } from "react";
-import type { BattleState, DuelAttack } from "shared/protocol";
-import { duelFrame } from "shared/duel-playback";
+import type { BattleState, DuelAction, DuelAttack } from "shared/protocol";
+import { hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
 
-type Props = { myId: string; battle: BattleState; clockOffsetMs: number };
+type Props = {
+  myId: string;
+  battle: BattleState;
+  clockOffsetMs: number;
+  onAction: (action: DuelAction) => void;
+};
 
 const half = (n: number) => (n % 2 === 0 ? String(n / 2) : (n / 2).toFixed(1));
 
-export function BattleModal({ myId, battle, clockOffsetMs }: Props) {
-  const { reveal, startedAt, roundMs } = battle;
-  const [now, setNow] = useState(() => Date.now() + clockOffsetMs);
+export function BattleModal({ myId, battle, clockOffsetMs, onAction }: Props) {
+  const { fighters, rounds, round, roundStartedAt, roundEndsAt } = battle;
+  const [left, setLeft] = useState(() => roundTimeLeft(roundStartedAt, roundEndsAt, Date.now() + clockOffsetMs));
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
+  // Redraw every frame so the bar drains smoothly.
   useEffect(() => {
-    const tick = () => setNow(Date.now() + clockOffsetMs);
+    let frame = 0;
+    const tick = () => {
+      setLeft(roundTimeLeft(roundStartedAt, roundEndsAt, Date.now() + clockOffsetMs));
+      frame = requestAnimationFrame(tick);
+    };
     tick();
-    const interval = setInterval(tick, 100);
-    return () => clearInterval(interval);
-  }, [battle.id, clockOffsetMs]);
+    return () => cancelAnimationFrame(frame);
+  }, [roundStartedAt, roundEndsAt, clockOffsetMs]);
 
-  const frame = duelFrame(reveal, startedAt, roundMs, now);
-  const nameOf = (id: string) => reveal.fighters.find((f) => f.id === id)?.username ?? "?";
+  const hp = hpAfterRounds(fighters, rounds);
+  const nameOf = (id: string) => fighters.find((f) => f.id === id)?.username ?? "?";
   const describe = (a: DuelAttack) =>
     `${nameOf(a.attackerId)} attacks ${nameOf(a.defenderId)}: ${a.attackTotal} vs ${a.defenseTotal}` +
     (a.damageHalf > 0 ? `, ${half(a.damageHalf)} damage` : ", blocked");
-  const untilStart = Math.max(0, Math.ceil((startedAt - now) / 1000));
+  const choice: DuelAction = battle.myAction ?? "ATTACK";
+  const secondsLeft = Math.max(0, Math.ceil((left * (roundEndsAt - roundStartedAt)) / 1000));
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [frame.events.length]);
+  }, [rounds.length]);
+
+  const actionButton = (action: DuelAction, label: string, tone: string) => (
+    <button
+      onClick={() => onAction(action)}
+      aria-pressed={choice === action}
+      className={`flex-1 py-2 rounded font-bold text-sm cursor-pointer border ${
+        choice === action ? `${tone} text-slate-950 border-transparent` : "bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700"
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50">
       <div role="dialog" aria-modal="true" aria-labelledby="battle-title" className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-md text-white shadow-2xl">
-        <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="flex items-center justify-between gap-2 mb-3">
           <h2 id="battle-title" className="text-xl font-bold text-amber-400">Duel in {battle.zoneId.toUpperCase()}</h2>
           <span className="px-2.5 py-1 rounded text-xs font-mono font-bold border bg-slate-800 text-amber-300 border-amber-400/40">
-            {untilStart > 0 ? `Starts in ${untilStart}s` : `Round ${frame.round}/${reveal.rounds.length}`}
+            Round {round}
           </span>
         </div>
 
+        {/* The round timer: full at the start of the round, gone when it ends. */}
+        <div
+          data-testid="round-timer"
+          role="progressbar"
+          aria-label="Time left in this round"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(left * 100)}
+          className="h-2 mb-4 rounded bg-slate-950 overflow-hidden"
+        >
+          <div className="h-full bg-amber-400" style={{ width: `${left * 100}%` }} />
+        </div>
+
         <div className="grid grid-cols-2 gap-4 mb-4">
-          {reveal.fighters.map((f) => {
-            const hpHalf = frame.hpHalf[f.id] ?? f.maxHpHalf;
+          {fighters.map((f) => {
+            const hpHalf = Math.max(0, hp[f.id] ?? f.maxHpHalf);
             const pct = Math.round((hpHalf / f.maxHpHalf) * 100);
             return (
               <div key={f.id} className="bg-slate-800 p-3 rounded-lg">
@@ -61,10 +97,32 @@ export function BattleModal({ myId, battle, clockOffsetMs }: Props) {
           })}
         </div>
 
-        <div role="log" aria-live="polite" className="bg-slate-950 rounded p-3 h-32 overflow-y-auto text-xs space-y-1 font-mono text-slate-300">
-          {frame.events.length === 0 && <div className="text-slate-500">Get ready...</div>}
-          {frame.events.map((e, i) => (
-            <div key={i}>&gt; R{e.round}: {describe(e.attack)}</div>
+        <div className="flex gap-2">
+          {actionButton("ATTACK", "Attack", "bg-rose-400")}
+          {actionButton("FLEE", "Flee", "bg-sky-400")}
+        </div>
+        <p className="mt-1 text-xs text-slate-400" aria-live="polite">
+          {battle.myAction === null
+            ? `No choice yet: you will attack in ${secondsLeft}s.`
+            : battle.myAction === "ATTACK"
+              ? "You will attack this round."
+              : "You will flee at the end of this round (the enemy may still hit you)."}
+        </p>
+
+        <div role="log" aria-live="polite" className="mt-3 bg-slate-950 rounded p-3 h-32 overflow-y-auto text-xs space-y-1 font-mono text-slate-300">
+          {rounds.length === 0 && <div className="text-slate-500">Choose Attack or Flee...</div>}
+          {rounds.map((r) => (
+            <div key={r.round}>
+              {r.attacks.map((a, i) => (
+                <div key={i}>&gt; R{r.round}: {describe(a)}</div>
+              ))}
+              {r.fledIds.map((id) => (
+                <div key={id}>&gt; R{r.round}: {nameOf(id)} flees</div>
+              ))}
+              {Object.entries(r.actions).filter(([id, a]) => a === "FLEE" && !r.fledIds.includes(id)).map(([id]) => (
+                <div key={`d${id}`}>&gt; R{r.round}: {nameOf(id)} tried to flee but was defeated</div>
+              ))}
+            </div>
           ))}
           <div ref={logEndRef} />
         </div>

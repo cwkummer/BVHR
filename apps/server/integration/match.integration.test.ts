@@ -46,7 +46,7 @@ describe("a three player match", () => {
     await a.walkInto("tavern");
     await b.walkInto("tavern");
     const end = await a.waitFor("BATTLE_ENDED", undefined, 20_000);
-    const winner1 = end.winnerId === "alice1" ? a : b;
+    const winner1 = end.loserId === "alice1" ? b : a;
     const loser1 = winner1 === a ? b : a;
     const out = await loser1.waitFor("ELIMINATED");
     expect(out).toEqual({ type: "ELIMINATED", place: 3, playersTotal: 3 });
@@ -67,7 +67,9 @@ describe("a three player match", () => {
     expect((await post(server, "/api/match/leave", winner1.userId)).status).toBe(409); // still playing
     expect((await post(server, "/api/match/leave", loser1.userId)).status).toBe(200);
     expect(assignedMatch(loser1.userId)).toBeNull();
-    expect((await post(server, "/api/join", loser1.userId)).json.status).toBe("lobby");
+    // Back in the lobby flow: stats are chosen again for the next game, then the lobby is joined.
+    expect((await post(server, "/api/join", loser1.userId)).json.status).toBe("choose_stats");
+    expect((await post(server, "/api/join", loser1.userId, { attack: 4, defense: 4, stamina: 4 })).json.status).toBe("lobby");
 
     // Second duel: the survivor and the newcomer. The winner takes the match.
     await sleep(3_200); // post-battle immunity
@@ -100,11 +102,7 @@ describe("a three player match", () => {
     await sleep(500);
     expect(await upgradeStatus(server, room, await server.wsTicket(winnerId, room))).toBe(404);
     expect((await post(server, "/api/match/leave", winnerId)).status).toBe(200);
-    expect((await post(server, "/api/join", winnerId)).json.status).toBe("lobby");
-
-    // Each duel's winner was paid once.
-    const claims = server.db.query("SELECT user_id FROM reward_claims WHERE user_id IN ('alice1','bob1','cara1')").all();
-    expect(claims).toHaveLength(2);
+    expect((await post(server, "/api/join", winnerId)).json.status).toBe("choose_stats");
   }, 90_000);
 });
 
@@ -116,37 +114,34 @@ describe("disconnecting during a duel", () => {
     const [a, b, c] = await joinTogether(["alice2", "bob2", "cara2"]);
     await a.walkInto("tavern");
     await b.walkInto("tavern");
-    const started = await a.waitFor("BATTLE_STARTED");
-    const winner = started.battle.reveal.winnerId === "alice2" ? a : b;
-    const loser = winner === a ? b : a;
+    await a.waitFor("BATTLE_STARTED");
+    await b.waitFor("BATTLE_STARTED");
 
-    // The winner drops while the duel is being played back.
-    expect(Date.now()).toBeLessThan(started.battle.endsAt - 100);
-    await winner.close();
+    // One player drops while the duel is being played; they still fight on (the default action is Attack).
+    await b.close();
     await sleep(150);
-    expect(Date.now()).toBeLessThan(started.battle.endsAt);
     // Nobody else is told they left: they are still in the duel.
     expect(c.all("PLAYER_LEFT")).toHaveLength(0);
-    expect(loser.all("PLAYER_LEFT")).toHaveLength(0);
+    expect(a.all("PLAYER_LEFT")).toHaveLength(0);
+    expect(a.all("BATTLE_ENDED")).toHaveLength(0);
 
-    // When the duel is over the loser is out, and the dropped winner is only now removed from the world.
-    await loser.waitFor("BATTLE_ENDED", undefined, 20_000);
-    await loser.waitFor("ELIMINATED");
-    await waitUntil(
-      () => c.all("PLAYER_LEFT").map((m) => m.playerId).sort().join() === [loser.userId, winner.userId].sort().join(),
-      5_000,
-      "both players to be gone from the world"
-    );
+    // When the duel is over one fighter is out. The dropped player is removed from the world only now: either
+    // because they lost, or because nobody keeps a disconnected player in the world once their duel is done.
+    const end = await a.waitFor("BATTLE_ENDED", undefined, 30_000);
+    await waitUntil(() => c.all("PLAYER_LEFT").some((m) => m.playerId === "bob2"), 8_000, "the dropped player to leave the world");
+    const droppedLost = end.loserId === "bob2";
 
-    // But the winner is still in the match, not eliminated: they come back and carry on.
-    const res = await post(server, "/api/join", winner.userId);
-    expect(res.json.status).toBe("match");
-    const back = track(new GameClient(server, winner.userId));
-    await back.connect(res.json.roomId, res.json.wsTicket);
-    expect(back.all("SYNC_STATE")[0].match).toMatchObject({ playersAlive: 2, playersTotal: 3 });
-    expect(back.all("ELIMINATED")).toHaveLength(0);
-    // They were rewarded for the duel they won while away.
-    await sleep(500);
-    expect(server.db.query("SELECT COUNT(*) AS n FROM reward_claims WHERE user_id = ?").get(winner.userId)).toEqual({ n: 1 });
+    const res = await post(server, "/api/join", "bob2");
+    expect(res.json.status).toBe("match"); // still assigned to the match either way
+    const back = track(new GameClient(server, "bob2"));
+    if (droppedLost) {
+      await back.connect(res.json.roomId, res.json.wsTicket, undefined, { expectSync: false });
+      expect(await back.waitFor("ELIMINATED")).toMatchObject({ place: 3 });
+    } else {
+      // They won while away: not eliminated, they come back and carry on.
+      await back.connect(res.json.roomId, res.json.wsTicket);
+      expect(back.all("SYNC_STATE")[0].match).toMatchObject({ playersAlive: 2, playersTotal: 3 });
+      expect(back.all("ELIMINATED")).toHaveLength(0);
+    }
   }, 60_000);
 });

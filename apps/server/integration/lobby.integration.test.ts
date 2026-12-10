@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { LobbyStatus } from "shared/protocol";
-import { GameClient, post, sleep, waitForMatch } from "./support/client";
+import { DEFAULT_STATS, GameClient, post, sleep, waitForMatch } from "./support/client";
 import { startServer, type TestServer } from "./support/server";
 
 let server: TestServer;
@@ -26,7 +26,7 @@ afterAll(async () => {
 });
 
 const lobbyOf = async (id: string): Promise<LobbyStatus> => {
-  const res = await post(server, "/api/join", id);
+  const res = await post(server, "/api/join", id, DEFAULT_STATS);
   expect(res.status).toBe(200);
   expect(res.json.status).toBe("lobby");
   return res.json.lobby;
@@ -101,6 +101,22 @@ describe("the lobby", () => {
     const second = await lobbyOf(later);
     expect(second.queued).toBe(2);
     expect(assigned(gone)).toBeNull();
+  }, 30_000);
+
+  test("stats are chosen for each lobby join: no stats means choose first, bad stats are refused, a queued player may re-choose", async () => {
+    const [p, q] = fresh(2);
+    // Not queued and no stats: nothing happens except being asked to choose.
+    expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" });
+    for (const bad of [{}, { attack: 5, defense: 5, stamina: 3 }, { attack: 0, defense: 0, stamina: 0 }, { attack: "5", defense: 4, stamina: 3 }, { attack: 5.5, defense: 4, stamina: 2.5 }]) {
+      const res = await post(server, "/api/join", p, bad);
+      expect(res.status).toBe(400);
+      expect(res.json.code).toBe("INVALID_STATS");
+    }
+    expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" }); // still not queued
+    // Choosing queues the player; later polls need no stats.
+    expect((await post(server, "/api/join", p, { attack: 3, defense: 5, stamina: 4 })).json.status).toBe("lobby");
+    expect((await post(server, "/api/join", p)).json.status).toBe("lobby");
+    expect((await lobbyOf(q)).queued).toBe(2);
   }, 30_000);
 
   test("leaving a match when not in one is harmless", async () => {

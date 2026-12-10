@@ -19,7 +19,8 @@ import {
   type ServerMessage,
   type PlayerSnapshot,
   type BattleState,
-  type BattleReward,
+  type BattleOutcome,
+  type DuelAction,
   type MatchInfo,
   type MatchResults
 } from "shared/protocol";
@@ -50,10 +51,12 @@ export type Elimination = { place: number; playersTotal: number };
 
 /** How a battle ended, kept until the player dismisses the result screen. */
 export type BattleResult = {
-  winnerId: string;
+  outcome: BattleOutcome;
+  /** The defeated fighter; null when the duel ended by fleeing. */
+  loserId: string | null;
+  fledIds: string[];
   participantIds: [string, string];
   log: string;
-  reward: BattleReward | null;
 };
 
 export function useGameRoom(
@@ -81,8 +84,9 @@ export function useGameRoom(
   const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
   const [eliminated, setEliminated] = useState<Elimination | null>(null);
   const [gameOver, setGameOver] = useState<MatchResults | null>(null);
-  // Transient overworld notice (e.g. a battle could not start); cleared on battle start or after a delay.
-  const [notice, setNotice] = useState<string | null>(null);
+  // The active duel, readable from callbacks that must not change identity when it advances.
+  const battleRef = useRef<BattleState | null>(null);
+  battleRef.current = battle;
 
   useEffect(() => {
     if (!fetchWsTicket || !roomId) {
@@ -103,7 +107,6 @@ export function useGameRoom(
     let reconnectTimer: ReturnType<typeof setTimeout>;
     let pingTimer: ReturnType<typeof setInterval>;
     let pongTimeout: ReturnType<typeof setTimeout> | undefined;
-    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     let isUnmounted = false;
     let reconnectAttempt = 0;
     let openedOnce = false;
@@ -256,8 +259,22 @@ export function useGameRoom(
             setClockOffsetMs(msg.serverNow - Date.now());
             setBattle(msg.battle);
             setBattleResult(null);
-            clearTimeout(noticeTimer);
-            setNotice(null);
+            break;
+
+          case "ROUND_RESOLVED":
+            // The room resolved a round: add it to the duel and start the next round's clock, if there is one.
+            setClockOffsetMs(msg.serverNow - Date.now());
+            setBattle((prev) =>
+              prev && prev.id === msg.battleId
+                ? {
+                    ...prev,
+                    rounds: [...prev.rounds, msg.round],
+                    ...(msg.next
+                      ? { round: msg.next.round, roundStartedAt: msg.next.startedAt, roundEndsAt: msg.next.endsAt, myAction: null }
+                      : {})
+                  }
+                : prev
+            );
             break;
 
           case "MATCH_UPDATE":
@@ -274,19 +291,14 @@ export function useGameRoom(
             setGameOver(msg.results);
             break;
 
-          case "BATTLE_START_FAILED":
-            setNotice("Couldn't start the battle: player data is temporarily unavailable. Retrying...");
-            clearTimeout(noticeTimer);
-            noticeTimer = setTimeout(() => setNotice(null), 8_000);
-            break;
-
           case "BATTLE_ENDED":
             setBattle(null);
             setBattleResult({
-              winnerId: msg.winnerId,
+              outcome: msg.outcome,
+              loserId: msg.loserId,
+              fledIds: msg.fledIds,
               participantIds: msg.participantIds,
-              log: msg.log,
-              reward: msg.reward
+              log: msg.log
             });
             break;
         }
@@ -333,8 +345,6 @@ export function useGameRoom(
       clearTimeout(reconnectTimer);
       clearInterval(pingTimer);
       clearTimeout(pongTimeout);
-      clearTimeout(noticeTimer);
-      setNotice(null);
       wsRef.current?.close();
       positionsRef.current.clear();
       setRoster({});
@@ -371,6 +381,20 @@ export function useGameRoom(
   }, []);
 
   /**
+   * Chooses Attack or Flee for the current round of the player's duel. The last choice before the round ends
+   * counts; the server ignores a choice that arrives late.
+   */
+  const sendDuelAction = useCallback(
+    (action: DuelAction) => {
+      const b = battleRef.current;
+      if (!b) return;
+      sendMessage({ type: "DUEL_ACTION", battleId: b.id, round: b.round, action });
+      setBattle((prev) => (prev && prev.id === b.id && prev.round === b.round ? { ...prev, myAction: action } : prev));
+    },
+    [sendMessage]
+  );
+
+  /**
    * Emits a movement direction update (`dx`, `dy` in `{-1, 0, 1}`).
    */
   const sendWASD = useCallback(
@@ -392,7 +416,7 @@ export function useGameRoom(
     eliminated,
     gameOver,
     dismissBattleResult,
-    notice,
+    sendDuelAction,
     sendWASD,
     reconnectNow
   };

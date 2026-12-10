@@ -27,30 +27,31 @@ import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { and, count, eq, isNull, lte, min } from "drizzle-orm";
 import migrations from "../drizzle-do/migrations/migrations";
 import { players, battles, matchState, roster, type MatchStateRow, type PlayerRow } from "./db/do-schema";
-import { parsePlayerIdHeader, type PlayerDuelStats, type PlayerIdentity } from "./player-identity";
+import { parsePlayerIdHeader, type PlayerIdentity } from "./player-identity";
 import {
   CLOSE_ELIMINATED,
   CLOSE_MATCH_OVER,
   type BattleState,
+  type BattleOutcome,
   type ClientMessage,
-  type DuelReveal,
+  type DuelAction,
+  type DuelFighter,
+  type DuelRound,
   type MatchInfo,
   type MatchResults,
   type ServerMessage
 } from "shared/protocol";
 import type { Env } from "./index";
-import { BATTLE_REWARD_GOLD, BATTLE_REWARD_XP, POST_BATTLE_IMMUNITY_MS } from "./combat";
+import { POST_BATTLE_IMMUNITY_MS } from "./combat";
 import { cryptoRandom, type RandomSource } from "./duel/random";
 import { pickEncounterPairs } from "./encounters";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
-import { duelConfigFromEnv, playDuel, type Duelist } from "./room/duels";
-import { loadDuelStats, loadPlayerRecord } from "./room/duel-stats";
+import { createDuelFighters, duelConfigFromEnv, resolveDuelRound, type Duelist } from "./room/duels";
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
-import { RewardOutbox } from "./room/reward-outbox";
 import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
 
@@ -64,7 +65,16 @@ const FINALIZE_RETRY_MS = 5_000;
 export type MatchSpec = {
   matchId: string;
   region: string;
-  players: { id: string; username: string }[];
+  players: {
+    id: string;
+    username: string;
+    /** The stats the player chose for this game, and their gear. */
+    attack: number;
+    defense: number;
+    stamina: number;
+    weaponBonus: number;
+    armorBonus: number;
+  }[];
   maxMinutes: number;
 };
 
@@ -73,14 +83,11 @@ export class GameRoom extends DurableObject<Env> {
   private state = new Map<string, LivePlayer>();
   private readonly hub: SocketHub;
   private readonly alarms: AlarmScheduler;
-  private readonly outbox: RewardOutbox;
   private readonly battleQueue = new KeyedSerialQueue();
   private loop: ReturnType<typeof setTimeout> | null = null;
   private loopTickActive = false;
   private lastTickAt = 0;
   private lastPositionFlushAt = 0;
-  // Earliest time a failed encounter start (D1 stats unavailable) may be retried; null when not backing off.
-  private encounterRetryAt: number | null = null;
   // Earliest time the final D1 write of a finished match may be retried; null when not backing off.
   private finalizeRetryAt: number | null = null;
   // Set once the room has wiped its storage after the match; it then refuses everything.
@@ -93,7 +100,6 @@ export class GameRoom extends DurableObject<Env> {
     this.db = drizzle(ctx.storage, { logger: false });
     this.hub = new SocketHub(ctx);
     this.alarms = new AlarmScheduler(ctx.storage);
-    this.outbox = new RewardOutbox(this.db, env.DB);
     // Respond automatically to lightweight "ping" frames without waking or running full message handlers.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 
@@ -131,7 +137,18 @@ export class GameRoom extends DurableObject<Env> {
         })
         .run();
       for (const p of spec.players) {
-        this.db.insert(roster).values({ playerId: p.id, username: p.username }).run();
+        this.db
+          .insert(roster)
+          .values({
+            playerId: p.id,
+            username: p.username,
+            attack: p.attack,
+            defense: p.defense,
+            stamina: p.stamina,
+            weaponBonus: p.weaponBonus,
+            armorBonus: p.armorBonus
+          })
+          .run();
       }
     });
     await this.syncNextAlarm();
@@ -166,30 +183,11 @@ export class GameRoom extends DurableObject<Env> {
     }
     const match = this.getMatch();
     if (!match) return Response.json({ error: "No such match" }, { status: 404 });
-    if (!this.db.select().from(roster).where(eq(roster.playerId, playerId)).get()) {
-      return Response.json({ error: "You are not in this match" }, { status: 403 });
-    }
-    const early = this.refusalFor(playerId);
-    if (early) return early;
-
-    // Read the player's username and combat stats from D1 (one query) before touching any room state: the
-    // await lets other events interleave, so the capacity check and player creation below must run after
-    // it, synchronously.
-    let record: Awaited<ReturnType<typeof loadPlayerRecord>>;
-    try {
-      record = await loadPlayerRecord(this.env.DB, playerId);
-    } catch (err) {
-      console.error("Failed to load player from D1:", err);
-      return Response.json({ error: "Player stats are temporarily unavailable" }, { status: 503 });
-    }
-    if (!record) {
-      return Response.json({ error: "Player not found" }, { status: 404 });
-    }
-    const { identity: profile } = record;
-
-    // Re-read the match after the await: it may have finished or the player may have been eliminated meanwhile.
-    const gone = this.refusalFor(profile.id);
+    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    if (!entry) return Response.json({ error: "You are not in this match" }, { status: 403 });
+    const gone = this.refusalFor(playerId);
     if (gone) return gone;
+    const profile: PlayerIdentity = { id: playerId, username: entry.username };
 
     const [client, server] = Object.values(new WebSocketPair());
     this.hub.accept(server, profile.id);
@@ -298,7 +296,7 @@ export class GameRoom extends DurableObject<Env> {
       serverNow: Date.now(),
       selfId,
       players: Array.from(this.state.values(), toPlayerSnapshot),
-      battle: rawBattle ? toBattleState(rawBattle) : null,
+      battle: rawBattle ? toBattleState(rawBattle, selfId) : null,
       match: this.matchInfo(this.getMatch()!)
     };
     server.send(JSON.stringify(syncMsg));
@@ -385,7 +383,12 @@ export class GameRoom extends DurableObject<Env> {
     const isStopInput = msg.type === "WASD" && Number(msg.dx) === 0 && Number(msg.dy) === 0;
     if (!tryConsumeMessageToken(p, Date.now(), isStopInput)) return;
 
-    if (msg.type === "WASD" && !p.battleId && !p.encounterPending) {
+    if (msg.type === "DUEL_ACTION") {
+      this.recordDuelAction(p, msg);
+      return;
+    }
+
+    if (msg.type === "WASD" && !p.battleId) {
       p.dx = toDirection(msg.dx);
       p.dy = toDirection(msg.dy);
       if (p.dx !== 0 || p.dy !== 0) {
@@ -411,7 +414,7 @@ export class GameRoom extends DurableObject<Env> {
     const { anyoneMoving, moved } = advanceMovement(this.state.values(), dt, now);
 
     // Not awaited: reading stats from D1 must not delay this tick's position broadcast.
-    void this.startDueEncounters(now);
+    this.startDueEncounters(now);
 
     const flushNow = Date.now();
     if (!anyoneMoving || flushNow - this.lastPositionFlushAt >= POSITION_FLUSH_MS) {
@@ -474,116 +477,67 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Encounters
+  // Encounters and duels
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Begins every currently due zone encounter (see `pickEncounterPairs`). Matched players are frozen and
-   * flagged pending synchronously, then each battle starts once their combat stats have been read from
-   * D1. Skipped while backing off after a failed stats read. Never rejects; failures are logged.
+   * Begins every currently due zone encounter (see `pickEncounterPairs`). The players' stats for this game are
+   * on the roster, so a duel starts at once.
    */
-  private async startDueEncounters(now: number): Promise<void> {
-    if (this.encounterRetryAt !== null) {
-      if (now < this.encounterRetryAt) return;
-      this.encounterRetryAt = null;
+  private startDueEncounters(now: number): void {
+    const candidates = Array.from(this.state.values());
+    let started = false;
+    for (const { zoneId, first, second } of pickEncounterPairs(candidates, now)) {
+      const a = this.duelist(first);
+      const b = this.duelist(second);
+      if (!a || !b) continue;
+      first.dx = first.dy = second.dx = second.dy = 0;
+      this.startBattle(a, b, zoneId, now);
+      started = true;
     }
-    const candidates = Array.from(this.state.values()).filter((p) => !p.encounterPending);
-    const tasks = pickEncounterPairs(candidates, now).map(({ zoneId, first, second }) => {
-      for (const p of [first, second]) {
-        p.dx = 0;
-        p.dy = 0;
-        p.encounterPending = true;
+    // The first round of a new duel needs an alarm at its deadline.
+    if (started) this.syncNextAlarm().catch((err) => console.error("Could not schedule the duel's alarm:", err));
+  }
+
+  /** A player as a duelist: their username and the stats they chose for this game, from the roster. */
+  private duelist(p: LivePlayer): Duelist | null {
+    const entry = this.db.select().from(roster).where(eq(roster.playerId, p.id)).get();
+    if (!entry) return null;
+    return {
+      id: p.id,
+      username: p.username,
+      stats: {
+        attack: entry.attack,
+        defense: entry.defense,
+        stamina: entry.stamina,
+        weaponBonus: entry.weaponBonus,
+        armorBonus: entry.armorBonus
       }
-      return this.beginEncounter(first, second, zoneId);
-    });
-    const settled = await Promise.allSettled(tasks);
-    for (const r of settled) {
-      if (r.status === "rejected") console.error("Failed to begin encounter:", r.reason);
-    }
+    };
   }
 
   /**
-   * Reads both players' duel stats from D1, re-checks that the pair is still eligible after the await, then
-   * plays the duel and starts it. D1 is the only source of stats, so if either player's stats cannot be read
-   * (outage, missing user, invalid values) no duel starts: the players stay where they are and the match is
-   * retried after `ENCOUNTER_RETRY_MS` via the alarm.
+   * Stores a new duel (round 1 starts now) and marks both participants as in it, then sends each of them
+   * `BATTLE_STARTED`. The alarm resolves each round at its deadline.
    */
-  private async beginEncounter(first: LivePlayer, second: LivePlayer, zoneId: string): Promise<void> {
-    try {
-      let fresh: Map<string, PlayerDuelStats>;
-      try {
-        fresh = await loadDuelStats(this.env.DB, [first.id, second.id]);
-      } catch (err) {
-        console.error("Battle not started: could not read stats from D1:", err);
-        await this.deferEncounterRetry([first, second]);
-        return;
-      }
-      const firstStats = fresh.get(first.id);
-      const secondStats = fresh.get(second.id);
-      if (!firstStats || !secondStats) {
-        console.error(`Battle not started: missing or invalid D1 stats for ${first.id} / ${second.id}`);
-        await this.deferEncounterRetry([first, second]);
-        return;
-      }
-
-      const now = Date.now();
-      const stillEligible = [first, second].every(
-        (p) =>
-          this.state.get(p.id) === p &&
-          !p.battleId &&
-          p.currentZoneId === zoneId &&
-          now >= p.battleCooldownUntil
-      );
-      if (!stillEligible) return;
-
-      first.startFailureNotified = false;
-      second.startFailureNotified = false;
-      this.startBattle(
-        { id: first.id, username: first.username, stats: firstStats },
-        { id: second.id, username: second.username, stats: secondStats },
-        zoneId
-      );
-      await this.syncNextAlarm();
-    } finally {
-      first.encounterPending = false;
-      second.encounterPending = false;
-    }
-  }
-
-  /**
-   * Backs off encounter matching, tells the affected players (once per failure streak, not on every
-   * retry) that the battle could not start, and arms the alarm so the start is retried automatically.
-   */
-  private async deferEncounterRetry(affected: LivePlayer[]): Promise<void> {
-    this.encounterRetryAt = Date.now() + ENCOUNTER_RETRY_MS;
-    const toNotify = affected.filter((p) => !p.startFailureNotified);
-    if (toNotify.length > 0) {
-      for (const p of toNotify) p.startFailureNotified = true;
-      this.hub.sendToPlayers(
-        toNotify.map((p) => p.id),
-        { type: "BATTLE_START_FAILED", reason: "STATS_UNAVAILABLE", retryInMs: ENCOUNTER_RETRY_MS }
-      );
-    }
-    await this.syncNextAlarm().catch((err) => console.error("Failed to arm encounter retry alarm:", err));
-  }
-
-  /**
-   * Plays the duel in full, stores it as an active `battles` record, marks both participants as in it and
-   * sends `BATTLE_STARTED` with the whole result. It is settled by the alarm at `endsAt`.
-   */
-  private startBattle(p1: Duelist, p2: Duelist, zoneId: string) {
+  private startBattle(p1: Duelist, p2: Duelist, zoneId: string, now: number) {
     this.flushDirtyPositions();
-    const now = Date.now();
-    const played = playDuel(p1, p2, this.rng, now, duelConfigFromEnv(this.env.DUEL_ROUND_MS));
+    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const fighters = createDuelFighters(p1, p2, config);
     const battle = {
       id: crypto.randomUUID(),
       zoneId,
       player1Id: p1.id,
       player2Id: p2.id,
-      winnerId: played.winnerId,
-      startedAt: played.startedAt,
-      endsAt: played.endsAt,
-      revealJson: JSON.stringify(played.reveal),
+      fightersJson: JSON.stringify(fighters),
+      roundsJson: "[]",
+      round: 1,
+      roundStartedAt: now,
+      roundEndsAt: now + config.ROUND_MS,
+      hp1Half: fighters[0].maxHpHalf,
+      hp2Half: fighters[1].maxHpHalf,
+      action1: null,
+      action2: null,
       status: "ACTIVE" as const
     };
 
@@ -596,92 +550,145 @@ export class GameRoom extends DurableObject<Env> {
       }
     });
 
-    this.hub.sendToPlayers([p1.id, p2.id], {
-      type: "BATTLE_STARTED",
-      serverNow: now,
-      battle: toBattleState(battle)
-    });
+    for (const id of [p1.id, p2.id]) {
+      this.hub.sendToPlayers([id], { type: "BATTLE_STARTED", serverNow: now, battle: toBattleState(battle, id) });
+    }
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Settling duels
-  // ---------------------------------------------------------------------------------------------
+  /**
+   * Records a player's choice for the current round of their duel. Choices for another duel or a round that has
+   * already ended are ignored; within a round the last choice counts.
+   */
+  private recordDuelAction(p: LivePlayer, msg: Extract<ClientMessage, { type: "DUEL_ACTION" }>): void {
+    if (!p.battleId || msg.battleId !== p.battleId) return;
+    if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
+    const battle = this.db.select().from(battles).where(eq(battles.id, p.battleId)).get();
+    if (!battle || battle.status !== "ACTIVE") return;
+    if (msg.round !== battle.round || Date.now() >= battle.roundEndsAt) return;
+    this.db
+      .update(battles)
+      .set(battle.player1Id === p.id ? { action1: msg.action } : { action2: msg.action })
+      .where(eq(battles.id, battle.id))
+      .run();
+  }
 
   /**
-   * Settles a duel whose last round has been shown, inside the battle queue so it happens exactly once:
-   * removes the battle, frees both players with post-battle immunity and enqueues the winner's reward in one
-   * transaction, then tells the two players and credits the reward in D1 (retried from the outbox on failure).
+   * Resolves the current round of a duel whose deadline has passed, inside the battle queue so it happens exactly
+   * once. A player who chose nothing attacks. If someone is defeated or flees the duel ends; otherwise the next
+   * round starts at once.
    */
-  private async settleDuelLocked(battleId: string) {
+  private async advanceDuelLocked(battleId: string) {
     const battle = this.db.select().from(battles).where(eq(battles.id, battleId)).get();
-    if (!battle || battle.status !== "ACTIVE" || battle.endsAt > Date.now()) return;
+    const now = Date.now();
+    if (!battle || battle.status !== "ACTIVE" || battle.roundEndsAt > now) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
     const present = participantIds
       .map((id) => this.state.get(id))
       .filter((p): p is LivePlayer => p !== undefined);
-    const now = Date.now();
-
     if (present.length < 2) {
-      // A participant vanished from the room (this should not happen while a duel is running). The one still
-      // here wins by default, with no reward.
+      // A participant vanished from the room (this should not happen while a duel is running): end the duel.
       this.ctx.storage.transactionSync(() => {
         this.db.delete(battles).where(eq(battles.id, battle.id)).run();
         resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
       });
       this.hub.sendToPlayers(participantIds, {
         type: "BATTLE_ENDED",
-        winnerId: present[0]?.id ?? battle.winnerId,
+        outcome: "fled",
+        loserId: null,
+        fledIds: [],
         participantIds,
-        log: "Opponent was unavailable; battle ended.",
-        reward: null
+        log: "Opponent was unavailable; the duel ended."
       });
       this.pruneDisconnectedPlayers(participantIds);
       return;
     }
 
-    const reveal = JSON.parse(battle.revealJson) as DuelReveal;
-    const winner = reveal.fighters.find((f) => f.id === battle.winnerId);
-    const loser = reveal.fighters.find((f) => f.id !== battle.winnerId);
-    const reward = {
-      id: crypto.randomUUID(),
-      userId: battle.winnerId,
-      xp: BATTLE_REWARD_XP,
-      gold: BATTLE_REWARD_GOLD
-    };
+    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const fighters = JSON.parse(battle.fightersJson) as [DuelFighter, DuelFighter];
+    const rounds = JSON.parse(battle.roundsJson) as DuelRound[];
+    const chosen: Record<string, DuelAction> = {};
+    if (battle.action1 === "ATTACK" || battle.action1 === "FLEE") chosen[battle.player1Id] = battle.action1;
+    if (battle.action2 === "ATTACK" || battle.action2 === "FLEE") chosen[battle.player2Id] = battle.action2;
 
-    // Atomically remove the battle, free the winner with their immunity, enqueue the reward, and eliminate the
-    // loser (which ends the match if one player is left).
-    const loserId = battle.player1Id === battle.winnerId ? battle.player2Id : battle.player1Id;
+    const resolved = resolveDuelRound(
+      fighters,
+      [battle.hp1Half, battle.hp2Half],
+      battle.round,
+      chosen,
+      this.rng,
+      config
+    );
+    rounds.push(resolved.round);
+    const hpHalf = { [fighters[0].id]: resolved.hpHalf[0], [fighters[1].id]: resolved.hpHalf[1] };
+
+    if (!resolved.over) {
+      // The next round starts as this one ends, or now if the alarm was late, and gets its full length.
+      const startedAt = Math.max(battle.roundEndsAt, now);
+      const next = { round: battle.round + 1, startedAt, endsAt: startedAt + config.ROUND_MS };
+      this.db
+        .update(battles)
+        .set({
+          roundsJson: JSON.stringify(rounds),
+          round: next.round,
+          roundStartedAt: next.startedAt,
+          roundEndsAt: next.endsAt,
+          hp1Half: resolved.hpHalf[0],
+          hp2Half: resolved.hpHalf[1],
+          action1: null,
+          action2: null
+        })
+        .where(eq(battles.id, battle.id))
+        .run();
+      this.hub.sendToPlayers(participantIds, {
+        type: "ROUND_RESOLVED",
+        battleId: battle.id,
+        serverNow: now,
+        round: resolved.round,
+        hpHalf,
+        next
+      });
+      return;
+    }
+
+    // The duel is over: remove it, free the players with their immunity and, if someone was defeated,
+    // eliminate them (which ends the match if one player is left), all in one transaction.
+    const outcomeKind: BattleOutcome = resolved.defeatedId ? "defeat" : "fled";
     const outcome: { elimination?: { place: number; results: MatchResults | null } } = {};
     this.ctx.storage.transactionSync(() => {
       this.db.delete(battles).where(eq(battles.id, battle.id)).run();
       resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
-      this.outbox.enqueue(reward, now);
-      outcome.elimination = this.eliminateInTx(loserId, now);
+      if (resolved.defeatedId) outcome.elimination = this.eliminateInTx(resolved.defeatedId, now);
     });
 
-    // Tell players the duel is over before touching D1 so a slow D1 call never delays the result.
-    try {
-      await this.syncNextAlarm();
-    } finally {
-      this.hub.sendToPlayers(participantIds, {
-        type: "BATTLE_ENDED",
-        winnerId: battle.winnerId,
-        participantIds,
-        log: `${winner?.username ?? "The winner"} defeated ${loser?.username ?? "their opponent"} in ${reveal.rounds.length} rounds!`,
-        reward: { xp: reward.xp, gold: reward.gold }
-      });
-      this.announceElimination(loserId, outcome.elimination);
-      this.pruneDisconnectedPlayers(participantIds);
-    }
+    const name = (id: string) => fighters.find((f) => f.id === id)?.username ?? "A fighter";
+    const winnerName = resolved.defeatedId
+      ? name(participantIds.find((id) => id !== resolved.defeatedId)!)
+      : null;
+    const log = resolved.defeatedId
+      ? `${winnerName} defeated ${name(resolved.defeatedId)} in ${rounds.length} round${rounds.length === 1 ? "" : "s"}!`
+      : resolved.fledIds.length === 2
+        ? "Both fighters fled the duel."
+        : `${name(resolved.fledIds[0])} fled the duel.`;
 
-    try {
-      await this.outbox.apply(reward);
-    } catch (err) {
-      console.error("Failed to award D1 battle rewards; retained in outbox for retry:", err);
-    }
-    await this.syncNextAlarm().catch((err) => console.error("Failed to resync alarm:", err));
+    this.hub.sendToPlayers(participantIds, {
+      type: "ROUND_RESOLVED",
+      battleId: battle.id,
+      serverNow: now,
+      round: resolved.round,
+      hpHalf,
+      next: null
+    });
+    this.hub.sendToPlayers(participantIds, {
+      type: "BATTLE_ENDED",
+      outcome: outcomeKind,
+      loserId: resolved.defeatedId,
+      fledIds: resolved.fledIds,
+      participantIds,
+      log
+    });
+    if (resolved.defeatedId) this.announceElimination(resolved.defeatedId, outcome.elimination);
+    this.pruneDisconnectedPlayers(participantIds);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -778,8 +785,6 @@ export class GameRoom extends DurableObject<Env> {
     if (this.finalizeRetryAt !== null && now < this.finalizeRetryAt) return;
     this.finalizeRetryAt = null;
     try {
-      await this.outbox.flushDue(Date.now(), true);
-      if (this.outbox.nextRetryAt() !== undefined) throw new Error("rewards still waiting for D1");
       await this.env.DB.prepare(
         "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?"
       )
@@ -801,12 +806,13 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Arms (or clears) the alarm for the earliest of: an active duel's end time, a due reward retry, a
-   * standing player's post-battle immunity expiry, or a pending encounter retry.
+   * Arms (or clears) the alarm for the earliest of: the end of an active duel's current round, the match's time
+   * limit (once no duel is running), a finished match's final D1 write, or a standing player's post-battle
+   * immunity expiry.
    */
   private async syncNextAlarm() {
     const battleRow = this.db
-      .select({ nextEnd: min(battles.endsAt) })
+      .select({ nextEnd: min(battles.roundEndsAt) })
       .from(battles)
       .where(eq(battles.status, "ACTIVE"))
       .get();
@@ -818,44 +824,37 @@ export class GameRoom extends DurableObject<Env> {
         battleRow?.nextEnd,
         // A running match ends at its time limit, but not while a duel is still being played.
         match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
-        // A finished match waits only for its rewards and result to reach D1 before it wipes itself.
-        finished ? (this.finalizeRetryAt ?? Date.now()) : this.outbox.nextRetryAt(),
-        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now()),
-        this.encounterRetryAt
+        // A finished match waits only for its result to reach D1 before it wipes itself.
+        finished ? (this.finalizeRetryAt ?? Date.now()) : undefined,
+        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now())
       ])
     );
   }
 
   /**
-   * Durable Object alarm handler: settles duels whose last round has been shown, retries due rewards,
-   * prunes disconnected players, starts any encounter that became possible, and schedules the next alarm.
+   * Durable Object alarm handler: resolves the rounds of duels whose deadline has passed, prunes disconnected
+   * players, ends the match at its time limit, starts any encounter that became possible, writes a finished
+   * match's result, and schedules the next alarm.
    */
   async alarm() {
     this.alarms.reset();
     const now = Date.now();
-    const finishedBattles = this.db
+    const dueBattles = this.db
       .select()
       .from(battles)
-      .where(and(eq(battles.status, "ACTIVE"), lte(battles.endsAt, now)))
+      .where(and(eq(battles.status, "ACTIVE"), lte(battles.roundEndsAt, now)))
       .all();
 
-    const participantIds = new Set<string>();
     await Promise.allSettled(
-      finishedBattles.map(async (b) => {
-        participantIds.add(b.player1Id);
-        participantIds.add(b.player2Id);
-        await this.battleQueue.run(b.id, () => this.settleDuelLocked(b.id));
-      })
+      dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id)))
     );
 
-    await this.outbox.flushDue(Date.now());
-    this.pruneDisconnectedPlayers(Array.from(participantIds));
     this.finishIfTimeUp(Date.now());
     if (this.getMatch()?.status === "FINISHED") {
       await this.finalizeMatch(Date.now());
       if (this.wiped) return;
     } else {
-      await this.startDueEncounters(Date.now());
+      this.startDueEncounters(Date.now());
     }
     await this.syncNextAlarm();
   }

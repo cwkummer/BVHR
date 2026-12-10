@@ -2,7 +2,7 @@
  * Unit tests covering core shared physics, player rows from D1,
  * JWT scope isolation between session tokens and WebSocket tickets, and JWKS cache TTL clamping.
  */
-import { parseDuelStats, parsePlayerIdHeader, parsePlayerRecord } from "../player-identity";
+import { parseChosenStats, parsePlayerIdHeader } from "../player-identity";
 import { pickEncounterPairs, type EncounterCandidate } from "../encounters";
 import { describe, expect, test } from "bun:test";
 import { stepMovement, MAP_WIDTH, MAP_HEIGHT, PLAYER_RADIUS, WALLS } from "shared/map-zones";
@@ -129,57 +129,29 @@ describe("player id header validation", () => {
   });
 });
 
-describe("player record rows from D1", () => {
-  const row = { username: "Alice", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 };
+describe("stats chosen for a game", () => {
+  const gear = { weaponBonus: 7, armorBonus: 5 };
 
-  test("accepts a valid row, takes the id from the caller and drops unknown columns", () => {
-    expect(parsePlayerRecord("u1", { ...row, email: "a@x.com", id: "someone-else" })).toEqual({
-      identity: { id: "u1", username: "Alice" },
-      stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 }
-    });
-  });
-
-  test("rejects an absent row, a bad username or invalid stats", () => {
-    expect(parsePlayerRecord("u1", null)).toBeNull();
-    expect(parsePlayerRecord("u1", { ...row, username: "" })).toBeNull();
-    expect(parsePlayerRecord("u1", { ...row, username: "x".repeat(33) })).toBeNull();
-    expect(parsePlayerRecord("u1", { ...row, username: 5 })).toBeNull();
-    const { username, ...noName } = row;
-    expect(parsePlayerRecord("u1", noName)).toBeNull();
-    expect(parsePlayerRecord("u1", { ...row, stamina: 9 })).toBeNull();
-  });
-});
-
-describe("duel stats rows from D1", () => {
-  const ok = { attack: 4, defense: 3, stamina: 5, weaponBonus: 7, armorBonus: 5 };
-
-  test("accepts a valid row and drops unknown columns", () => {
-    expect(parseDuelStats({ ...ok, email: "a@x.com" })).toEqual(ok);
-  });
-
-  test("accepts every build, including 4/4/4", () => {
+  test("accepts every build, adds the gear and drops unknown fields", () => {
     for (const [attack, defense, stamina] of [[5, 4, 3], [5, 3, 4], [4, 5, 3], [4, 3, 5], [3, 5, 4], [3, 4, 5], [4, 4, 4]]) {
-      expect(parseDuelStats({ ...ok, attack, defense, stamina })).not.toBeNull();
+      expect(parseChosenStats({ attack, defense, stamina, extra: 1 }, gear)).toEqual({ attack, defense, stamina, ...gear });
     }
   });
 
-  test("rejects 0/0/0 (stats not chosen yet), other arrays, impossible values and absent rows", () => {
-    expect(parseDuelStats(undefined)).toBeNull();
-    expect(parseDuelStats(null)).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: 0, defense: 0, stamina: 0 })).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: 5, defense: 5, stamina: 3 })).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: 15, defense: 6, stamina: 0 })).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: 4.5, defense: 4, stamina: 3.5 })).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: Number.NaN })).toBeNull();
-    expect(parseDuelStats({ ...ok, attack: "4" })).toBeNull();
-    const { stamina, ...missing } = ok;
-    expect(parseDuelStats(missing)).toBeNull();
+  test("rejects 0/0/0, other arrays, impossible values and non-objects", () => {
+    expect(parseChosenStats(null, gear)).toBeNull();
+    expect(parseChosenStats("5/4/3", gear)).toBeNull();
+    expect(parseChosenStats({ attack: 0, defense: 0, stamina: 0 }, gear)).toBeNull();
+    expect(parseChosenStats({ attack: 5, defense: 5, stamina: 3 }, gear)).toBeNull();
+    expect(parseChosenStats({ attack: 4.5, defense: 4, stamina: 3.5 }, gear)).toBeNull();
+    expect(parseChosenStats({ attack: "4", defense: 4, stamina: 4 }, gear)).toBeNull();
+    expect(parseChosenStats({ attack: 5, defense: 4 }, gear)).toBeNull();
   });
 
   test("rejects gear outside 0–7 weapon and 0–5 armor", () => {
-    expect(parseDuelStats({ ...ok, weaponBonus: 8 })).toBeNull();
-    expect(parseDuelStats({ ...ok, armorBonus: 6 })).toBeNull();
-    expect(parseDuelStats({ ...ok, weaponBonus: -1 })).toBeNull();
-    expect(parseDuelStats({ ...ok, armorBonus: 1.5 })).toBeNull();
+    const ok = { attack: 5, defense: 4, stamina: 3 };
+    expect(parseChosenStats(ok, { weaponBonus: 8, armorBonus: 0 })).toBeNull();
+    expect(parseChosenStats(ok, { weaponBonus: 0, armorBonus: 6 })).toBeNull();
+    expect(parseChosenStats(ok, { weaponBonus: -1, armorBonus: 0 })).toBeNull();
   });
 });

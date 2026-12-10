@@ -3,8 +3,8 @@
  * half-point damage, the worked example from the spec, round order, the armor-threshold attack bonus and
  * gear clamping. Randomness is scripted or seeded, so every test is deterministic.
  */
-import { duelFrame } from "shared/duel-playback";
-import type { DuelReveal } from "shared/protocol";
+import { hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
+import type { DuelFighter, DuelRound } from "shared/protocol";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   attackTotal,
   clampGearBonus,
   createFighter,
+  type Fighter,
   damageHalf,
   damageReduction,
   damageReductionHalf,
@@ -391,52 +392,61 @@ describe("no levels", () => {
   });
 });
 
-describe("duelFrame (client playback)", () => {
-  const reveal: DuelReveal = {
-    fighters: [
-      { id: "a", username: "A", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 18, drHalf: 2 },
-      { id: "b", username: "B", attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0, maxHpHalf: 24, drHalf: 2 }
-    ],
-    rounds: [
-      {
-        round: 1,
-        firstAttackerId: "a",
-        attacks: [
-          { attackerId: "a", defenderId: "b", attackRoll: 5, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 4, defenderHpHalf: 20 },
-          { attackerId: "b", defenderId: "a", attackRoll: 2, defenseRoll: 6, attackBonus: 0, attackTotal: 6, defenseTotal: 10, damageHalf: 0, defenderHpHalf: 18 }
-        ]
-      },
-      {
-        round: 2,
-        firstAttackerId: "b",
-        attacks: [
-          { attackerId: "b", defenderId: "a", attackRoll: 6, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 18, defenderHpHalf: 0 }
-        ]
-      }
-    ],
-    winnerId: "b"
-  };
+describe("flee and default actions (resolveRound)", () => {
+  const a: Fighter = createFighter("a", { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 });
+  const b: Fighter = createFighter("b", { attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0 });
+  const state = () => startDuel(a, b);
 
-  test("starts at full HP with nothing played", () => {
-    const f = duelFrame(reveal, 1000, 3000, 999);
-    expect(f.events).toHaveLength(0);
-    expect(f.hpHalf).toEqual({ a: 18, b: 24 });
-    expect(f.over).toBe(false);
-    expect(f.round).toBe(1);
+  test("a missing choice attacks, like an explicit attack", () => {
+    const { result: x } = resolveRound(state(), seededRandom(7), DUEL_CONFIG);
+    const { result: y } = resolveRound(state(), seededRandom(7), DUEL_CONFIG, { a: "ATTACK", b: "ATTACK" });
+    expect(y.attacks).toEqual(x.attacks);
+    expect(y.fledIds).toEqual([]);
   });
 
-  test("reveals the second attack of a round half a round later", () => {
-    expect(duelFrame(reveal, 1000, 3000, 1000).events).toHaveLength(1);
-    expect(duelFrame(reveal, 1000, 3000, 1000).hpHalf.b).toBe(20);
-    expect(duelFrame(reveal, 1000, 3000, 2500).events).toHaveLength(2);
-    expect(duelFrame(reveal, 1000, 3000, 4000).round).toBe(2);
+  test("a fleeing fighter does not attack but is still attacked", () => {
+    const { result: r } = resolveRound(state(), seededRandom(3), DUEL_CONFIG, { a: "FLEE", b: "ATTACK" });
+    expect(r.attacks.every((x) => x.attackerId === "b")).toBe(true);
+    expect(r.attacks.length).toBe(1);
+    expect(r.fledIds).toEqual(["a"]);
   });
 
-  test("is over after the last round and ends with the loser at zero", () => {
-    expect(duelFrame(reveal, 1000, 3000, 6999).over).toBe(false);
-    const done = duelFrame(reveal, 1000, 3000, 7000);
-    expect(done.over).toBe(true);
-    expect(done.hpHalf.a).toBe(0);
-    expect(done.round).toBe(2);
+  test("both fleeing means nobody attacks", () => {
+    const { result: r } = resolveRound(state(), seededRandom(3), DUEL_CONFIG, { a: "FLEE", b: "FLEE" });
+    expect(r.attacks).toHaveLength(0);
+    expect(r.fledIds.sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("duel playback helpers", () => {
+  const fighters: DuelFighter[] = [
+    { id: "a", username: "A", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 18, drHalf: 2 },
+    { id: "b", username: "B", attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0, maxHpHalf: 24, drHalf: 2 }
+  ];
+  const rounds: DuelRound[] = [
+    {
+      round: 1,
+      firstAttackerId: "a",
+      actions: { a: "ATTACK", b: "ATTACK" },
+      fledIds: [],
+      attacks: [
+        { attackerId: "a", defenderId: "b", attackRoll: 5, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 4, defenderHpHalf: 20 },
+        { attackerId: "b", defenderId: "a", attackRoll: 6, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 6, defenderHpHalf: 12 }
+      ]
+    }
+  ];
+
+  test("hpAfterRounds starts at full health and follows the attacks", () => {
+    expect(hpAfterRounds(fighters, [])).toEqual({ a: 18, b: 24 });
+    expect(hpAfterRounds(fighters, rounds)).toEqual({ a: 12, b: 20 });
+  });
+
+  test("roundTimeLeft runs from 1 down to 0 and is clamped", () => {
+    expect(roundTimeLeft(1000, 4000, 1000)).toBe(1);
+    expect(roundTimeLeft(1000, 4000, 2500)).toBeCloseTo(0.5);
+    expect(roundTimeLeft(1000, 4000, 4000)).toBe(0);
+    expect(roundTimeLeft(1000, 4000, 9000)).toBe(0);
+    expect(roundTimeLeft(1000, 4000, 0)).toBe(1);
+    expect(roundTimeLeft(1000, 1000, 1000)).toBe(0);
   });
 });

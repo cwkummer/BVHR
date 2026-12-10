@@ -25,7 +25,7 @@ import {
 } from "./http-rate-limit";
 import { d1UserStore, findOrCreateUser, type GoogleUser } from "./user-provisioning";
 import { requireGoogleClientId, requireJwtSecret } from "./config";
-import { isValidStatArray } from "./duel/rules";
+import { parseChosenStats, type PlayerDuelStats } from "./player-identity";
 import { locationHintFor, resolveContinent } from "./regions";
 import {
   GoogleKeysUnavailableError,
@@ -59,13 +59,7 @@ function getRoomStub(env: Env, matchId: string, continent: Parameters<typeof loc
   return env.GAME_ROOM.get(env.GAME_ROOM.idFromName(matchId), { locationHint: locationHintFor(continent) });
 }
 
-type PublicUserProfile = Pick<
-  UserProfile,
-  "id" | "username" | "xp" | "gold" | "attack" | "defense" | "stamina" | "weaponBonus" | "armorBonus"
-> & {
-  /** False until the player has made their one-time stat choice; they cannot join a game before that. */
-  statsChosen: boolean;
-};
+type PublicUserProfile = Pick<UserProfile, "id" | "username" | "weaponBonus" | "armorBonus">;
 
 /**
  * Projects a D1 `UserProfile` row into `PublicUserProfile` for API responses. The e-mail address and Google
@@ -76,14 +70,8 @@ function toPublicProfile(profile: UserProfile): PublicUserProfile {
   return {
     id: profile.id,
     username: profile.username,
-    xp: profile.xp,
-    gold: profile.gold,
-    attack: profile.attack,
-    defense: profile.defense,
-    stamina: profile.stamina,
     weaponBonus: profile.weaponBonus,
-    armorBonus: profile.armorBonus,
-    statsChosen: isValidStatArray(profile)
+    armorBonus: profile.armorBonus
   };
 }
 
@@ -93,20 +81,6 @@ async function authenticate(c: Context<{ Bindings: Env }>): Promise<{ secret: st
   const userId = await verifySessionToken(c.req.header("Authorization"), secret);
   return userId ? { secret, userId } : null;
 }
-
-/**
- * True when the user has made their one-time stat choice (their Attack/Defense/Stamina form a valid stat
- * array). Joining a game needs it: the room cannot run duels for a player without stats.
- */
-async function hasChosenStats(env: Env, userId: string): Promise<boolean> {
-  const [row] = await drizzle(env.DB)
-    .select({ attack: users.attack, defense: users.defense, stamina: users.stamina })
-    .from(users)
-    .where(eq(users.id, userId));
-  return row !== undefined && isValidStatArray(row);
-}
-
-const STATS_NOT_CHOSEN = { error: "Choose your stats before joining a game", code: "STATS_NOT_CHOSEN" } as const;
 
 const baseApp = new Hono<{ Bindings: Env }>();
 
@@ -177,47 +151,6 @@ const app = baseApp
     const token = await mintSessionToken(secret, profile.id, profile.username);
     return c.json({ token, profile: toPublicProfile(profile) }, 200);
   })
-  // The one-time stat choice: the player picks one of the allowed stat arrays and assigns it to Attack,
-  // Defense and Stamina. Only works while the account's stats are still unchosen (0/0/0); the guard is in
-  // the UPDATE itself, so two racing requests cannot both succeed.
-  .post("/api/stats", async (c) => {
-    const secret = requireJwtSecret(c.env);
-    const userId = await verifySessionToken(c.req.header("Authorization"), secret);
-    if (!userId) return c.json({ error: "Invalid or expired session token" }, 401);
-    if (!(await isWithinRateLimit(c.env.TICKET_LIMITER, `stats:${userId}`))) {
-      return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
-    }
-
-    let body: { attack?: unknown; defense?: unknown; stamina?: unknown };
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-    const chosen = { attack: body.attack, defense: body.defense, stamina: body.stamina };
-    const { attack, defense, stamina } = chosen;
-    if (
-      typeof attack !== "number" || typeof defense !== "number" || typeof stamina !== "number" ||
-      !Number.isInteger(attack) || !Number.isInteger(defense) || !Number.isInteger(stamina) ||
-      !isValidStatArray({ attack, defense, stamina })
-    ) {
-      return c.json({ error: "Invalid stats: use 5, 4 and 3 in any order, or 4, 4 and 4" }, 400);
-    }
-
-    const d1 = drizzle(c.env.DB);
-    const updated = await d1
-      .update(users)
-      .set({ attack, defense, stamina })
-      .where(and(eq(users.id, userId), eq(users.attack, 0), eq(users.defense, 0), eq(users.stamina, 0)))
-      .returning();
-    if (updated.length === 0) {
-      const [existing] = await d1.select({ id: users.id }).from(users).where(eq(users.id, userId));
-      return existing
-        ? c.json({ error: "Your stats are already chosen and cannot be changed" }, 409)
-        : c.json({ error: "Player not found" }, 404);
-    }
-    return c.json({ profile: toPublicProfile(updated[0]) }, 200);
-  })
   // Puts the player where they belong and says where that is: their match (with a WebSocket ticket), the results
   // of a match that has ended, or the regional lobby queue. Polled while waiting in the lobby, and used again to
   // get a fresh ticket after a disconnect.
@@ -229,13 +162,23 @@ const app = baseApp
       return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
     }
 
+    // Stats chosen for this game arrive when the player joins a lobby; later polls carry no body.
+    let rawBody: unknown = null;
+    const text = await c.req.text();
+    if (text.trim() !== "") {
+      try {
+        rawBody = JSON.parse(text);
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400);
+      }
+    }
+
     const d1 = drizzle(c.env.DB);
     const [user] = await d1
-      .select({ username: users.username, attack: users.attack, defense: users.defense, stamina: users.stamina, matchId: users.matchId })
+      .select({ username: users.username, weaponBonus: users.weaponBonus, armorBonus: users.armorBonus, matchId: users.matchId })
       .from(users)
       .where(eq(users.id, userId));
     if (!user) return c.json({ error: "Player not found" }, 404);
-    if (!isValidStatArray(user)) return c.json(STATS_NOT_CHOSEN, 403);
 
     // Already assigned to a match: back to it, however many times this is asked.
     if (user.matchId) {
@@ -251,9 +194,19 @@ const app = baseApp
       await d1.update(users).set({ matchId: null }).where(and(eq(users.id, userId), eq(users.matchId, user.matchId)));
     }
 
+    let stats: PlayerDuelStats | null = null;
+    if (rawBody !== null) {
+      stats = parseChosenStats(rawBody, user);
+      if (!stats) {
+        return c.json({ error: "Invalid stats: use 5, 4 and 3 in any order, or 4, 4 and 4", code: "INVALID_STATS" }, 400);
+      }
+    }
+
     const continent = resolveContinent(c.req.raw.cf?.continent);
     const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
-    const status: LobbyStatus = await lobby.join(continent, { userId, username: user.username });
+    const status = await lobby.join(continent, { userId, username: user.username }, stats);
+    // Not queued and no stats given: the player picks their stats for this game first.
+    if (!status) return c.json({ status: "choose_stats" as const }, 200);
     return c.json({ status: "lobby" as const, lobby: status }, 200);
   })
   // "Back to lobby": releases the player from a match they are out of (eliminated, or the match has ended).

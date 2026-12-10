@@ -7,7 +7,7 @@ out (there is no spectating), and the last player standing wins.
 
 - **Client:** React 19, PixiJS 8 and Tailwind CSS 4, bundled with Vite
 - **Server:** a Cloudflare Worker (Hono) and one `Lobby` Durable Object per region and one `GameRoom` Durable Object per match
-- **Data:** D1 for accounts and rewards, plus each room's own Durable Object SQLite, both through Drizzle
+- **Data:** D1 for accounts and match results, plus each room's own Durable Object SQLite, both through Drizzle
 - **Tooling:** Bun workspaces, TypeScript project references, `bun test`, Wrangler and GitHub Actions
 
 ---
@@ -23,14 +23,14 @@ Browser ── React UI + Pixi canvas (Vite bundle, served by the Worker as stat
 Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    │  Google sign-in, session JWTs, join/lobby, rate limits, WebSocket routing
    │
-   ├──►  D1 (global)                 users, matches, reward_claims
+   ├──►  D1 (global)                 users, matches
    │
    ├──►  Lobby Durable Object        one per region ("na", "eu", ...): the queue and the start countdown
    │          │  creates the room, records the match and each player's assignment in D1
    │          ▼
    └──►  GameRoom Durable Object     one per match, e.g. "na-3f9a0c41b2de", created for a fixed roster
             in-memory live state  ──  mirrored to the room's SQLite
-            (match_state, roster, players, battles, pending_rewards)
+            (match_state, roster, players, battles)
             wipes itself when the match is over and its result is in D1
 ```
 
@@ -42,7 +42,9 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
 2. **Join.** `/api/join` says where the player belongs, and the client polls it every few seconds while waiting:
    - **a match** (with a **20-second WebSocket ticket bound to that match**) if the player is assigned to one;
    - **the results** of a match that has ended, until the player chooses "Back to lobby" (`/api/match/leave`);
-   - **the lobby** otherwise: the player is queued in their continent's lobby (`na`, `eu`, `as`, `oc`, `sa`, `af`).
+   - **`choose_stats`** if the player is in neither: they pick their stats for the game (below) and join the lobby
+     by sending them with `/api/join`, which queues them in their continent's lobby (`na`, `eu`, `as`, `oc`, `sa`, `af`);
+   - **the lobby** while they are queued (polls carry no stats).
 3. **Lobby.** Once `minPlayers` (2) are queued, a countdown of `startWaitSeconds` (15) starts; when it ends, or
    `maxPlayers` (20) are queued, the first `maxPlayers` queued players become a match. The lobby creates the match's
    room with that **fixed roster**, records the match in D1 and sets each player's `users.match_id`. A player
@@ -52,8 +54,8 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    screen, so every reload, reconnect or new tab leads back to the same match. A new ticket is just another
    `/api/join`.
 5. **Connect.** `/ws/:matchId?ticket=…` is verified by the Worker. Only the verified user id is forwarded to the
-   room (as `X-Player-Id`), and the room accepts only roster members. It loads the username and combat stats
-   from D1 in one query.
+   room (as `X-Player-Id`), and the room accepts only roster members. The room already holds each player's
+   username and the stats they chose for this game, so connecting reads nothing from D1.
 6. **Play.** The socket carries only game messages. Identity comes from the socket itself, so the JWT is never
    sent per message.
 
@@ -67,39 +69,41 @@ The room is the authoritative game server for one match. It is created by the lo
 - **Real time.** It uses hibernatable WebSockets. Movement runs a 50 ms loop only while someone is moving. Walls
   and map geometry live in `shared/map-zones.ts`, so the client predicts movement with the same code the server
   uses.
-- **Stats.** A new player must first pick a build once (5/4/3 assigned to Attack, Defense and Stamina in any
-  order, or 4/4/4) on a one-time screen (`POST /api/stats`). Until then `/api/join` returns
-  403 `STATS_NOT_CHOSEN`. The choice cannot be changed.
-- **Battles.** Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
-  numbers in `shared/duel-config.ts`). The server decides the whole duel when it starts and sends both players
-  the full result; the client plays it back one round every `ROUND_MS` (3 s; `DUEL_ROUND_MS` overrides it), and
-  the room settles it at the end. Rounds are automatic: there is nothing to click, and a reconnecting player
-  rejoins the playback at the right round. The winner earns 50 XP and 25 gold, and gets 3 seconds of immunity.
+- **Stats.** Every time a player joins a lobby they pick a build (5/4/3 assigned to Attack, Defense and
+  Stamina in any order, or 4/4/4). The choice is sent with `/api/join`, kept in the lobby queue and then on the
+  match roster, and applies to **that game only**; the next lobby asks again. Weapon and armor bonuses are gear on the
+  account (all 0 for now).
+- **Duels.** Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
+  numbers in `shared/duel-config.ts`). A duel runs in **rounds of 3 seconds** (`ROUND_MS`; `DUEL_ROUND_MS`
+  overrides it). In each round both players choose **Attack** or **Flee**; the client shows a bar that empties over
+  the 3 seconds. A player who has not chosen when the time is up **attacks**. The room resolves the round at its
+  deadline:
+  - an attacker strikes (the first attacker is a coin flip); a player who **flees makes no attack that round** and
+    still takes the opponent's attack, if it comes before they flee;
+  - a defeated player loses the duel and is eliminated; if nobody is defeated and someone chose Flee, **the duel
+    ends at the end of the round** and the fleer leaves alive (both can flee); otherwise the next round starts.
+  A duel decides no reward: there are no XP, gold or other prizes. After a duel both players get 3 seconds of immunity.
 - **Elimination.** The loser of a duel is eliminated: they place as many players as were still alive, leave the
   world and see an elimination screen (there is no spectating). When one player is left they win, everyone
   receives the final standings (`GAME_OVER`) and the match ends. A match also ends after `maxMinutes` (20); then
-  the survivors share first place.
-- **Disconnects.** A player who drops during a duel stays in it until it is over: the duel is already decided and
-  is settled normally, so the winner is still rewarded. Afterwards a player with no connection is removed from the
-  world, but **stays on the roster and is not eliminated**; they can reconnect to the same match at any time.
-- **The end of a match.** The room writes the result to D1 (`matches`), credits any reward still waiting, and
-  then wipes its own storage. A D1 outage delays this but never loses a reward or a result.
+  the survivors share first place. A player who flees is not eliminated.
+- **Disconnects.** A player who drops during a duel stays in it until it is over; the room plays their rounds with
+  the default Attack. Afterwards a player with no connection is removed from the world, but **stays on the roster
+  and is not eliminated**; they can reconnect to the same match at any time and get the running duel back.
+- **The end of a match.** The room writes the result to D1 (`matches`) and then wipes its own storage. A D1
+  outage delays this but never loses a result.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
-  (`room/recovery.ts`).
-- **Rewards never get lost.** A battle result and its reward are written in one SQLite transaction (a
-  transactional outbox), then credited to D1 idempotently through `reward_claims`. If D1 is down, delivery is
-  retried with capped exponential backoff (`room/reward-outbox.ts`).
+  (`room/recovery.ts`). A duel's rounds, deadline and choices are stored, so it survives too.
 - **Abuse limits.** Each socket is limited to 30 messages per second.
 
 ### Data
 
 | Store | Tables | Holds |
 |---|---|---|
-| D1 (global) | `users` | Identity (Google id, email: never sent to the client), unique username, XP, gold, Attack/Defense/Stamina, weapon and armor bonuses, current `match_id` |
+| D1 (global) | `users` | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id` |
 | D1 (global) | `matches` | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results |
-| D1 (global) | `reward_claims` | One row per credited reward, for exactly-once delivery |
 | Lobby storage (per region) | queue, countdown, a match being started | The players waiting in the lobby |
-| Room SQLite (per match) | `match_state`, `roster`, `players`, `battles`, `pending_rewards` | The match, its fixed roster and places, transient room state and the reward outbox |
+| Room SQLite (per match) | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
 New accounts are named after their Google name, or `Hero-<8 hex>` when Google gives none. A unique index on
 `lower(username)` enforces uniqueness, and a taken name retries with a fresh random suffix.
@@ -111,8 +115,7 @@ New accounts are named after their Google name, or `Hero-<8 hex>` when Google gi
 | `GET /api/health` | none | Liveness check |
 | `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute). |
 | `GET /api/me` | session JWT | The player's public profile |
-| `POST /api/stats` | session JWT | One-time stat choice (409 if already chosen) |
-| `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, or the lobby. Rate limited per user (30 a minute). |
+| `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (30 a minute). |
 | `POST /api/match/leave` | session JWT | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing) |
 | `GET /ws/:matchId` | ticket | WebSocket upgrade, forwarded to the match's room (roster members only) |
 
@@ -129,13 +132,13 @@ apps/
     src/App.tsx              sign-in, silent re-auth, join and lobby polling, screens
     src/api/client.ts        typed Hono RPC client
     src/hooks/useGameRoom.ts WebSocket connection, reconnect, message handling
-    src/components/          GameCanvas + GameSceneController (Pixi), duel, lobby, stat-choice and results screens, error boundaries
+    src/components/          GameCanvas + GameSceneController (Pixi), duel (round timer, Attack/Flee), lobby, stat-choice and results screens, error boundaries
   server/                    Cloudflare Worker + Durable Object
     src/index.ts             Hono routes, auth, join, WebSocket routing
     src/lobby.ts             Lobby Durable Object (queue, countdown, starting matches)
     src/match-config.ts      match size, start rule and time limit (with env overrides)
     src/game-room.ts         GameRoom Durable Object (one match; orchestrator)
-    src/room/                room logic: movement, duels, recovery, reward outbox, sockets, alarms
+    src/room/                room logic: movement, duel rounds, recovery, sockets, alarms
     src/auth.ts              Google ID token verification, session JWTs, WS tickets
     src/user-provisioning.ts first-sign-in user creation and username allocation
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
@@ -150,7 +153,7 @@ shared/
   map-zones.ts               map, buildings, walls, movement physics
   shard-config.ts            regions and match ids
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
-  duel-playback.ts           pure playback of a decided duel for the client
+  duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
 .github/workflows/ci.yml     typecheck, unit tests and integration tests on every push
 ```
 
@@ -216,8 +219,8 @@ To see two players, use a second browser profile with another Google account.
 | `bun run test` | Unit tests in `apps/server/src/__tests__` | seconds |
 | `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 5 minutes |
 
-Integration tests need no network, secrets or Google account. They cover connections and rosters, battles, stat choice,
-lobby and match flow, rate limits, invalid stats and a simulated D1 outage during reward delivery. See
+Integration tests need no network, secrets or Google account. They cover connections and rosters, live duel rounds (default attack, flee),
+per-lobby stat choice, lobby and match flow and rate limits. See
 [`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
 file.
 
@@ -298,7 +301,7 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 
 - **Not yet tested:** a real Cloudflare deployment (continent routing and Durable Object location hints have only
   run locally), real Google sign-in, and a real D1 outage. These are covered by mocks and local simulations only.
-- **Gameplay:** XP and gold accumulate, but stats and gear don't change yet (gear bonuses are stored, all 0). Any two players in a building
+- **Gameplay:** there are no rewards, and gear doesn't change yet (gear bonuses are stored, all 0). Any two players in a building
   battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
   every join.
 - **Client tests:** the client has no automated tests yet.

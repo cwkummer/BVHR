@@ -42,11 +42,10 @@ function sqliteStore(db: Database): UserStore {
     },
     async insertIgnoringConflicts(u: NewUser) {
       db.query(
-        `INSERT OR IGNORE INTO users (id, google_sub, email, username, xp, gold, attack, defense, stamina, weapon_bonus, armor_bonus)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR IGNORE INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus)
+         VALUES (?, ?, ?, ?, ?, ?)`
       ).run(
-        u.id, u.googleSub, u.email, u.username, u.xp ?? 0, u.gold ?? 50,
-        u.attack ?? 0, u.defense ?? 0, u.stamina ?? 0, u.weaponBonus ?? 0, u.armorBonus ?? 0
+        u.id, u.googleSub, u.email, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0
       );
     }
   };
