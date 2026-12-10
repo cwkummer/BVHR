@@ -48,7 +48,6 @@ jobs:
       - run: bun run typecheck
       - run: bun run test --coverage
       # vitest and the Workers plugin run on Node (22.19 or newer), which the runner image provides.
-      - run: node --version
       - run: bun run test:do
 
   integration:
