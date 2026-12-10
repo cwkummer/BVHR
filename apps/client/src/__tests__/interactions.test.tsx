@@ -919,13 +919,21 @@ describe("PlaceLine", () => {
   });
 
   test("counts the seconds down while the trip goes on", async () => {
-    const trip: Trip = { playerId: "me", username: "Me", from: 4, to: 7, departedAt: 0, arrivesAt: Date.now() + 1_300 };
-    const host = await mount(<PlaceLine self={me({ buildingId: null, trip })} map={map} clockOffsetMs={0} />);
-    expect(host.textContent).toBe("On the road to C2 · arrives in 2 s");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    });
-    expect(host.textContent).toBe("On the road to C2 · arrives in 1 s");
+    const realNow = Date.now.bind(Date);
+    let fakeNow = realNow();
+    Date.now = () => fakeNow;
+    try {
+      const trip: Trip = { playerId: "me", username: "Me", from: 4, to: 7, departedAt: 0, arrivesAt: fakeNow + 9_000 };
+      const host = await mount(<PlaceLine self={me({ buildingId: null, trip })} map={map} clockOffsetMs={0} />);
+      expect(host.textContent).toBe("On the road to C2 · arrives in 9 s");
+      fakeNow += 4_000;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600)); // at least two ticks of the 250 ms timer
+      });
+      expect(host.textContent).toBe("On the road to C2 · arrives in 5 s");
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   test("says it is still finding the building before the first sync", async () => {
