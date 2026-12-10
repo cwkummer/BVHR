@@ -1,0 +1,15 @@
+# Security headers for the static client (served by Workers Static Assets; see apps/server/wrangler.jsonc).
+# API responses get their own headers from the Worker (apps/server/src/index.ts).
+#
+# Content-Security-Policy:
+#  - scripts only from this site and Google Identity Services (sign-in); no inline scripts, no eval
+#    (GameSceneController imports "pixi.js/unsafe-eval" so Pixi needs none);
+#  - styles may be inline because React and Pixi set style attributes; Google's sign-in button loads its own stylesheet;
+#  - connections only to this site (REST and the WebSocket) and Google's sign-in endpoint;
+#  - the page cannot be framed, and cannot be given a different <base> or form target.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob: https:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups

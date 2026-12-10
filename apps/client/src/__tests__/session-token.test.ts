@@ -37,7 +37,7 @@ describe("sessionTokenSubject", () => {
 });
 
 describe("loadSavedSession", () => {
-  /** A minimal in-memory stand-in for `sessionStorage` that records removals. */
+  /** A minimal in-memory stand-in for `localStorage` that records removals. */
   function storageWith(value: string | null) {
     const removed: string[] = [];
     return {

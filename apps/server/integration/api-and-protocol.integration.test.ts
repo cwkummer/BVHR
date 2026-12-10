@@ -55,6 +55,54 @@ describe("sign-in input", () => {
   });
 });
 
+describe("request size and response headers", () => {
+  const json = { "content-type": "application/json" };
+
+  test("an oversized sign-in body is refused with a 413 before it is read, but a body near the limit still reaches the route", async () => {
+    const big = JSON.stringify({ idToken: "x".repeat(20_000) });
+    const refused = await fetch(url("/api/auth/google"), { method: "POST", headers: json, body: big });
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toEqual({ error: "Request body too large" });
+    // 9000 characters is over the token limit (400 from the route) but under the body limit (not a 413).
+    const small = JSON.stringify({ idToken: "x".repeat(9000) });
+    expect((await fetch(url("/api/auth/google"), { method: "POST", headers: json, body: small })).status).toBe(400);
+  });
+
+  test("other routes allow only a small body, and a streamed body without a length is counted too", async () => {
+    const headers = { ...json, ...(await authed(fresh(1)[0])) };
+    for (const path of ["/api/join", "/api/username", "/api/lobby/leave", "/api/match/leave"]) {
+      const res = await fetch(url(path), { method: "POST", headers, body: JSON.stringify({ pad: "x".repeat(2000) }) });
+      expect(res.status).toBe(413);
+    }
+    const chunk = new TextEncoder().encode("x".repeat(600));
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const streamed = await fetch(url("/api/join"), {
+      method: "POST",
+      headers,
+      body: stream,
+      // @ts-expect-error: Bun and Node need `duplex` to send a stream body.
+      duplex: "half",
+    });
+    expect(streamed.status).toBe(413);
+  });
+
+  test("API responses are never cached or sniffed, whether they succeed or fail", async () => {
+    const ok = await fetch(url("/api/health"));
+    const missing = await fetch(url("/api/nope"));
+    const tooBig = await fetch(url("/api/join"), { method: "POST", headers: json, body: "x".repeat(2000) });
+    for (const res of [ok, missing, tooBig]) {
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+});
+
 describe("requests from a signed-in user who does not exist", () => {
   test("every route that reads the player answers 404", async () => {
     // A valid session for a user id that was never created (e.g. an account removed after sign-in).

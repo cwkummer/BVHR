@@ -2,7 +2,7 @@
  * Top-level client application shell for BHVR Edge RPG.
  * Coordinates:
  *  1. Google Identity Services sign-in and exchange of Google ID tokens for minimal session tokens.
- *  2. Session persistence in `sessionStorage`. An expired session is noticed by the first request that gets a 401.
+ *  2. Session persistence in `localStorage`. An expired session is noticed by the first request that gets a 401.
  *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
  *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
  *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), the duel screen (BattleModal) and the
@@ -148,8 +148,8 @@ function requestSilentGoogleCredential(): Promise<string | null> {
 }
 
 export default function App() {
-  // Hydrate persisted session token from sessionStorage on initial mount.
-  const [auth, setAuth] = useState<AuthSession | null>(() => loadSavedSession(sessionStorage));
+  // Hydrate persisted session token from localStorage on initial mount.
+  const [auth, setAuth] = useState<AuthSession | null>(() => loadSavedSession(localStorage));
   // The player's own id, needed for screens shown when no room is connected. It is read from the session token
   // (no request, so it cannot fail; a saved session whose token has no readable id is discarded on startup, so
   // this is never null while signed in), and is only used to find the player in the results, never to trust an identity.
@@ -176,7 +176,7 @@ export default function App() {
   const clearExpiredSession = useCallback(() => {
     joinEpochRef.current += 1;
     authRef.current = null;
-    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     setAuth(null);
     setJoined(null);
     setChosenBuild(null);
@@ -213,7 +213,7 @@ export default function App() {
         if (previousSubject && sessionTokenSubject(token) !== previousSubject) return false;
         const nextAuth: AuthSession = { token };
         authRef.current = nextAuth;
-        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
         setAuth(nextAuth);
         return true;
       } catch {
@@ -252,7 +252,7 @@ export default function App() {
 
   /**
    * Exchanges a Google credential JWT with `/api/auth/google` for a server-signed session token
-   * and persists it in `sessionStorage` for the current browser tab.
+   * and persists it in `localStorage` so every tab of this browser shares it.
    */
   const handleGoogleCredential = useCallback(async (idToken: string) => {
     setJoinError(null);
@@ -267,7 +267,7 @@ export default function App() {
       token: data.token,
     };
     authRef.current = nextAuth;
-    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextAuth));
     setAuth(nextAuth);
   }, []);
 

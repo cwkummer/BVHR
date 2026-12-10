@@ -12,6 +12,7 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { MatchResults } from "shared/protocol";
 import { parseMatchId } from "shared/shard-config";
 import { checkUsername } from "shared/username";
@@ -72,6 +73,26 @@ baseApp.onError((err, c) => {
   console.error("Unhandled worker error:", err);
   return c.json({ error: "Internal server error" }, 500);
 });
+
+// API responses are per-player JSON: never cached, never sniffed into another type. (The static client's headers,
+// including its Content-Security-Policy, are in apps/client/public/_headers. WebSocket upgrades are left alone.)
+baseApp.use("/api/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+  c.header("X-Content-Type-Options", "nosniff");
+});
+
+// Request bodies are capped before any route reads them, so an oversized body is refused (413) without being
+// buffered or parsed. Sign-in carries a Google ID token (at most 8192 characters, checked in the route); every other
+// request is a few dozen bytes. Hono checks `Content-Length` first and counts streamed bytes when it is absent.
+const AUTH_BODY_LIMIT_BYTES = 16 * 1024;
+const API_BODY_LIMIT_BYTES = 1024;
+const tooLarge = (c: Context) => c.json({ error: "Request body too large" }, 413);
+const authBodyLimit = bodyLimit({ maxSize: AUTH_BODY_LIMIT_BYTES, onError: tooLarge });
+const apiBodyLimit = bodyLimit({ maxSize: API_BODY_LIMIT_BYTES, onError: tooLarge });
+baseApp.use("/api/*", (c, next) =>
+  c.req.path === "/api/auth/google" ? authBodyLimit(c, next) : apiBodyLimit(c, next),
+);
 
 const app = baseApp
   // Lightweight liveness probe for health checks.

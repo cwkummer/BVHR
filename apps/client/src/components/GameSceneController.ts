@@ -6,6 +6,9 @@
  *  - Running a 60fps-style ticker with client-side movement prediction for the local player,
  *    smooth exponential interpolation for remote players, and camera centering on `myId`.
  */
+// Pixi's default build compiles some shader code with `new Function`, which the Content-Security-Policy in
+// public/_headers forbids (no 'unsafe-eval'). This import swaps in the version that does not.
+import "pixi.js/unsafe-eval";
 import { Application, Container, Graphics, Text } from "pixi.js";
 import { BUILDINGS, MAP_HEIGHT, MAP_WIDTH, PLAYER_RADIUS, stepMovement, WALLS } from "shared/map-zones";
 import type { EntityPos } from "../hooks/useGameRoom";

@@ -13,7 +13,7 @@ export function sessionTokenSubject(token: string): string | null {
   }
 }
 
-/** Where the session is kept for the life of the browser tab. */
+/** Where the session is kept: browser-wide, so a new tab does not ask the player to sign in again. */
 export const SESSION_STORAGE_KEY = "rpg_auth";
 
 /**

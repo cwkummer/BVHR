@@ -45,7 +45,8 @@ const JWKS_RETRY_AFTER_FAILURE_MS = 30_000;
 const JWT_CLOCK_SKEW_SEC = 60;
 // A ticket is used immediately after it is minted, and a reconnect mints a fresh one, so keep it short.
 const WS_TICKET_TTL_SEC = 20;
-const SESSION_TTL_SEC = 60 * 60 * 24;
+// Sessions cannot be revoked, so keep them short; the client renews an expired one silently with Google.
+const SESSION_TTL_SEC = 60 * 60 * 2;
 
 // Module-level JWKS key cache and single-flight fetch promise to avoid thundering herds.
 let jwksCache: JwksCache | null = null;
@@ -255,7 +256,7 @@ export async function verifyGoogleIdTokenWithJwks(
 }
 
 /**
- * Mints a 24-hour HS256 session JWT scoped to `scope: "session"` for REST/RPC API authentication.
+ * Mints a 2-hour HS256 session JWT scoped to `scope: "session"` for REST/RPC API authentication.
  */
 export async function mintSessionToken(
   secret: string,

@@ -38,7 +38,8 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
 
 1. **Sign in.** The client gets a Google ID token from Google Identity Services and posts it to
    `/api/auth/google`. The Worker verifies it (RS256, Google's JWKS), creates the user on first sign-in and
-   returns a **24-hour session JWT** (HS256).
+   returns a **2-hour session JWT** (HS256). Sessions cannot be revoked, so they are short; the client renews an
+   expired one silently with Google. The session is kept in `localStorage`, so every tab shares it.
 2. **Join.** `/api/join` says where the player belongs, and the client polls it every few seconds while waiting:
    - **a match** (with a **20-second WebSocket ticket bound to that match**) if the player is assigned to one;
    - **the results** of a match that has ended, until the player chooses "Back to lobby" (`/api/match/leave`);
@@ -159,6 +160,16 @@ in `apps/server/src/cf-async.ts`, which return real `Promise`s so Biome's `noFlo
 | `POST /api/lobby/leave` | session JWT     | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user.                                                                                                                                                                                 |
 | `POST /api/match/leave` | session JWT     | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing)                                                                                                                                                                                                                                                  |
 | `GET /ws/:matchId`      | ticket          | WebSocket upgrade, forwarded to the match's room (roster members only)                                                                                                                                                                                                                                                                                        |
+
+**Request size.** Every `/api` request body is capped before a route reads it: 16 KB for sign-in (a Google ID token is
+at most 8192 characters) and 1 KB for everything else. A larger body gets a 413 without being buffered or parsed.
+
+**Security headers.** API responses carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. The static
+client gets its headers from `apps/client/public/_headers`: a Content-Security-Policy (scripts only from this site and
+Google sign-in, no inline scripts or `eval`, no framing), `nosniff`, a referrer policy, a permissions policy and
+`Cross-Origin-Opener-Policy: same-origin-allow-popups` (Google's sign-in needs popups). PixiJS normally compiles
+shaders with `new Function`, so `GameSceneController` imports `pixi.js/unsafe-eval`; without it the canvas fails under
+this policy. If you add a new external script, image host or connection, add it to the policy or the browser will block it.
 
 The server exports its Hono `AppType`, and the client calls these routes through Hono's typed RPC client, so a
 breaking API change fails `bun run typecheck`. The WebSocket protocol is typed in `shared/protocol.ts`.
