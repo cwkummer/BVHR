@@ -33,6 +33,11 @@ export function storageSetAlarm(storage: DurableObjectStorage, at: number): Prom
   return storage.setAlarm(at);
 }
 
+/** The time the Durable Object alarm is armed for (epoch milliseconds), or null when none is. */
+export function storageGetAlarm(storage: DurableObjectStorage): Promise<number | null> {
+  return storage.getAlarm();
+}
+
 /** Clears the Durable Object alarm. */
 export function storageDeleteAlarm(storage: DurableObjectStorage): Promise<void> {
   return storage.deleteAlarm();

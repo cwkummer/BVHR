@@ -10,7 +10,13 @@ export default defineConfig({
     cloudflareTest(async () => ({
       wrangler: { configPath: "./wrangler.jsonc" },
       // The D1 migrations are read here (in Node) and applied to the test database by `do-tests/setup.ts`.
-      miniflare: { bindings: { TEST_MIGRATIONS: await readD1Migrations("./drizzle-d1/migrations") } },
+      miniflare: {
+        bindings: {
+          TEST_MIGRATIONS: await readD1Migrations("./drizzle-d1/migrations"),
+          // A small match, so a full queue is three players.
+          MATCH_MAX_PLAYERS: "3",
+        },
+      },
     })),
   ],
   test: { include: ["do-tests/**/*.test.ts"], setupFiles: ["./do-tests/setup.ts"] },

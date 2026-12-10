@@ -11,6 +11,7 @@ import {
   storageDeleteAlarm,
   storageDeleteAll,
   storageGet,
+  storageGetAlarm,
   storageList,
   storagePut,
   storageSetAlarm,
@@ -29,6 +30,7 @@ function fakeStorage() {
     list: record("list", new Map([["k", 1]])),
     put: record("put", undefined),
     setAlarm: record("setAlarm", undefined),
+    getAlarm: record("getAlarm", 99),
     deleteAlarm: record("deleteAlarm", undefined),
     deleteAll: record("deleteAll", undefined),
   };
@@ -41,6 +43,7 @@ describe("Durable Object storage helpers", () => {
     expect(await storageGet<string>(storage, "k")).toBe("stored");
     await storagePut(storage, "k", { a: 1 });
     await storageSetAlarm(storage, 1234);
+    expect(await storageGetAlarm(storage)).toBe(99);
     await storageDeleteAlarm(storage);
     await storageDeleteAll(storage);
     expect([...(await storageList<number>(storage, { prefix: "k" }))]).toEqual([["k", 1]]);
@@ -48,6 +51,7 @@ describe("Durable Object storage helpers", () => {
       ["get", "k"],
       ["put", "k", { a: 1 }],
       ["setAlarm", 1234],
+      ["getAlarm"],
       ["deleteAlarm"],
       ["deleteAll"],
       ["list", { prefix: "k" }],
