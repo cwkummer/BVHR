@@ -306,7 +306,7 @@ To see two players, use a second browser profile with another Google account.
 The load tests (`apps/server/integration/load/`) are off unless `LOAD_TEST=1` is set, which the `test:load` scripts do.
 `test:load:match` plays matches to the end with bots that travel, fight, flee and drop and reconnect, and checks that every
 match ends with each player placed once, that no socket closes unexpectedly, that rounds resolve close to their deadline
-and that the Worker logs no crash (`LOAD_PLAYERS`, `LOAD_MATCHES`, `LOAD_TOTAL` (more matches than run at once: a new one is queued as each ends), `LOAD_MAX_P95_MS`). With many matches at once the local Worker
+and that the Worker logs no crash (`LOAD_PLAYERS`, `LOAD_MATCHES`, `LOAD_TOTAL` (more matches than run at once: a new one is queued as each ends, `LOAD_LEAD` batches ahead), `LOAD_MAX_P95_MS`). With many matches at once the local Worker
 runs out of its one core and rounds resolve late (50 matches: about half a second at the median), which says little about
 production, where each match has its own Durable Object. `test:load:lobby` has a crowd queue and poll like the
 real client (`LOAD_QUEUE`, `LOAD_ARRIVAL`) and checks that everyone is matched exactly once, that D1 agrees with what the

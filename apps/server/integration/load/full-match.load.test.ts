@@ -6,6 +6,8 @@
  *
  *   LOAD_PLAYERS   players per match, 2 to 20 (default 20: an 80-building map)
  *   LOAD_MATCHES   matches played at the same time, 1 to 100 (default 1)
+ *   LOAD_LEAD      batches allowed to be joining on top of LOAD_MATCHES running games (default 2), so that a game's
+ *                  replacement has joined by the time it ends
  *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
  *                  ends, so LOAD_MATCHES stay running until the last ones finish
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
@@ -34,6 +36,7 @@ const intEnv = (name: string, fallback: number, min: number, max: number) => {
 const PLAYERS = intEnv("LOAD_PLAYERS", 20, 2, 20);
 const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
+const LEAD = intEnv("LOAD_LEAD", 2, 0, 10);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing, so a whole match takes minutes at most. */
@@ -178,7 +181,7 @@ describe.skipIf(!enabled)(
           tick = now;
         }, 50);
 
-        // Keeps MATCHES games running: a new batch of players joins the moment a game ends (its GAME_OVER arrives), and
+        // Keeps MATCHES games running: a new batch of players joins as soon as a game ends, and
         // batches join in parallel. The lobby starts a match as soon as 20 players are queued, so a room may hold
         // players of two batches; rooms are told apart by their id.
         const botsInAll = TOTAL * PLAYERS;
@@ -207,7 +210,7 @@ describe.skipIf(!enabled)(
           await play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, Date.now());
         };
         const launch = () => {
-          while (launched < TOTAL && inFlight < MATCHES) {
+          while (launched < TOTAL && inFlight < MATCHES + LEAD) {
             const batch = launched++;
             inFlight++;
             users.slice(batch * PLAYERS, (batch + 1) * PLAYERS).forEach((u, i) => {
@@ -318,7 +321,7 @@ describe.skipIf(!enabled)(
         const lines = [
           "",
           `Load report: ${TOTAL} match(es), ${MATCHES} at a time, x ${PLAYERS} players, seed ${SEED}`,
-          `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / Math.max(1, sampled.length)).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`,
+          `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, max ${Math.max(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / Math.max(1, sampled.length)).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`,
           `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
           `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
           ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
