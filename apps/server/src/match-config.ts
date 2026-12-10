@@ -56,8 +56,8 @@ function intOr(raw: string | undefined, fallback: number, min: number, max: numb
  * never above the maximum.
  */
 export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATCH_CONFIG): MatchConfig {
-  const maxPlayers = intOr(env.MATCH_MAX_PLAYERS, base.maxPlayers, 2, 100);
-  const minPlayers = Math.min(intOr(env.MATCH_MIN_PLAYERS, base.minPlayers, 2, 100), maxPlayers);
+  const maxPlayers = intOr(env.MATCH_MAX_PLAYERS, base.maxPlayers, 2, 20);
+  const minPlayers = Math.min(intOr(env.MATCH_MIN_PLAYERS, base.minPlayers, 2, 20), maxPlayers);
   return {
     maxPlayers,
     minPlayers,

@@ -883,11 +883,17 @@ describe("BuildingMap", () => {
     ).toBeGreaterThan(75);
   });
 
-  test("on a large map the buildings carry no printed names except the player's own", async () => {
-    const big = buildingMapFor(20);
+  test("a full 20-player map (80 buildings) shows every name", async () => {
+    const host = await mount(<BuildingMap {...props} map={buildingMapFor(20)} here={10} />);
+    expect(cells(host)).toHaveLength(80);
+    expect(cells(host).every((b) => b.textContent !== "")).toBe(true);
+  });
+
+  test("on a map too large for names the buildings carry none except the player's own", async () => {
+    const big = buildingMapFor(30);
     const host = await mount(<BuildingMap {...props} map={big} here={10} />);
     const printed = cells(host).filter((b) => b.textContent !== "");
-    expect(printed.map((b) => b.textContent)).toEqual(["B2"]);
+    expect(printed.map((b) => b.textContent)).toEqual(["A11"]);
   });
 
   test("on a small map every building shows its name", async () => {

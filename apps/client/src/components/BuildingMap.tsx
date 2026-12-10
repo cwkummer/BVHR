@@ -16,7 +16,7 @@ import {
 import type { Trip } from "shared/protocol";
 
 /** Maps with more buildings than this show a label only on hover/focus: the cells are too small to hold one. */
-const LABELLED_UP_TO = 36;
+const LABELLED_UP_TO = 80; // a full 20-player match (9 × 9 cells, 80 buildings) still shows every name
 
 /** Seconds a trip from `from` to `to` takes. */
 export const tripSeconds = (map: BuildingMapSize, from: number, to: number) =>

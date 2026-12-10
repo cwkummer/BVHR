@@ -80,6 +80,8 @@ describe("matchConfigFromEnv", () => {
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "abc", MATCH_START_WAIT_SECONDS: "-1" })).toEqual(MATCH_CONFIG);
     expect(matchConfigFromEnv({ MATCH_MIN_PLAYERS: "1" }).minPlayers).toBe(MATCH_CONFIG.minPlayers);
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "4", MATCH_MIN_PLAYERS: "9" }).minPlayers).toBe(4);
+    expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "21" }).maxPlayers).toBe(MATCH_CONFIG.maxPlayers); // 20 is the most
+    expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "20" }).maxPlayers).toBe(20);
     expect(matchConfigFromEnv({ MATCH_START_WAIT_SECONDS: "0" }).startWaitSeconds).toBe(0);
     for (const bad of ["abc", "5", "100000", "1.5", ""]) {
       expect(matchConfigFromEnv({ MATCH_TRAVEL_STEP_MS: bad }).travelStepMs).toBe(5000);

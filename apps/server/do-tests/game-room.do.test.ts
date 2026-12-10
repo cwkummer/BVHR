@@ -314,12 +314,27 @@ describe("recovery of duel references", () => {
   });
 });
 
+/**
+ * A match whose three players are parked in buildings 9, 10 and 11, so a test that moves some of them does not
+ * depend on the random buildings they start in (one of them could otherwise land in the building being tested).
+ */
+async function parkedMatch(maxMinutes: number) {
+  const match = await newMatch(maxMinutes);
+  for (const [id, building] of [
+    ["a", 9],
+    ["b", 10],
+    ["c", 11],
+  ] as const)
+    await putIn(match.stub, id, building);
+  return match;
+}
+
 describe("trips", () => {
   const map = buildingMapFor(3);
   const stepMs = 5_000;
 
   test("a trip takes 5 seconds a step, and the alarm is set for the arrival", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 0);
     await travel(stub, "a", 2); // two steps along the top row
     const a = (await whereabouts(stub)).players.find((p) => p.id === "a")!;
@@ -328,7 +343,7 @@ describe("trips", () => {
   });
 
   test("the alarm completes a trip at its arrival time and not before", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 0);
     await travel(stub, "a", 1);
     clock.advance(stepMs - 1);
@@ -344,7 +359,7 @@ describe("trips", () => {
   });
 
   test("a trip to the far corner takes the longest time", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 0);
     await travel(stub, "a", 11); // the last of 12 buildings in a 4 × 3 grid
     const a = (await whereabouts(stub)).players.find((p) => p.id === "a")!;
@@ -352,14 +367,14 @@ describe("trips", () => {
   });
 
   test("a request to a building that does not exist, to the same building, or of the wrong type is ignored", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 3);
     for (const bad of [12, -1, 3, 1.5, "4", null, undefined, Number.NaN, { x: 1 }]) await travel(stub, "a", bad);
     expect((await whereabouts(stub)).players.find((p) => p.id === "a")).toMatchObject({ building: 3, travelTo: null });
   });
 
   test("a trip cannot be redirected while it is under way", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 0);
     await travel(stub, "a", 2);
     await travel(stub, "a", 7);
@@ -367,7 +382,7 @@ describe("trips", () => {
   });
 
   test("nobody can set off from a duel", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
     await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
@@ -376,7 +391,7 @@ describe("trips", () => {
   });
 
   test("nobody can set off once the match is over", async () => {
-    const { stub } = await newMatch(1);
+    const { stub } = await parkedMatch(1);
     await breakD1(stub, true); // keeps the finished room from wiping itself, so it can still be asked
     clock.advance(61_000);
     await runDurableObjectAlarm(stub); // time limit: the match finishes
@@ -389,7 +404,7 @@ describe("trips", () => {
 
 describe("starting duels", () => {
   test("two players in the same building fight at once", async () => {
-    const { stub } = await newMatch(1);
+    const { stub } = await parkedMatch(1);
     clock.advance(30_000);
     await putIn(stub, "a", 5, Date.now() - 100);
     await putIn(stub, "b", 5);
@@ -400,7 +415,7 @@ describe("starting duels", () => {
   });
 
   test("a player who arrives where someone is waiting fights them at the moment of arrival", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 4);
     await travel(stub, "b", 5);
@@ -413,7 +428,7 @@ describe("starting duels", () => {
   });
 
   test("a third player arriving at a building with a duel waits inside", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
     await putIn(stub, "c", 4);
@@ -427,15 +442,16 @@ describe("starting duels", () => {
   });
 
   test("players in different buildings do not fight", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 6);
+    await putIn(stub, "c", 7);
     await runInDurableObject(stub, (room) => (room as unknown as Internals).startDueDuels(Date.now()));
     expect((await whereabouts(stub)).battles).toBe(0);
   });
 
   test("no duel starts once the time limit has passed, so a match cannot be held open past it", async () => {
-    const { stub } = await newMatch(1);
+    const { stub } = await parkedMatch(1);
     clock.advance(61_000);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
@@ -444,7 +460,7 @@ describe("starting duels", () => {
   });
 
   test("a player who is not connected can be fought, and nothing removes them from the map", async () => {
-    const { stub } = await newMatch(120);
+    const { stub } = await parkedMatch(120);
     await putIn(stub, "a", 5);
     await putIn(stub, "b", 5);
     // Nobody is connected to this room, as in a real match where both have lost their connection.
