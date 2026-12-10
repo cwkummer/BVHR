@@ -6,6 +6,8 @@
  *
  *   LOAD_PLAYERS   players per match, 2 to 20 (default 20: an 80-building map)
  *   LOAD_MATCHES   matches played at the same time, 1 to 100 (default 1)
+ *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
+ *                  ends, so LOAD_MATCHES stay running until the last ones finish
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
  *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
  *                  core rounds run later, so raise it, e.g. 50 matches: 3000)
@@ -31,6 +33,7 @@ const intEnv = (name: string, fallback: number, min: number, max: number) => {
 };
 const PLAYERS = intEnv("LOAD_PLAYERS", 20, 2, 20);
 const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
+const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing, so a whole match takes minutes at most. */
@@ -43,7 +46,7 @@ const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
 /** Bots that drop their connection once and reconnect. */
 const DROPPERS = Math.min(3, PLAYERS - 1);
 
-const users = Array.from({ length: PLAYERS * MATCHES }, (_, n) => ({ id: `load${n}`, username: `Load${n}` }));
+const users = Array.from({ length: PLAYERS * TOTAL }, (_, n) => ({ id: `load${n}`, username: `Load${n}` }));
 let server: TestServer;
 const clients: GameClient[] = [];
 
@@ -157,139 +160,160 @@ function roundLateness(c: GameClient): number[] {
 const percentile = (sorted: number[], p: number) =>
   sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 
-describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, played to the end`, () => {
-  test(
-    "every match ends with everyone placed once, no unexpected closes and on-time rounds",
-    async () => {
-      const started = Date.now();
-      clients.push(
-        ...(await GameClient.joinMatch(
-          server,
-          users.map((u) => u.id),
-        )),
-      );
-      const joined = Date.now() - started;
+describe.skipIf(!enabled)(
+  `load: ${TOTAL} match(es) (${MATCHES} at a time) of ${PLAYERS} players, played to the end`,
+  () => {
+    test(
+      "every match ends with everyone placed once, no unexpected closes and on-time rounds",
+      async () => {
+        const rooms = new Map<string, GameClient[]>();
+        const roomStart = new Map<string, number>();
+        let joined = 0;
 
-      const rooms = new Map<string, GameClient[]>();
-      for (const c of clients) rooms.set(c.roomId, [...(rooms.get(c.roomId) ?? []), c]);
-      expect([...rooms.values()].map((r) => r.length)).toEqual(Array(MATCHES).fill(PLAYERS));
+        // How far behind the test process itself runs: a busy test process makes every number below look worse.
+        const lag: number[] = [];
+        let tick = performance.now();
+        const lagTimer = setInterval(() => {
+          const now = performance.now();
+          lag.push(Math.max(0, now - tick - 50));
+          tick = now;
+        }, 50);
 
-      // How far behind the test process itself runs: a busy test process makes every number below look worse.
-      const lag: number[] = [];
-      let tick = performance.now();
-      const lagTimer = setInterval(() => {
-        const now = performance.now();
-        lag.push(Math.max(0, now - tick - 50));
-        tick = now;
-      }, 50);
+        // MATCHES slots each play one match after another until TOTAL have been played. Batches join one at a time,
+        // so the lobby never mixes the players of two batches.
+        let nextBatch = 0;
+        let joinLock: Promise<unknown> = Promise.resolve();
+        const slot = async () => {
+          for (;;) {
+            const batch = nextBatch++;
+            if (batch >= TOTAL) return;
+            const ids = users.slice(batch * PLAYERS, (batch + 1) * PLAYERS).map((u) => u.id);
+            const joining = joinLock.then(() => {
+              const t = Date.now();
+              return GameClient.joinMatch(server, ids).then((members) => {
+                joined += Date.now() - t;
+                return members;
+              });
+            });
+            joinLock = joining.catch(() => {});
+            const room = await joining;
+            clients.push(...room);
+            rooms.set(room[0].roomId, room);
+            const start = Date.now();
+            roomStart.set(room[0].roomId, start);
+            const buildings = buildingMapOfSize(room[0].all("SYNC_STATE")[0].match.buildingCount).count;
+            await Promise.all(
+              room.map((c, i) => play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, start)),
+            );
+          }
+        };
+        const matchStart = Date.now();
+        await Promise.all(Array.from({ length: MATCHES }, slot));
+        clearInterval(lagTimer);
+        const playedMs = Date.now() - matchStart;
+        expect([...rooms.values()].map((r) => r.length)).toEqual(Array(TOTAL).fill(PLAYERS));
 
-      const matchStart = Date.now();
-      const bots = [...rooms.values()].flatMap((room, r) => {
-        const buildings = buildingMapOfSize(room[0].all("SYNC_STATE")[0].match.buildingCount).count;
-        return room.map((c, i) => play(c, buildings, SEED * 1000 + r * 100 + i, i < DROPPERS, matchStart));
-      });
-      await Promise.all(bots);
-      clearInterval(lagTimer);
-      const playedMs = Date.now() - matchStart;
-
-      // Every match produced one set of results, with every player placed once and a single winner.
-      const resultsByRoom: MatchResults[] = [];
-      for (const [room, members] of rooms) {
-        const over = members.flatMap((c) => c.all("GAME_OVER"))[0];
-        expect(over, `match ${room} to finish`).toBeDefined();
-        const { results } = over;
-        resultsByRoom.push(results);
-        expect(results.endedBy).toBe("last_standing");
-        expect(results.placements).toHaveLength(PLAYERS);
-        expect(new Set(results.placements.map((p) => p.playerId)).size).toBe(PLAYERS);
-        expect(results.placements.filter((p) => p.place === 1)).toHaveLength(1);
-        expect(results.winnerId).not.toBeNull();
-        // Everybody who heard of their own elimination was told the place the results give them.
-        for (const c of members) {
-          for (const e of c.all("ELIMINATED")) {
-            expect(results.placements.find((p) => p.playerId === c.userId)?.place).toBe(e.place);
+        // Every match produced one set of results, with every player placed once and a single winner.
+        const resultsByRoom: MatchResults[] = [];
+        for (const [room, members] of rooms) {
+          const over = members.flatMap((c) => c.all("GAME_OVER"))[0];
+          expect(over, `match ${room} to finish`).toBeDefined();
+          const { results } = over;
+          resultsByRoom.push(results);
+          expect(results.endedBy).toBe("last_standing");
+          expect(results.placements).toHaveLength(PLAYERS);
+          expect(new Set(results.placements.map((p) => p.playerId)).size).toBe(PLAYERS);
+          expect(results.placements.filter((p) => p.place === 1)).toHaveLength(1);
+          expect(results.winnerId).not.toBeNull();
+          // Everybody who heard of their own elimination was told the place the results give them.
+          for (const c of members) {
+            for (const e of c.all("ELIMINATED")) {
+              expect(results.placements.find((p) => p.playerId === c.userId)?.place).toBe(e.place);
+            }
           }
         }
-      }
 
-      // The room records each result in D1 and wipes itself.
-      await waitUntil(
-        () =>
-          server.db.query("SELECT COUNT(*) AS n FROM matches WHERE status = 'FINISHED'").get()?.["n" as never] ===
-          MATCHES,
-        30_000,
-        "every match to be recorded as finished",
-      );
+        // The room records each result in D1 and wipes itself.
+        await waitUntil(
+          () =>
+            server.db.query("SELECT COUNT(*) AS n FROM matches WHERE status = 'FINISHED'").get()?.["n" as never] ===
+            TOTAL,
+          30_000,
+          "every match to be recorded as finished",
+        );
 
-      // Every player goes back to the lobby, as a real player does after a match.
-      await Promise.all(clients.map((c) => post(server, "/api/match/leave", c.userId)));
+        // Every player goes back to the lobby, as a real player does after a match.
+        await Promise.all(clients.map((c) => post(server, "/api/match/leave", c.userId)));
 
-      // No socket was closed by anything but a duel loss, the end of the match, or the bot's own drop.
-      const closes = clients.map((c) => c.closeCode).filter((code) => code !== null);
-      const unexpected = closes.filter((code) => ![1000, CLOSE_ELIMINATED, CLOSE_MATCH_OVER].includes(code as number));
-      expect(unexpected).toEqual([]);
+        // No socket was closed by anything but a duel loss, the end of the match, or the bot's own drop.
+        const closes = clients.map((c) => c.closeCode).filter((code) => code !== null);
+        const unexpected = closes.filter(
+          (code) => ![1000, CLOSE_ELIMINATED, CLOSE_MATCH_OVER].includes(code as number),
+        );
+        expect(unexpected).toEqual([]);
 
-      // The report.
-      const late = clients.flatMap(roundLateness).sort((a, b) => a - b);
-      const arrivals = clients.flatMap(arrivalLateness).sort((a, b) => a - b);
-      const lags = lag.sort((a, b) => a - b);
-      const matchSeconds = [...rooms.values()]
-        .map((members) => {
-          const times = members.flatMap((c) =>
-            c.all("GAME_OVER").map((_m, k) => c.receivedAt[c.messages.indexOf(c.all("GAME_OVER")[k])]),
-          );
-          return (Math.min(...times) - matchStart) / 1000;
-        })
-        .sort((a, b) => a - b);
-      // What the rooms and D1 counted themselves (MATCH_STATS=1), averaged over the matches.
-      const all = server.logs();
-      type RoomSummary = Record<
-        | "wsSent"
-        | "wsReceived"
-        | "storageStatements"
-        | "storageRowsRead"
-        | "storageRowsWritten"
-        | "trips"
-        | "duels"
-        | "rounds"
-        | "seconds",
-        number
-      >;
-      const summaries = [...all.matchAll(/\[match-stats\] (\{.*\})/g)].map((m) => JSON.parse(m[1]) as RoomSummary);
-      const avg = (key: keyof RoomSummary) =>
-        summaries.length === 0 ? 0 : Math.round(summaries.reduce((a, s) => a + s[key], 0) / summaries.length);
-      const d1Reads = (all.match(/\[d1\] read/g) ?? []).length;
-      const d1Writes = (all.match(/\[d1\] write/g) ?? []).length;
-      expect(summaries).toHaveLength(MATCHES);
-      const perType = new Map<string, number>();
-      for (const c of clients) for (const m of c.messages) perType.set(m.type, (perType.get(m.type) ?? 0) + 1);
-      const totalMessages = [...perType.values()].reduce((a, b) => a + b, 0);
-      const lines = [
-        "",
-        `Load report: ${MATCHES} match(es) x ${PLAYERS} players, seed ${SEED}`,
-        `  time to queue and join:       ${joined} ms`,
-        `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
-        `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
-        ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
-        `  rounds resolved (per client): ${late.length}; lateness p50 ${percentile(late, 0.5)} ms, p95 ${percentile(late, 0.95)} ms, max ${late.at(-1)} ms`,
-        `  trip arrival reached the player: ${arrivals.length} trips; lateness p50 ${percentile(arrivals, 0.5)} ms, p95 ${percentile(arrivals, 0.95)} ms, max ${arrivals.at(-1)} ms`,
-        `  length of a match:            p50 ${percentile(matchSeconds, 0.5).toFixed(0)} s, p95 ${percentile(matchSeconds, 0.95).toFixed(0)} s, max ${matchSeconds.at(-1)?.toFixed(0)} s`,
-        `  test process timer lag:       p50 ${percentile(lags, 0.5).toFixed(0)} ms, p95 ${percentile(lags, 0.95).toFixed(0)} ms, max ${(lags.at(-1) ?? 0).toFixed(0)} ms (the bots' own load)`,
-        `  per game, counted by the rooms (${summaries.length} matches, averaged):`,
-        `    messages sent to players:     ${avg("wsSent")}   received from players (pings excluded): ${avg("wsReceived")}`,
-        `    storage statements:           ${avg("storageStatements")}   rows read: ${avg("storageRowsRead")}   rows written: ${avg("storageRowsWritten")}`,
-        `    trips ${avg("trips")}, duels ${avg("duels")}, rounds ${avg("rounds")}, ${avg("seconds")} s from creation to the end`,
-        `  per game, D1 statements:      ${(d1Reads / MATCHES).toFixed(1)} reads, ${(d1Writes / MATCHES).toFixed(1)} writes (joins, match start, the result, leaving)`,
-        `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
-        "",
-      ];
-      console.log(lines.join("\n"));
+        // The report.
+        const late = clients.flatMap(roundLateness).sort((a, b) => a - b);
+        const arrivals = clients.flatMap(arrivalLateness).sort((a, b) => a - b);
+        const lags = lag.sort((a, b) => a - b);
+        const matchSeconds = [...rooms.values()]
+          .map((members) => {
+            const times = members.flatMap((c) =>
+              c.all("GAME_OVER").map((_m, k) => c.receivedAt[c.messages.indexOf(c.all("GAME_OVER")[k])]),
+            );
+            return (Math.min(...times) - (roomStart.get(members[0].roomId) ?? matchStart)) / 1000;
+          })
+          .sort((a, b) => a - b);
+        // What the rooms and D1 counted themselves (MATCH_STATS=1), averaged over the matches.
+        const all = server.logs();
+        type RoomSummary = Record<
+          | "wsSent"
+          | "wsReceived"
+          | "storageStatements"
+          | "storageRowsRead"
+          | "storageRowsWritten"
+          | "trips"
+          | "duels"
+          | "rounds"
+          | "seconds",
+          number
+        >;
+        const summaries = [...all.matchAll(/\[match-stats\] (\{.*\})/g)].map((m) => JSON.parse(m[1]) as RoomSummary);
+        const avg = (key: keyof RoomSummary) =>
+          summaries.length === 0 ? 0 : Math.round(summaries.reduce((a, s) => a + s[key], 0) / summaries.length);
+        const d1Reads = (all.match(/\[d1\] read/g) ?? []).length;
+        const d1Writes = (all.match(/\[d1\] write/g) ?? []).length;
+        expect(summaries).toHaveLength(TOTAL);
+        const perType = new Map<string, number>();
+        for (const c of clients) for (const m of c.messages) perType.set(m.type, (perType.get(m.type) ?? 0) + 1);
+        const totalMessages = [...perType.values()].reduce((a, b) => a + b, 0);
+        const lines = [
+          "",
+          `Load report: ${TOTAL} match(es), ${MATCHES} at a time, x ${PLAYERS} players, seed ${SEED}`,
+          `  time spent queueing and joining (batches one at a time): ${joined} ms`,
+          `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
+          `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
+          ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
+          `  rounds resolved (per client): ${late.length}; lateness p50 ${percentile(late, 0.5)} ms, p95 ${percentile(late, 0.95)} ms, max ${late.at(-1)} ms`,
+          `  trip arrival reached the player: ${arrivals.length} trips; lateness p50 ${percentile(arrivals, 0.5)} ms, p95 ${percentile(arrivals, 0.95)} ms, max ${arrivals.at(-1)} ms`,
+          `  length of a match:            p50 ${percentile(matchSeconds, 0.5).toFixed(0)} s, p95 ${percentile(matchSeconds, 0.95).toFixed(0)} s, max ${matchSeconds.at(-1)?.toFixed(0)} s`,
+          `  test process timer lag:       p50 ${percentile(lags, 0.5).toFixed(0)} ms, p95 ${percentile(lags, 0.95).toFixed(0)} ms, max ${(lags.at(-1) ?? 0).toFixed(0)} ms (the bots' own load)`,
+          `  per game, counted by the rooms (${summaries.length} matches, averaged):`,
+          `    messages sent to players:     ${avg("wsSent")}   received from players (pings excluded): ${avg("wsReceived")}`,
+          `    storage statements:           ${avg("storageStatements")}   rows read: ${avg("storageRowsRead")}   rows written: ${avg("storageRowsWritten")}`,
+          `    trips ${avg("trips")}, duels ${avg("duels")}, rounds ${avg("rounds")}, ${avg("seconds")} s from creation to the end`,
+          `  per game, D1 statements:      ${(d1Reads / TOTAL).toFixed(1)} reads, ${(d1Writes / TOTAL).toFixed(1)} writes (joins, match start, the result, leaving)`,
+          `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
+          "",
+        ];
+        console.log(lines.join("\n"));
 
-      // Rounds resolve close to their deadline, and the Worker did not crash or run out of resources.
-      expect(late.length).toBeGreaterThan(0);
-      expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
-      expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
-    },
-    MATCH_TIMEOUT_MS + 120_000,
-  );
-});
+        // Rounds resolve close to their deadline, and the Worker did not crash or run out of resources.
+        expect(late.length).toBeGreaterThan(0);
+        expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
+        expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
+      },
+      MATCH_TIMEOUT_MS + 120_000,
+    );
+  },
+);
