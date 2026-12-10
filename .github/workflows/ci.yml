@@ -1,5 +1,5 @@
 # Runs on every push: lint, typecheck + unit tests, the Durable Object tests (inside the Workers runtime, under
-# vitest) and the integration suite against a real local Worker, Durable Object and D1 (`wrangler dev`, no Cloudflare
+# vitest), a client build and Worker dry runs (dev and prod), and the integration suite against a real local Worker, Durable Object and D1 (`wrangler dev`, no Cloudflare
 # account or secrets needed). The integration suite is not repeated on `main` for a commit that already passed it on
 # a branch.
 #
@@ -49,6 +49,15 @@ jobs:
       - run: bun run test --coverage
       # vitest and the Workers plugin run on Node (22.19 or newer), which the runner image provides.
       - run: bun run test:do
+      # A Vite or Tailwind break, or a Worker that no longer bundles (a bad import, a missing binding), would otherwise
+      # first show up when deploying. The dry runs bundle and validate each environment without a Cloudflare account.
+      - run: bun --filter client build
+      - name: Worker dry run (dev)
+        working-directory: apps/server
+        run: bunx wrangler deploy --dry-run --env=""
+      - name: Worker dry run (prod)
+        working-directory: apps/server
+        run: bunx wrangler deploy --dry-run --env prod
 
   integration:
     name: Integration tests

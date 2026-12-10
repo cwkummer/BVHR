@@ -180,7 +180,7 @@ shared/
   shard-config.ts            regions and match ids
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
   duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
-.github/workflows/ci.yml     typecheck, unit tests, Durable Object tests and integration tests on every push
+.github/workflows/ci.yml     lint, typecheck, unit and Durable Object tests, build, Worker dry runs, integration tests
 ```
 
 ---
@@ -259,7 +259,8 @@ match ending by forfeit or by its time limit, and a result that waits in the roo
 `do-tests/clock.ts` starts at the real time, because an alarm set for a time that has already passed would run at
 once. Duel rounds and socket traffic are covered by the integration tests instead.
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, unit tests, Durable Object tests and integration tests on every push.
+CI (`.github/workflows/ci.yml`) runs the lint, typecheck, unit tests, Durable Object tests, a client build, a Worker dry run
+for dev and for prod (`wrangler deploy --dry-run`), and the integration tests on every push.
 
 ---
 
