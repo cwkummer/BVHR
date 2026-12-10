@@ -270,6 +270,22 @@ wider so sampling noise does not fail a correct engine.
 
 ---
 
+## Updating dependencies
+
+Dependencies are updated by hand for now (automated updates are recommended but deferred; see the note at the top of
+`.github/workflows/ci.yml`). Bump the versions in the `package.json` files, run `bun install`, then run `bun run lint`,
+`bun run typecheck`, `bun run test`, `bun run test:integration` and `bun --filter client build`.
+
+- **Wrangler before the compatibility date.** `compatibility_date` in `apps/server/wrangler.jsonc` is changed by hand,
+  never by a dependency update. It must not be newer than the installed workerd supports: `wrangler dev` refuses to
+  start otherwise. To move it, update Wrangler (which bundles workerd) first, then change the date and run the
+  integration tests.
+- **Biome is pinned to an exact version.** The promise rules the project relies on (`noFloatingPromises` and
+  `noMisusedPromises`) are still Biome "nursery" rules and can change between releases. After a Biome upgrade, run
+  `bun run lint` and the `lint-rules` unit test, which checks that the rules still catch a forgotten `await`.
+- **TypeScript 7 (`tsc`) does all typechecking.** The linter is Biome rather than typescript-eslint, which does not yet
+  support the TypeScript 7 compiler.
+
 ## Database migrations
 
 Schemas are defined with Drizzle in `apps/server/src/db/`. After changing one:
