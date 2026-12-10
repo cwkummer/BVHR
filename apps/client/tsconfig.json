@@ -24,5 +24,7 @@
   // Server `AppType` is consumed through its emitted declarations, not by re-typechecking Worker sources.
   "references": [{ "path": "../server" }],
   // Include client source files and shared cross-workspace contracts/physics definitions.
-  "include": ["./src/**/*.ts", "./src/**/*.tsx", "../../shared/**/*.ts"]
+  "include": ["./src/**/*.ts", "./src/**/*.tsx", "../../shared/**/*.ts"],
+  // Tests are typechecked separately by tsconfig.test.json, which loads Bun's types.
+  "exclude": ["./src/**/__tests__/**"]
 }

@@ -1,0 +1,8 @@
+{
+  // Typechecks the client's unit tests, which need Bun's test types (the app config loads no ambient types).
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["bun"] },
+  "references": [{ "path": "../server" }],
+  "include": ["./src/**/__tests__/**/*.ts"],
+  "exclude": []
+}

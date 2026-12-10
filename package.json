@@ -7,7 +7,7 @@
   ],
   "scripts": {
     "dev": "bun --filter '*' dev",
-    "test": "bun test apps/server/src",
+    "test": "bun test apps/server/src apps/client/src",
     "test:integration": "cd apps/server && bun test ./integration --timeout 120000",
     "typecheck": "(cd shared && bun run typecheck) && (cd apps/server && bun run typecheck) && (cd apps/client && bun run typecheck)",
     "preview:prod": "bun run typecheck && bun --filter client build && cd apps/server && bunx wrangler dev --env prod",
