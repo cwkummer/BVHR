@@ -94,6 +94,9 @@ The room is the authoritative game server for one match. It is created by the lo
   outage delays this but never loses a result.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
   (`room/recovery.ts`). A duel's rounds, deadline and choices are stored, so it survives too.
+- **Connection checks.** The client pings every 5 seconds and reconnects if no `pong` comes back within 5 seconds.
+  The room answers pings by itself and closes a socket that has been silent for 15 seconds, removing its player from
+  the map unless they are in a duel (a dropped player in a duel keeps fighting with the default Attack).
 - **Abuse limits.** Each socket is limited to 30 messages per second.
 
 ### Data

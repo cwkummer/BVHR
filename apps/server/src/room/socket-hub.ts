@@ -3,6 +3,7 @@
  * so per-player lookups use the runtime's index instead of scanning every connection.
  */
 import type { ServerMessage } from "shared/protocol";
+import { lastHeardAt } from "./liveness";
 
 export class SocketHub {
   constructor(private readonly ctx: DurableObjectState) {}
@@ -10,7 +11,20 @@ export class SocketHub {
   /** Accepts `server` as a hibernatable socket tagged and attributed to `playerId`. */
   accept(server: WebSocket, playerId: string): void {
     this.ctx.acceptWebSocket(server, [playerId]);
-    server.serializeAttachment({ playerId });
+    server.serializeAttachment({ playerId, connectedAt: Date.now() });
+  }
+
+  /** Open sockets with the player each belongs to and when each was last heard from (its latest ping, or its connection). */
+  openSockets(): { ws: WebSocket; playerId: string; heardAt: number }[] {
+    const sockets: { ws: WebSocket; playerId: string; heardAt: number }[] = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const attachment = ws.deserializeAttachment() as { playerId?: string; connectedAt?: number } | null;
+      if (!attachment?.playerId) continue;
+      const ping = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null;
+      sockets.push({ ws, playerId: attachment.playerId, heardAt: lastHeardAt(attachment.connectedAt ?? 0, ping) });
+    }
+    return sockets;
   }
 
   /** The player a socket belongs to, from its attachment. */

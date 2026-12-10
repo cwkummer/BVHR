@@ -49,6 +49,7 @@ import { createDuelFighters, duelConfigFromEnv, resolveDuelRound, type Duelist }
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
+import { LIVENESS_CHECK_MS, isSilent } from "./room/liveness";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
 import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
@@ -194,6 +195,8 @@ export class GameRoom extends DurableObject<Env> {
 
     const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile);
     this.sendInitialSync(server, profile.id, player, isNewJoin);
+    // Start the periodic check for silent sockets now that someone is connected.
+    await this.syncNextAlarm();
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -318,6 +321,22 @@ export class GameRoom extends DurableObject<Env> {
       this.state.delete(playerId);
       this.db.delete(players).where(eq(players.id, playerId)).run();
       this.hub.broadcast({ type: "PLAYER_LEFT", playerId });
+    }
+  }
+
+  /**
+   * Closes every socket that has not pinged for `SOCKET_SILENCE_MS` (its player's connection died without a close
+   * frame) and removes its player from the world unless they are in a duel, exactly as if the socket had closed.
+   */
+  private dropSilentSockets(now: number): void {
+    for (const { ws, playerId, heardAt } of this.hub.openSockets()) {
+      if (!isSilent(heardAt, now)) continue;
+      try {
+        ws.close(1001, "No ping");
+      } catch {
+        // Already closing.
+      }
+      if (!this.hub.hasOpenSocket(playerId, ws)) this.removeIfDisconnected(playerId);
     }
   }
 
@@ -806,8 +825,8 @@ export class GameRoom extends DurableObject<Env> {
 
   /**
    * Arms (or clears) the alarm for the earliest of: the end of an active duel's current round, the match's time
-   * limit (once no duel is running), a finished match's final D1 write, or a standing player's post-battle
-   * immunity expiry.
+   * limit (once no duel is running), a finished match's final D1 write, a standing player's post-battle
+   * immunity expiry, or the next check for silent sockets while anyone is connected.
    */
   private async syncNextAlarm() {
     const battleRow = this.db
@@ -825,19 +844,22 @@ export class GameRoom extends DurableObject<Env> {
         match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
         // A finished match waits only for its result to reach D1 before it wipes itself.
         finished ? (this.finalizeRetryAt ?? Date.now()) : undefined,
-        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now())
+        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now()),
+        // While anyone is connected, look for sockets that have gone silent.
+        finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS
       ])
     );
   }
 
   /**
-   * Durable Object alarm handler: resolves the rounds of duels whose deadline has passed, prunes disconnected
+   * Durable Object alarm handler: drops sockets that stopped pinging, resolves the rounds of duels whose deadline has passed, prunes disconnected
    * players, ends the match at its time limit, starts any encounter that became possible, writes a finished
    * match's result, and schedules the next alarm.
    */
   async alarm() {
     this.alarms.reset();
     const now = Date.now();
+    this.dropSilentSockets(now);
     const dueBattles = this.db
       .select()
       .from(battles)

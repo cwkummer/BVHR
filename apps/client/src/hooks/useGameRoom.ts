@@ -43,8 +43,9 @@ export type EntityPos = {
 const BASE_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 15_000;
 const MAX_CONSECUTIVE_FAILURES_BEFORE_REMATCH = 3;
-const PING_INTERVAL_MS = 25_000;
-const PONG_TIMEOUT_MS = 10_000;
+// The room treats a socket silent for 15 s as disconnected (`SOCKET_SILENCE_MS`), so ping well inside that.
+const PING_INTERVAL_MS = 5_000;
+const PONG_TIMEOUT_MS = 5_000;
 
 /** Set when the player lost a duel: they are out, with no spectating. */
 export type Elimination = { place: number; playersTotal: number };
@@ -107,6 +108,7 @@ export function useGameRoom(
     let reconnectTimer: ReturnType<typeof setTimeout>;
     let pingTimer: ReturnType<typeof setInterval>;
     let pongTimeout: ReturnType<typeof setTimeout> | undefined;
+    let onVisible: (() => void) | null = null;
     let isUnmounted = false;
     let reconnectAttempt = 0;
     let openedOnce = false;
@@ -164,22 +166,37 @@ export function useGameRoom(
         setConnected(true);
         clearInterval(pingTimer);
         clearTimeout(pongTimeout);
+        pongTimeout = undefined;
 
-        // Periodically send "ping" and close stalled sockets if no "pong" arrives within PONG_TIMEOUT_MS.
-        pingTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send("ping");
-            clearTimeout(pongTimeout);
-            pongTimeout = setTimeout(() => {
-              if (ws.readyState === WebSocket.OPEN) ws.close();
-            }, PONG_TIMEOUT_MS);
-          }
-        }, PING_INTERVAL_MS);
+        // Periodically send "ping"; if no "pong" arrives within PONG_TIMEOUT_MS the connection is dead. A socket that
+        // died silently may never report its close, so give up on it here and reconnect without waiting for that.
+        const sendPing = () => {
+          if (ws.readyState !== WebSocket.OPEN || pongTimeout !== undefined) return;
+          ws.send("ping");
+          pongTimeout = setTimeout(() => {
+            pongTimeout = undefined;
+            if (wsRef.current !== ws) return;
+            ws.onopen = ws.onmessage = ws.onclose = null;
+            try {
+              ws.close();
+            } catch {
+              // Already closed.
+            }
+            handleClosed(1006);
+          }, PONG_TIMEOUT_MS);
+        };
+        pingTimer = setInterval(sendPing, PING_INTERVAL_MS);
+        // Browsers slow timers in hidden tabs: ping the moment the tab is back so a quiet tab is not taken for dead.
+        onVisible = () => {
+          if (document.visibilityState === "visible") sendPing();
+        };
+        document.addEventListener("visibilitychange", onVisible);
       };
 
       ws.onmessage = (event) => {
         if (event.data === "pong") {
           clearTimeout(pongTimeout);
+          pongTimeout = undefined;
           return;
         }
         let msg: ServerMessage;
@@ -304,20 +321,24 @@ export function useGameRoom(
         }
       };
 
-      ws.onclose = (event) => {
+      /** Everything that follows a connection ending, whether the socket reported it or the heartbeat gave up on it. */
+      const handleClosed = (code: number) => {
         setConnected(false);
         setSynced(false);
         setSelfId(null);
         setBattle(null);
         clearInterval(pingTimer);
         clearTimeout(pongTimeout);
+        pongTimeout = undefined;
+        if (onVisible) document.removeEventListener("visibilitychange", onVisible);
+        onVisible = null;
         if (isUnmounted) return;
 
         // The server closed this socket because the player is out or the match is over: nothing to reconnect to.
-        if (event.code === CLOSE_ELIMINATED || event.code === CLOSE_MATCH_OVER) return;
+        if (code === CLOSE_ELIMINATED || code === CLOSE_MATCH_OVER) return;
 
         // Close code 4001 indicates the server closed this socket because a newer tab took over.
-        if (event.code === 4001) {
+        if (code === 4001) {
           setSuperseded(true);
           return;
         }
@@ -337,6 +358,7 @@ export function useGameRoom(
         reconnectAttempt += 1;
         reconnectTimer = setTimeout(() => void connect(), expDelay + jitter);
       };
+      ws.onclose = (event) => handleClosed(event.code);
     };
 
     void connect();
@@ -345,6 +367,7 @@ export function useGameRoom(
       clearTimeout(reconnectTimer);
       clearInterval(pingTimer);
       clearTimeout(pongTimeout);
+      if (onVisible) document.removeEventListener("visibilitychange", onVisible);
       wsRef.current?.close();
       positionsRef.current.clear();
       setRoster({});
