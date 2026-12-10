@@ -9,6 +9,8 @@
  *   LOAD_LEAD      batches allowed to be joining on top of LOAD_MATCHES running games (default 1), so that a game's
  *                  replacement has joined by the time it ends
  *   LOAD_GAMES_LOG a file that gets a line each second with the games running and the batches joining
+ *   LOAD_LEAVE     when players leave: "lose" (default, as soon as they are out) or "end" (all together after every
+ *                  match has finished)
  *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
  *                  ends, so LOAD_MATCHES stay running until the last ones finish
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
@@ -41,6 +43,7 @@ const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const LEAD = intEnv("LOAD_LEAD", 1, 0, 10);
 const GAMES_LOG = process.env.LOAD_GAMES_LOG ?? "";
+const LEAVE_WHEN_OUT = (process.env.LOAD_LEAVE ?? "lose") !== "end";
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing, so a whole match takes minutes at most. */
@@ -213,7 +216,7 @@ describe.skipIf(!enabled)(
           const buildings = buildingMapOfSize(c.all("SYNC_STATE")[0].match.buildingCount).count;
           await play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, Date.now());
           // A player who is out goes back to the lobby at once, as a real player does (the room lets them go).
-          await post(server, "/api/match/leave", c.userId);
+          if (LEAVE_WHEN_OUT) await post(server, "/api/match/leave", c.userId);
         };
         const launch = () => {
           while (launched < TOTAL && inFlight < MATCHES + LEAD) {
@@ -281,6 +284,9 @@ describe.skipIf(!enabled)(
           30_000,
           "every match to be recorded as finished",
         );
+
+        // Unless players leave as they lose, they all go back to the lobby now, as after a match.
+        if (!LEAVE_WHEN_OUT) await Promise.all(clients.map((c) => post(server, "/api/match/leave", c.userId)));
 
         // No socket was closed by anything but a duel loss, the end of the match, or the bot's own drop.
         const closes = clients.map((c) => c.closeCode).filter((code) => code !== null);
