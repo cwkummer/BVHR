@@ -426,6 +426,17 @@ export default function App() {
     [requestJoin],
   );
 
+  /** Saves a new name for the player. Rejects with the server's message (e.g. the name is taken). */
+  const renameSelf = useCallback(
+    async (username: string) => {
+      const res = await authedRequest((token) => createApiClient(token).api.username.$post({ json: { username } }));
+      if (!res.ok) throw new Error(await readApiError(res, "Could not change your name"));
+      const saved = (await res.json()) as { username: string };
+      setJoined((j) => (j?.status === "choose_stats" ? { ...j, username: saved.username } : j));
+    },
+    [authedRequest],
+  );
+
   /**
    * "Leave queue": takes the player out of the lobby, then asks `/api/join` where they belong, which is the build
    * choice (or their match, if one was made for them just before). Rejects with a readable message.
@@ -558,7 +569,9 @@ export default function App() {
 
   // Every game starts with choosing stats, which are used for that game only.
   if (joined?.status === "choose_stats") {
-    return <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} />;
+    return (
+      <StatChoiceScreen onChoose={chooseStats} onSignOut={signOut} username={joined.username} onRename={renameSelf} />
+    );
   }
 
   // The player's game is over: the match ended (from the socket, or found on join after a reload) ...

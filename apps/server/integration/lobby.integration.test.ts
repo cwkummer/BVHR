@@ -112,7 +112,7 @@ describe("the lobby", () => {
     await sleep(3_500); // let players left queued by the previous test expire, so they do not join this one
     const [p, q] = fresh(2);
     // Not queued and no stats: nothing happens except being asked to choose.
-    expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" });
+    expect((await post(server, "/api/join", p)).json).toMatchObject({ status: "choose_stats" });
     for (const bad of [
       {},
       { attack: 5, defense: 5, stamina: 3 },
@@ -124,7 +124,7 @@ describe("the lobby", () => {
       expect(res.status).toBe(400);
       expect(res.json.code).toBe("INVALID_STATS");
     }
-    expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" }); // still not queued
+    expect((await post(server, "/api/join", p)).json).toMatchObject({ status: "choose_stats" }); // still not queued
     // Choosing queues the player; later polls need no stats.
     expect((await post(server, "/api/join", p, { attack: 3, defense: 5, stamina: 4 })).json.status).toBe("lobby");
     expect((await post(server, "/api/join", p)).json.status).toBe("lobby");
@@ -141,7 +141,7 @@ describe("the lobby", () => {
     const left = await lobbyOf(p);
     expect(left.queued).toBe(1);
     expect(left.startsAt).toBeNull(); // too few players: the countdown is cancelled
-    expect((await post(server, "/api/join", q)).json).toEqual({ status: "choose_stats" }); // no longer queued
+    expect((await post(server, "/api/join", q)).json).toMatchObject({ status: "choose_stats" }); // no longer queued
 
     // Leaving when not queued is harmless.
     expect((await post(server, "/api/lobby/leave", q)).status).toBe(200);

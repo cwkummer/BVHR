@@ -72,7 +72,7 @@ describe("join input", () => {
     const res = await fetch(url("/api/join"), { method: "POST", headers: await authed(a), body: "{oops" });
     expect(res.status).toBe(400);
     // Still not queued: with no stats the player is asked to choose.
-    expect((await post(server, "/api/join", a)).json).toEqual({ status: "choose_stats" });
+    expect((await post(server, "/api/join", a)).json).toMatchObject({ status: "choose_stats" });
   });
 });
 
@@ -82,7 +82,7 @@ describe("assignments that point at nothing", () => {
   test("a player assigned to a match that does not exist is freed and asked to choose stats again", async () => {
     const [a] = fresh(1);
     server.db.run("UPDATE users SET match_id = ? WHERE id = ?", [dangling, a]);
-    expect((await post(server, "/api/join", a)).json).toEqual({ status: "choose_stats" });
+    expect((await post(server, "/api/join", a)).json).toMatchObject({ status: "choose_stats" });
     expect(server.db.query("SELECT match_id FROM users WHERE id = ?").get(a)).toEqual({ match_id: null });
   });
 

@@ -116,8 +116,24 @@ The room is the authoritative game server for one match. It is created by the lo
 | Lobby storage (per region) | queue, countdown, a match being started       | The players waiting in the lobby                                                                                            |
 | Room SQLite (per match)    | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
-New accounts are named after their Google name, or `Hero-<8 hex>` when Google gives none. A unique index on
-`lower(username)` enforces uniqueness, and a taken name retries with a fresh random suffix.
+### Player names
+
+A name is what every opponent sees, so it is kept to plain visible characters.
+
+- **Starting name.** A new account starts with its Google display name, cleaned up: characters a name may not contain
+  (emoji, symbols, invisible or text-reversing characters) are dropped and the name is cut to 20 characters. If nothing
+  usable is left, or Google gives no name, the account gets `Hero-<8 hex>`. The e-mail address is never used for a name.
+  If the name is taken, a random suffix is added (`<name>-<8 hex>`).
+- **Changing it.** Before each game, on the build-choice screen, the player sees "Playing as ..." and can change the
+  name (`POST /api/username`). It cannot be changed during a match, because a match shows the names it started with and
+  the results record them.
+- **Rules** (`shared/username.ts`, used by the server to enforce and by the client to give feedback): 3 to 20
+  characters after tidying (Unicode-normalised, outer spaces removed, runs of spaces made into one); letters of any
+  language, digits, combining marks, spaces and `_ - . '`; starting and ending with a letter or number.
+- **Unique ignoring case.** A unique index on `lower(username)` enforces it, so two players asking for the same name at
+  once cannot both get it. A name someone else has is refused (409 `USERNAME_TAKEN`) and the player keeps their own.
+- **Not checked.** Names are not filtered for offensive words, and similar-looking letters from different alphabets are
+  allowed, so a name can imitate another. Both would need a policy decision.
 
 ### Async Cloudflare calls
 
@@ -134,14 +150,15 @@ in `apps/server/src/cf-async.ts`, which return real `Promise`s so Biome's `noFlo
 
 ### HTTP API
 
-| Route                   | Auth            | Purpose                                                                                                                                                                                                                                                                                                                |
-| ----------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`       | none            | Liveness check                                                                                                                                                                                                                                                                                                         |
-| `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute).                                                                                                                                                                                                                                                                            |
-| `POST /api/join`        | session JWT     | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
-| `POST /api/lobby/leave` | session JWT     | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user.                                                                                                                                          |
-| `POST /api/match/leave` | session JWT     | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing)                                                                                                                                                                                                           |
-| `GET /ws/:matchId`      | ticket          | WebSocket upgrade, forwarded to the match's room (roster members only)                                                                                                                                                                                                                                                 |
+| Route                   | Auth            | Purpose                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`       | none            | Liveness check                                                                                                                                                                                                                                                                                                                                                |
+| `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute).                                                                                                                                                                                                                                                                                                                   |
+| `POST /api/join`        | session JWT     | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats` (with the player's current `username`). A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
+| `POST /api/username`    | session JWT     | Change the player's name: `{username}`. 400 `INVALID_USERNAME` with the reason if it breaks the rules, 409 `USERNAME_TAKEN` if someone else has it, 409 if the player is in a match. Rate limited per user.                                                                                                                                                   |
+| `POST /api/lobby/leave` | session JWT     | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user.                                                                                                                                                                                 |
+| `POST /api/match/leave` | session JWT     | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing)                                                                                                                                                                                                                                                  |
+| `GET /ws/:matchId`      | ticket          | WebSocket upgrade, forwarded to the match's room (roster members only)                                                                                                                                                                                                                                                                                        |
 
 The server exports its Hono `AppType`, and the client calls these routes through Hono's typed RPC client, so a
 breaking API change fails `bun run typecheck`. The WebSocket protocol is typed in `shared/protocol.ts`.
@@ -164,7 +181,7 @@ apps/
     src/game-room.ts         GameRoom Durable Object (one match; orchestrator)
     src/room/                room logic: movement, duel rounds, recovery, sockets, alarms
     src/auth.ts              Google ID token verification, session JWTs, WS tickets
-    src/user-provisioning.ts first-sign-in user creation and username allocation
+    src/user-provisioning.ts first-sign-in user creation, username allocation and renaming
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
     src/duel/                the duel rules engine: rules and random sources (numbers are in shared/duel-config.ts)
     src/__tests__/           unit tests
@@ -180,6 +197,7 @@ shared/
   shard-config.ts            regions and match ids
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
   duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
+  username.ts                the naming rules (server enforces, client gives feedback)
 .github/workflows/ci.yml     lint, typecheck, unit and Durable Object tests, build, Worker dry runs, integration tests
 ```
 
@@ -251,6 +269,9 @@ Integration tests need no network, secrets or Google account. They cover connect
 per-lobby stat choice, lobby and match flow and rate limits. See
 [`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
 file.
+
+Run the unit tests from the repository root: `bunfig.toml` there preloads a fake DOM before React loads, which the
+component tests need so that typing into a text field works. (The integration tests run from `apps/server`.)
 
 The Durable Object tests call the classes directly, so they reach states a client cannot: an alarm firing on a lobby
 that was never used, a match start that fails halfway and is retried, a room recovering after the runtime evicts it, a

@@ -1,0 +1,4 @@
+# Applies to `bun test` run from the repository root (the unit tests); the integration tests run from apps/server.
+[test]
+# Makes react-dom see a DOM when it is first loaded, so text-field changes work in the component tests.
+preload = ["./apps/client/src/__tests__/dom-preload.ts"]

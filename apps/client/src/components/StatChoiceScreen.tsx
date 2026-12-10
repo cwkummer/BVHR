@@ -4,6 +4,7 @@
  */
 import { useState } from "react";
 import { type CoreStats, DUEL_CONFIG, statArrays } from "shared/duel-config";
+import { NameEditor } from "./NameEditor";
 
 type Props = {
   /** Sends the choice; rejects with a readable error message. */
@@ -13,13 +14,17 @@ type Props = {
   onCancel?: () => void;
   /** The build the player has now, preselected when they change it. */
   current?: CoreStats | null;
+  /** The player's name, shown with a way to change it (given with `onRename`; left out when changing a queued build). */
+  username?: string;
+  /** Saves a new name; rejects with a readable message. */
+  onRename?: (username: string) => Promise<void>;
 };
 
 const builds = statArrays();
 const hp = (stamina: number) => DUEL_CONFIG.HP_BASE + DUEL_CONFIG.HP_PER_STAMINA * stamina;
 const dr = (stamina: number) => stamina / DUEL_CONFIG.DR_STAMINA_DIVISOR - DUEL_CONFIG.DR_OFFSET;
 
-export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Props) {
+export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current, username, onRename }: Props) {
   const currentIndex = current
     ? builds.findIndex(
         (b) => b.attack === current.attack && b.defense === current.defense && b.stamina === current.stamina,
@@ -56,6 +61,7 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Pro
         <p className="mt-1 text-sm text-slate-400">
           This build is for this game only; you choose again next time. Stamina sets your health and damage reduction.
         </p>
+        {username !== undefined && onRename && <NameEditor username={username} onRename={onRename} />}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Builds">
           {builds.map((b, i) => (
             // biome-ignore lint/a11y/useSemanticElements: a card-style radio built from a button inside a radiogroup is valid ARIA
