@@ -24,7 +24,7 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "typescript": "^5.7.2"
+    "typescript": "^7.0.2"
   },
   "_comment_overview": "Root Bun workspace manifest orchestrating development, testing, typechecking, database migrations, and Cloudflare deployment across apps/client, apps/server, and shared.",
   "_comment_scripts": {

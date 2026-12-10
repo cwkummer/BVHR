@@ -9,23 +9,23 @@
     "build": "tsgo -b && vite build"
   },
   "dependencies": {
-    "hono": "^4.7.0",
-    "pixi.js": "^8.8.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "hono": "^5.0.1",
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "shared": "workspace:*"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "happy-dom": "^21.0.4",
-    "tailwindcss": "^4.0.0",
-    "typescript": "^5.7.2",
-    "vite": "^6.1.0"
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   },
-  "_comment_overview": "Client workspace manifest for the BHVR Edge RPG React + PixiJS v8 + Tailwind CSS v4 frontend. Uses Vite 6 for bundling and dev proxying (/api and /ws) to the Cloudflare Worker backend.",
+  "_comment_overview": "Client workspace manifest for the BHVR Edge RPG React + PixiJS v8 + Tailwind CSS v4 frontend. Uses Vite for bundling and dev proxying (/api and /ws) to the Cloudflare Worker backend.",
   "_comment_scripts": {
     "dev": "Starts the Vite development server with HMR and backend proxy rules.",
     "typecheck": "Typechecks the client against the server's emitted AppType declarations.",
