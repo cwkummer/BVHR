@@ -8,7 +8,8 @@
  *   LOAD_MATCHES   matches played at the same time, 1 to 100 (default 1)
  *   LOAD_LEAD      batches allowed to be joining on top of LOAD_MATCHES running games (default 1), so that a game's
  *                  replacement has joined by the time it ends
- *   LOAD_GAMES_LOG a file that gets a line each second with the games running and the batches joining
+ *   LOAD_LOG       the file that gets a line each second with the games running, the batches joining and the Worker's CPU and
+ *                  memory (default load-logs/full-match-<date and time>.log, ignored by git; "off" for none)
  *   LOAD_LEAVE     when players leave: "lose" (default, as soon as they are out) or "end" (all together after every
  *                  match has finished)
  *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
@@ -25,14 +26,16 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { buildingMapOfSize } from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
 import { seededRandom } from "../../src/duel/random";
 import { GameClient, post, sleep, waitUntil } from "../support/client";
 import { startServer, type TestServer } from "../support/server";
+import { describeUsage, startUsageLog, type UsageLog } from "../support/usage-log";
 
+const SERVER_DIR = resolve(import.meta.dir, "../..");
 const enabled = process.env.LOAD_TEST === "1";
 const intEnv = (name: string, fallback: number, min: number, max: number) => {
   const n = Number(process.env[name]);
@@ -42,7 +45,6 @@ const PLAYERS = intEnv("LOAD_PLAYERS", 20, 2, 20);
 const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const LEAD = intEnv("LOAD_LEAD", 1, 0, 10);
-const GAMES_LOG = process.env.LOAD_GAMES_LOG ?? "";
 const LEAVE_WHEN_OUT = (process.env.LOAD_LEAVE ?? "lose") !== "end";
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
@@ -195,6 +197,7 @@ describe.skipIf(!enabled)(
         let launched = 0; // batches that have started joining
         let inFlight = 0; // launched batches whose game has not ended
         let finishedBots = 0;
+        let usageLog: UsageLog | null = null;
         let steadyFrom = 0; // when MATCHES games were first running at once
         const roomOver = new Set<string>();
         const sampled: number[] = []; // games running, once a second, while new batches were still being launched
@@ -244,15 +247,23 @@ describe.skipIf(!enabled)(
           const n = running();
           if (steadyFrom === 0 && n >= MATCHES) steadyFrom = Date.now();
           if (steadyFrom > 0 && launched < TOTAL) sampled.push(n);
-          // The games running and the batches still joining, once a second, for a monitor that reads the file.
-          if (GAMES_LOG) appendFileSync(GAMES_LOG, `${n} ${inFlight - n}\n`);
         }, 1_000);
-        if (GAMES_LOG) writeFileSync(GAMES_LOG, "");
+        usageLog = startUsageLog({
+          testName: "full-match",
+          serverDir: SERVER_DIR,
+          serverPid: server.pid,
+          columns: ["games", "joining"],
+          extra: () => {
+            const n = running();
+            return [n, inFlight - n];
+          },
+        });
         launch();
         await everyBotDone;
         clearInterval(watcher);
         clearInterval(sampler);
         clearInterval(lagTimer);
+        const usage = usageLog?.stop() ?? null;
         const playedMs = Date.now() - matchStart;
         expect([...rooms.values()].map((r) => r.length)).toEqual(Array(TOTAL).fill(PLAYERS));
 
@@ -335,6 +346,7 @@ describe.skipIf(!enabled)(
           `Load report: ${TOTAL} match(es), ${MATCHES} at a time, x ${PLAYERS} players, seed ${SEED}`,
           `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, max ${Math.max(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / Math.max(1, sampled.length)).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`,
           `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
+          describeUsage(usage),
           `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
           ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
           `  rounds resolved (per client): ${late.length}; lateness p50 ${percentile(late, 0.5)} ms, p95 ${percentile(late, 0.95)} ms, max ${late.at(-1)} ms`,

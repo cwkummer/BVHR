@@ -311,7 +311,7 @@ runs out of its one core and rounds resolve late (50 matches: about half a secon
 production, where each match has its own Durable Object. `test:load:lobby` has a crowd queue and poll like the
 real client (`LOAD_QUEUE`, `LOAD_ARRIVAL`) and checks that everyone is matched exactly once, that D1 agrees with what the
 players were told, that no request fails and that polls stay fast (`LOAD_MAX_P95_MS`; `LOAD_START_WAIT` sets how long a
-not-full queue waits). `test:load:crowd` is the same test with 1000 players arriving over 5 seconds. The match test also turns on `MATCH_STATS=1` (off by default, usable in any environment): each room then logs one
+not-full queue waits). `test:load:crowd` is the same test with 1000 players arriving over 5 seconds. Both tests also write a log with one line a second (the games running and joining, or the requests made, then the Worker's CPU as a percentage of one core and its memory, and the test process's own) to `apps/server/load-logs/<test>-<date and time>.log`, which git ignores; `LOAD_LOG=<path>` chooses another file and `LOAD_LOG=off` turns it off (it reads `/proc`, so Linux only), and the report ends with the averages and peaks. The match test also turns on `MATCH_STATS=1` (off by default, usable in any environment): each room then logs one
 `[match-stats]` line as it ends (messages sent and received, Durable Object storage rows read and written, trips, duels and
 rounds) and every D1 statement logs a `[d1] read` or `[d1] write` line, and the report shows the per-game averages. In a
 50-match run on one machine a 20-player game averaged about 2,900 messages sent to players, 370 received, 6,000 Durable

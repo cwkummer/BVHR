@@ -12,16 +12,21 @@
  *   LOAD_START_WAIT  seconds the lobby waits before starting a match that is not full (default 3); with fewer than 20
  *                  players queued this is how long they all wait and poll
  *   LOAD_MAX_P95_MS  the 95th-percentile request time the test accepts (default 2000)
+ *   LOAD_LOG       the file that gets a line each second with the polls made and the Worker's CPU and memory (default
+ *                  load-logs/lobby-<date and time>.log, ignored by git; "off" for none)
  *
  * It checks that nobody is lost or put in two matches, that no request fails or is rate-limited, that D1 agrees with
  * what the players were told and that requests stay fast, then prints a report. Local numbers only compare one change
  * with another: they say little about Cloudflare's real latency.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { seededRandom } from "../../src/duel/random";
 import { DEFAULT_STATS, sleep } from "../support/client";
 import { startServer, type TestServer } from "../support/server";
+import { describeUsage, startUsageLog } from "../support/usage-log";
 
+const SERVER_DIR = resolve(import.meta.dir, "../..");
 const enabled = process.env.LOAD_TEST === "1";
 const intEnv = (name: string, fallback: number, min: number, max: number) => {
   const n = Number(process.env[name]);
@@ -93,6 +98,13 @@ describe.skipIf(!enabled)(`load: ${QUEUE} players queueing over ${ARRIVAL_S} s`,
         }
       };
 
+      const usageLog = startUsageLog({
+        testName: "lobby",
+        serverDir: SERVER_DIR,
+        serverPid: server.pid,
+        columns: ["requests", "failed"],
+        extra: () => [samples.length, samples.filter((s) => s.status !== 200).length],
+      });
       const t0 = Date.now();
       let done = false;
       const bot = async (userId: string, arrivesAfterMs: number): Promise<Outcome> => {
@@ -116,6 +128,7 @@ describe.skipIf(!enabled)(`load: ${QUEUE} players queueing over ${ARRIVAL_S} s`,
         users.map((u) => bot(u.id, ARRIVAL_S === 0 ? 0 : Math.floor(rng.nextInt(ARRIVAL_S * 1000)))),
       );
       done = true;
+      const usage = usageLog.stop();
       const totalMs = Date.now() - t0;
 
       // A single player left over (the remainder is 1) can never start a match: that is the only acceptable loss.
@@ -152,6 +165,7 @@ describe.skipIf(!enabled)(`load: ${QUEUE} players queueing over ${ARRIVAL_S} s`,
           "",
           `Lobby load report: ${QUEUE} players over ${ARRIVAL_S} s, seed ${SEED}`,
           `  total time:                  ${(totalMs / 1000).toFixed(1)} s`,
+          describeUsage(usage),
           `  requests:                    ${samples.length} (${(samples.length / (totalMs / 1000)).toFixed(0)} per second), ${bad.length} failed`,
           `  request time:                p50 ${percentile(times, 0.5).toFixed(0)} ms, p95 ${percentile(times, 0.95).toFixed(0)} ms, p99 ${percentile(times, 0.99).toFixed(0)} ms, max ${(times.at(-1) ?? 0).toFixed(0)} ms`,
           `  time to be matched:          p50 ${percentile(waits, 0.5)} ms, p95 ${percentile(waits, 0.95)} ms, max ${waits.at(-1)} ms`,

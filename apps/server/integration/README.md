@@ -30,6 +30,7 @@ These also run in CI (`.github/workflows/ci.yml`) on every push, in parallel wit
 | `api-and-protocol` | bad input to the HTTP API and the WebSocket (sign-in and join bodies, unknown users, junk frames, floods), what a connected player can send (travel only from a building, not mid-duel or mid-trip), dangling match assignments                  |
 | `forfeit`          | a player who never connects, a silent connection, or drops and stays away, is eliminated and the match ends; a player who returns in time is not (limits shortened to 4 s and 6 s)                                                               |
 | `rate-limit`       | sign-in, join and leave-match limits: 429 with `Retry-After`, per-client and per-user buckets                                                                                                                                                    |
+| `usage-log`        | the load tests' CPU and memory log (`support/usage-log.ts`): reading `/proc`, a process and its children, `LOAD_LOG`, one line a second                                                                                                          |
 
 The three `battle-*` files share their setup in `support/battle-suite.ts`.
 

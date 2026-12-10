@@ -5,3 +5,4 @@ dist/
 .tsbuild/
 *.tsbuildinfo
 .env.local
+apps/server/load-logs/

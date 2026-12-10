@@ -36,6 +36,8 @@ export type TestServer = {
   wsTicket(userId: string, roomId: string): Promise<string>;
   /** Direct access to the Worker's local D1 database (for assertions and for changing a user's gear). */
   db: Database;
+  /** The `wrangler dev` process (the Worker itself runs in a `workerd` process it started). */
+  pid: number;
   /** Recent Worker log output, for diagnosing a failing test. */
   logs(): string;
   stop(): Promise<void>;
@@ -146,6 +148,7 @@ export async function startServer(
     token: (userId) => mintSessionToken(SECRET, userId, userId),
     wsTicket: (userId, roomId) => mintWsTicket(SECRET, userId, roomId, Date.now()),
     db,
+    pid: proc.pid,
     logs: () => output.join(""),
     async stop() {
       db.close();

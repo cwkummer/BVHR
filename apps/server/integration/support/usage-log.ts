@@ -1,0 +1,180 @@
+/**
+ * Once a second, writes one line to a file with the CPU and memory the Worker (and the test process) use, next
+ * to numbers the load test supplies (such as the games running). It reads `/proc`, so it only works on Linux; elsewhere
+ * it does nothing.
+ *
+ * Every load test writes this file by default, to `apps/server/load-logs/<test>-<date and time>.log` (ignored by git).
+ * `LOAD_LOG=<path>` picks another file and `LOAD_LOG=off` turns it off. CPU is a percentage of one core, so 100 is one busy
+ * core and a Worker that uses two cores shows 200.
+ */
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+const PAGE_BYTES = 4096;
+const CLOCK_TICKS_PER_SECOND = 100; // USER_HZ, 100 on every Linux the tests run on
+
+export type ProcessReading = { pid: number; parent: number; name: string; cpuSeconds: number; megabytes: number };
+
+/** Reads one `/proc/<pid>/stat` line: the name sits in brackets and may itself hold spaces and brackets. */
+export function parseStat(line: string): ProcessReading | null {
+  const open = line.indexOf("(");
+  const close = line.lastIndexOf(")");
+  if (open < 0 || close < open) return null;
+  const fields = line
+    .slice(close + 2)
+    .trim()
+    .split(/\s+/);
+  const parent = Number(fields[1]);
+  const userTicks = Number(fields[11]);
+  const systemTicks = Number(fields[12]);
+  const residentPages = Number(fields[21]);
+  if ([parent, userTicks, systemTicks, residentPages].some((n) => !Number.isFinite(n))) return null;
+  return {
+    pid: Number(line.slice(0, open).trim()),
+    parent,
+    name: line.slice(open + 1, close),
+    cpuSeconds: (userTicks + systemTicks) / CLOCK_TICKS_PER_SECOND,
+    megabytes: (residentPages * PAGE_BYTES) / 1_048_576,
+  };
+}
+
+/** Every running process, or an empty list where `/proc` does not exist. */
+function readAll(): ProcessReading[] {
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc").filter((e) => /^\d+$/.test(e));
+  } catch {
+    return [];
+  }
+  const out: ProcessReading[] = [];
+  for (const e of entries) {
+    try {
+      const r = parseStat(readFileSync(`/proc/${e}/stat`, "utf8"));
+      if (r) out.push(r);
+    } catch {
+      // The process ended while we looked.
+    }
+  }
+  return out;
+}
+
+/** `root` and everything it started. */
+export function descendants(all: ProcessReading[], root: number): ProcessReading[] {
+  const children = new Map<number, ProcessReading[]>();
+  for (const p of all) children.set(p.parent, [...(children.get(p.parent) ?? []), p]);
+  const out: ProcessReading[] = [];
+  const todo = all.filter((p) => p.pid === root);
+  while (todo.length > 0) {
+    const p = todo.pop() as ProcessReading;
+    out.push(p);
+    todo.push(...(children.get(p.pid) ?? []));
+  }
+  return out;
+}
+
+export type UsageSummary = {
+  seconds: number;
+  /** Percent of one core, over the whole run and at the busiest second. */
+  workerCpuAverage: number;
+  workerCpuMax: number;
+  workerMegabytesStart: number;
+  workerMegabytesPeak: number;
+  testCpuAverage: number;
+  file: string;
+};
+
+export type UsageLog = { stop(): UsageSummary | null };
+
+const stamp = () =>
+  new Date()
+    .toISOString()
+    .replace(/\.\d+Z$/, "")
+    .replace(/[-:]/g, "")
+    .replace("T", "-");
+
+/** Where this run's log goes, or "" when it is switched off. */
+export function logPath(testName: string, serverDir: string, env: Record<string, string | undefined> = process.env) {
+  const chosen = env.LOAD_LOG;
+  if (chosen === "off") return "";
+  return chosen ? resolve(chosen) : join(serverDir, "load-logs", `${testName}-${stamp()}.log`);
+}
+
+/**
+ * Starts writing the log. `serverPid` is the `wrangler dev` process: the Worker's usage is everything it started that is
+ * called `workerd`. `columns` names the numbers `extra()` returns each second (they come first on every line).
+ */
+export function startUsageLog(options: {
+  testName: string;
+  serverDir: string;
+  serverPid: number;
+  /** The Worker's process name (default `workerd`). */
+  workerName?: string;
+  columns: string[];
+  extra: () => (number | string)[];
+}): UsageLog {
+  const file = logPath(options.testName, options.serverDir);
+  if (!file || readAll().length === 0) return { stop: () => null };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(
+    file,
+    `${["seconds", ...options.columns, "worker_cpu_pct", "worker_mb", "test_cpu_pct", "test_mb"].join(" ")}\n`,
+  );
+
+  const startedAt = Date.now();
+  let lastAt = startedAt;
+  let previous = new Map<number, number>();
+  const workerCpu: number[] = [];
+  const testCpu: number[] = [];
+  const workerMb: number[] = [];
+
+  const sample = () => {
+    const now = Date.now();
+    const all = readAll();
+    const workers = descendants(all, options.serverPid).filter((p) => p.name === (options.workerName ?? "workerd"));
+    const test = all.filter((p) => p.pid === process.pid);
+    const seconds = Math.max(0.001, (now - lastAt) / 1000);
+    const cpu = (group: ProcessReading[]) =>
+      group.reduce((sum, p) => sum + Math.max(0, p.cpuSeconds - (previous.get(p.pid) ?? p.cpuSeconds)), 0) /
+      seconds /
+      0.01;
+    const worker = Math.round(cpu(workers));
+    const own = Math.round(cpu(test));
+    const workerMemory = Math.round(workers.reduce((sum, p) => sum + p.megabytes, 0));
+    const testMemory = Math.round(test.reduce((sum, p) => sum + p.megabytes, 0));
+    if (workers.length > 0 && previous.size > 0) {
+      workerCpu.push(worker);
+      testCpu.push(own);
+      workerMb.push(workerMemory);
+    }
+    previous = new Map([...workers, ...test].map((p) => [p.pid, p.cpuSeconds]));
+    lastAt = now;
+    appendFileSync(
+      file,
+      `${[Math.round((now - startedAt) / 1000), ...options.extra(), worker, workerMemory, own, testMemory].join(" ")}\n`,
+    );
+  };
+
+  sample();
+  const timer = setInterval(sample, 1_000);
+  const mean = (values: number[]) => (values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length);
+  return {
+    stop() {
+      clearInterval(timer);
+      return {
+        seconds: Math.round((Date.now() - startedAt) / 1000),
+        workerCpuAverage: Math.round(mean(workerCpu)),
+        workerCpuMax: Math.max(0, ...workerCpu),
+        workerMegabytesStart: workerMb[0] ?? 0,
+        workerMegabytesPeak: Math.max(0, ...workerMb),
+        testCpuAverage: Math.round(mean(testCpu)),
+        file,
+      };
+    },
+  };
+}
+
+/** One line for the end-of-run report. */
+export function describeUsage(u: UsageSummary | null): string {
+  if (!u) return "  worker CPU and memory:       not measured (no /proc, or LOAD_LOG=off)";
+  return `  worker CPU and memory:       CPU ${u.workerCpuAverage}% on average, ${u.workerCpuMax}% at most (of one core); memory ${u.workerMegabytesStart} MB at the start, ${u.workerMegabytesPeak} MB at most; the test process used ${u.testCpuAverage}% CPU; log: ${u.file}`;
+}
