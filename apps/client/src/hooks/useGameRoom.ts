@@ -193,7 +193,7 @@ export function useGameRoom(
 
         switch (msg.type) {
           case "SYNC_STATE": {
-            // Estimate clock offset so duel playback lines up with the server's schedule.
+            // Estimate clock offset so the round timer lines up with the server's schedule.
             setClockOffsetMs(msg.serverNow - Date.now());
             setSelfId(msg.selfId);
             posMap.clear();

@@ -304,7 +304,8 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 - **Gameplay:** there are no rewards, and gear doesn't change yet (gear bonuses are stored, all 0). Any two players in a building
   battle automatically, without a consent step. Positions are not saved, so players respawn at (120, 120) on
   every join.
-- **Client tests:** the client has no automated tests yet.
+- **Client tests:** the client has a few unit tests (result wording, API errors); components and the room hook are
+  covered only by manual and Playwright smoke runs.
 - **Lobby polling:** players in the lobby poll `/api/join` every 3 seconds (the server forgets a player after about
   8 seconds of silence). A push channel would make starts snappier, but polling needs no extra connection.
 - **Stalled matches:** an idle roster member who never returns cannot be eliminated, so a match that nobody finishes

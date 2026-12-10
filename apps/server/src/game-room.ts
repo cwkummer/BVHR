@@ -1,13 +1,13 @@
 /**
  * Match Durable Object (`GameRoom`): one instance is one match. The lobby creates it for a fixed roster
- * (`initMatch`); it runs real-time movement, zone encounters, duels, elimination and the reward outbox on the
+ * (`initMatch`); it runs real-time movement, zone encounters, live round-by-round duels and elimination on the
  * Durable Object runtime (sockets, SQLite, alarms); and when the match is over and its result is safely in D1 it
  * wipes its own storage, so the room exists only for one game.
  * The logic that does not need the runtime lives in `./room/*` so it can be unit tested on its own:
  *   movement.ts, duels.ts, rate-limit.ts, snapshots.ts  - pure game rules
  *   encounters.ts                                       - who fights whom
  *   keyed-queue.ts                                      - per-battle serialization
- *   recovery.ts, reward-outbox.ts, duel-stats.ts        - SQLite / D1 persistence
+ *   recovery.ts                                         - SQLite persistence
  *   socket-hub.ts, alarm-schedule.ts                    - runtime wrappers
  *
  * Concurrency & durability guarantees:
@@ -15,11 +15,10 @@
  *    prunes orphaned rows, and arms the next alarm.
  *  - Movement runs on a 50ms on-demand loop while players hold non-zero WASD vectors and flushes
  *    dirty coordinates to DO SQLite at most once per second or when movement stops.
- *  - A duel is decided in full when it starts (`room/duels.ts`), stored with its round log, revealed to the
- *    two players on a timer and settled by the alarm at its end time; a per-battle queue makes sure it is
- *    settled exactly once.
- *  - Battle rewards are recorded in DO `pending_rewards` and idempotently credited to D1, retrying with
- *    exponential backoff via `alarm()` on failure (never dropped).
+ *  - A duel runs in rounds of `ROUND_MS`. Each player chooses Attack or Flee (`DUEL_ACTION`; no choice means
+ *    Attack); the alarm resolves the round at its deadline, stores it in the round log and starts the next one,
+ *    until someone is defeated or flees. A per-battle queue makes sure each round is resolved exactly once.
+ *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
@@ -283,7 +282,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /**
    * Sends the initial `SYNC_STATE` snapshot (including the active duel and its full round log if the
-   * player reconnects mid-duel, so their client can pick the playback up at the right round) to the newly
+   * player reconnects mid-duel, so their client can pick the duel up at the right round) to the newly
    * connected socket and broadcasts `PLAYER_JOINED` to other players on fresh joins.
    */
   private sendInitialSync(server: WebSocket, selfId: string, player: LivePlayer, isNewJoin: boolean): void {
@@ -363,7 +362,7 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Processes incoming client WebSocket frames (`WASD` movement vectors; duels take no input),
+   * Processes incoming client WebSocket frames (`WASD` movement vectors and `DUEL_ACTION` round choices),
    * enforcing per-player token-bucket rate limiting (allowing stop `{ dx: 0, dy: 0 }` inputs through).
    */
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
@@ -775,9 +774,9 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Once the match is over: credits any reward still queued, records the result in D1 (what a player sees if they
+   * Once the match is over: records the result in D1 (what a player sees if they
    * come back later) and then wipes this room's storage. Anything that fails is retried, so a D1 outage delays
-   * the wipe but never loses a reward or the result.
+   * the wipe but never loses the result.
    */
   private async finalizeMatch(now: number): Promise<void> {
     const match = this.getMatch();

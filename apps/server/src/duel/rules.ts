@@ -1,6 +1,6 @@
 /**
  * One-on-one duel rules: derived stats, attack resolution and combat rounds. Pure functions with no
- * storage or sockets, like `combat.ts` and `room/turns.ts`; all randomness comes from an injected
+ * storage or sockets, like `combat.ts`; all randomness comes from an injected
  * `RandomSource` and all numbers from `DuelConfig`.
  *
  * Hit points and damage are whole **half-points** (`hpHalf = HP × 2`), because damage reduction can be

@@ -5,7 +5,7 @@
  *  2. Session persistence in `sessionStorage` and background `/api/me` session verification.
  *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
  *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
- *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), duel playback (BattleModal) and the
+ *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), the duel screen (BattleModal) and the
  *     lobby, elimination and results screens.
  */
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
@@ -662,7 +662,7 @@ export default function App() {
         </ErrorBoundary>
       )}
 
-      {/* Duel playback shown whenever the player is in an active duel */}
+      {/* Duel screen shown whenever the player is in an active duel */}
       {battle && selfId && (
         <BattleModal
           myId={selfId}

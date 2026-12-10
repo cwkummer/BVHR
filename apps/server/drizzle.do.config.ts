@@ -1,5 +1,5 @@
 /**
- * Drizzle Kit configuration for Durable Object embedded SQLite storage (`players`, `battles`, `pending_rewards`).
+ * Drizzle Kit configuration for Durable Object embedded SQLite storage (`match_state`, `roster`, `players`, `battles`).
  * Used by `drizzle-kit generate` to produce migrations bundled into each `GameRoom` instance.
  */
 import { defineConfig } from "drizzle-kit";

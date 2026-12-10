@@ -55,7 +55,7 @@ export function recoverRoomState(
 /**
  * Ends a battle for the given participants in memory and in SQLite: clears the battle reference, grants
  * post-battle immunity and disarms them. Call inside the caller's `transactionSync` so it commits together
- * with the battle row deletion and any reward.
+ * with the battle row deletion.
  */
 export function resetParticipantsAfterBattle(
   db: DrizzleSqliteDODatabase,

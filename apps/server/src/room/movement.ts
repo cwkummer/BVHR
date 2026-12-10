@@ -41,9 +41,9 @@ export function anyPlayerMoving(players: Iterable<Pick<LivePlayer, "battleId" | 
 }
 
 /**
- * Advances every moving, non-battle, non-pending player by `dt` seconds, marking them dirty and
+ * Advances every moving, non-battle player by `dt` seconds, marking them dirty and
  * updating their zone. Entering a different zone arms the player for an encounter (only if it is a
- * building), records when they entered, and resets their start-failure notice. Mutates `players`;
+ * building), and records when they entered. Mutates `players`;
  * returns who moved.
  */
 export function advanceMovement(

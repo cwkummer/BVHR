@@ -22,7 +22,7 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/ws/*", "/api/*"]
   },
-  // Global D1 database binding for persistent user profiles and idempotent reward claim records.
+  // Global D1 database binding for user profiles and the record of each match and its result.
   "d1_databases": [
     {
       "binding": "DB",

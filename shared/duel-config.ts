@@ -38,9 +38,9 @@ export const DUEL_CONFIG = {
   ATTACK_ROLL_BONUS: 1,
   ARMOR_BONUS_THRESHOLD: 3,
   /**
-   * Pacing, not balance: how long each round is shown to the players, in milliseconds. A duel is resolved
-   * in full the moment it starts and then revealed one round at a time, so a duel of N rounds takes
-   * N × ROUND_MS before its result is final. Changing this does not change any win rate.
+   * Pacing, not balance: how long each round lasts, in milliseconds. Each player chooses Attack or Flee during
+   * the round (no choice means Attack) and the room resolves it when the time is up, so a duel of N rounds takes
+   * N × ROUND_MS. Changing this does not change any win rate.
    */
   ROUND_MS: 3_000,
   /**
