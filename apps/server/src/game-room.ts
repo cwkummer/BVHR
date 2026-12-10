@@ -114,7 +114,7 @@ export class GameRoom extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 
     ctx.blockConcurrencyWhile(async () => {
-      migrate(this.db, migrations);
+      await migrate(this.db, migrations);
       const now = Date.now();
       this.lastTickAt = now;
       this.lastPositionFlushAt = now;
