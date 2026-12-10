@@ -61,7 +61,7 @@ function run(cmd: string[]): void {
  */
 export async function startServer(
   users: SeedUser[],
-  options: { vars?: Record<string, string> } = {},
+  options: { vars?: Record<string, string>; keepAllLogs?: boolean } = {},
 ): Promise<TestServer> {
   const stateDir = mkdtempSync(join(tmpdir(), "bvhr-it-"));
   // wrangler refuses to start when the configured static-assets directory is missing, as on a fresh checkout
@@ -118,7 +118,7 @@ export async function startServer(
     const decoder = new TextDecoder();
     for await (const chunk of stream) {
       output.push(decoder.decode(chunk));
-      if (output.length > 400) output.splice(0, output.length - 400);
+      if (!options.keepAllLogs && output.length > 400) output.splice(0, output.length - 400);
     }
   };
   void drain(proc.stdout as ReadableStream<Uint8Array>);

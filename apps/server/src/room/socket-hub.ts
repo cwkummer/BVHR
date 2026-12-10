@@ -6,6 +6,9 @@ import type { ServerMessage } from "shared/protocol";
 import { lastHeardAt } from "./liveness";
 
 export class SocketHub {
+  /** Messages sent to sockets since the room started (for the diagnostics in `match-stats.ts`). */
+  sent = 0;
+
   constructor(private readonly ctx: DurableObjectState) {}
 
   /** Accepts `server` as a hibernatable socket tagged and attributed to `playerId`. */
@@ -90,6 +93,7 @@ export class SocketHub {
       if (ws !== exclude && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(msg);
+          this.sent++;
         } catch (err) {
           console.warn("Failed to broadcast WebSocket message:", err);
         }
@@ -105,6 +109,7 @@ export class SocketHub {
         if (ws.readyState !== WebSocket.OPEN) continue;
         try {
           ws.send(msg);
+          this.sent++;
         } catch (err) {
           console.warn(`Failed to send WebSocket message to ${playerId}:`, err);
         }

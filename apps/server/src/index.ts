@@ -31,6 +31,7 @@ import type { GameRoom } from "./game-room";
 import { clientIpKey, isWithinRateLimit, RATE_LIMIT_RETRY_AFTER_SEC, RATE_LIMITED_MESSAGE } from "./http-rate-limit";
 import type { Lobby } from "./lobby";
 import type { MatchConfigEnv } from "./match-config";
+import { d1DrizzleOptions, type StatsEnv } from "./match-stats";
 import { type PlayerDuelStats, parseChosenStats } from "./player-identity";
 import { locationHintFor, resolveContinent } from "./regions";
 import { d1UserStore, findOrCreateUser, type GoogleUser, renameUser, toPublicProfile } from "./user-provisioning";
@@ -38,21 +39,22 @@ import { d1UserStore, findOrCreateUser, type GoogleUser, renameUser, toPublicPro
 export { GameRoom } from "./game-room";
 export { Lobby } from "./lobby";
 
-export type Env = MatchConfigEnv & {
-  DB: D1Database;
-  /** One Durable Object per match (named by match id). */
-  GAME_ROOM: DurableObjectNamespace<GameRoom>;
-  /** One lobby per region (named by region code). */
-  LOBBY: DurableObjectNamespace<Lobby>;
-  JWT_SECRET: string;
-  GOOGLE_CLIENT_ID: string;
-  /** Limits sign-in attempts per client IP (see wrangler.jsonc). */
-  AUTH_LIMITER: RateLimit;
-  /** Limits joins, lobby polling and leaving a match per user (see wrangler.jsonc). */
-  TICKET_LIMITER: RateLimit;
-  /** Optional override of the duel round length in milliseconds (see `duelConfigFromEnv`); integration tests use it. */
-  DUEL_ROUND_MS?: string;
-};
+export type Env = MatchConfigEnv &
+  StatsEnv & {
+    DB: D1Database;
+    /** One Durable Object per match (named by match id). */
+    GAME_ROOM: DurableObjectNamespace<GameRoom>;
+    /** One lobby per region (named by region code). */
+    LOBBY: DurableObjectNamespace<Lobby>;
+    JWT_SECRET: string;
+    GOOGLE_CLIENT_ID: string;
+    /** Limits sign-in attempts per client IP (see wrangler.jsonc). */
+    AUTH_LIMITER: RateLimit;
+    /** Limits joins, lobby polling and leaving a match per user (see wrangler.jsonc). */
+    TICKET_LIMITER: RateLimit;
+    /** Optional override of the duel round length in milliseconds (see `duelConfigFromEnv`); integration tests use it. */
+    DUEL_ROUND_MS?: string;
+  };
 
 /** The room (Durable Object) for match `matchId`, placed near the match's region. */
 function getRoomStub(env: Env, matchId: string, continent: Parameters<typeof locationHintFor>[0]) {
@@ -133,7 +135,7 @@ const app = baseApp
       return c.json({ error: "Invalid or expired Google credential" }, 401);
     }
 
-    const profile = await findOrCreateUser(d1UserStore(drizzle(c.env.DB)), googleUser);
+    const profile = await findOrCreateUser(d1UserStore(drizzle(c.env.DB, d1DrizzleOptions(c.env))), googleUser);
     if (!profile) {
       return c.json({ error: "Unable to create user profile" }, 500);
     }
@@ -173,7 +175,7 @@ const app = baseApp
       if (queued && !queued.matched) return c.json({ status: "lobby" as const, lobby: queued }, 200);
     }
 
-    const d1 = drizzle(c.env.DB);
+    const d1 = drizzle(c.env.DB, d1DrizzleOptions(c.env));
     const [user] = await d1Query(
       d1
         .select({
@@ -261,7 +263,7 @@ const app = baseApp
     const checked = checkUsername(body?.username);
     if (!checked.ok) return c.json({ error: checked.error, code: "INVALID_USERNAME" as const }, 400);
 
-    const d1 = drizzle(c.env.DB);
+    const d1 = drizzle(c.env.DB, d1DrizzleOptions(c.env));
     const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
     if (!user) return c.json({ error: "Player not found" }, 404);
     if (user.matchId) return c.json({ error: "You can't change your name during a match." }, 409);
@@ -283,7 +285,7 @@ const app = baseApp
       return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
     }
 
-    const d1 = drizzle(c.env.DB);
+    const d1 = drizzle(c.env.DB, d1DrizzleOptions(c.env));
     const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
     if (!user) return c.json({ error: "Player not found" }, 404);
     if (user.matchId) return c.json({ error: "Your match has already started" }, 409);
@@ -302,7 +304,7 @@ const app = baseApp
       return c.json({ error: RATE_LIMITED_MESSAGE }, 429, { "Retry-After": RATE_LIMIT_RETRY_AFTER_SEC });
     }
 
-    const d1 = drizzle(c.env.DB);
+    const d1 = drizzle(c.env.DB, d1DrizzleOptions(c.env));
     const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
     if (!user) return c.json({ error: "Player not found" }, 404);
     if (!user.matchId) return c.json({ ok: true as const }, 200);

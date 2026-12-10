@@ -50,6 +50,7 @@ import { battles, type MatchStateRow, matchState, type RosterRow, roster } from 
 import { cryptoRandom, type RandomSource } from "./duel/random";
 import type { Env } from "./index";
 import { matchConfigFromEnv } from "./match-config";
+import { logD1, RoomStats, statsEnabled } from "./match-stats";
 import { parsePlayerIdHeader } from "./player-identity";
 import { AlarmScheduler, earliestTime } from "./room/alarm-schedule";
 import {
@@ -104,12 +105,14 @@ export class GameRoom extends DurableObject<Env> {
   private finalizeRetryAt: number | null = null;
   // Set once the room has wiped its storage after the match; it then refuses everything.
   private wiped = false;
+  // What this room has done, logged as the match ends when `MATCH_STATS=1` (see `match-stats.ts`).
+  private readonly stats = new RoomStats();
   // Where duel dice, initiative, starting buildings and flee destinations come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.db = drizzle(ctx.storage, { logger: false });
+    this.db = drizzle(statsEnabled(env) ? this.stats.wrap(ctx.storage) : ctx.storage, { logger: false });
     this.hub = new SocketHub(ctx);
     this.alarms = new AlarmScheduler(ctx.storage);
     // Respond automatically to lightweight "ping" frames without waking or running full message handlers.
@@ -436,6 +439,7 @@ export class GameRoom extends DurableObject<Env> {
     const playerId = SocketHub.playerIdOf(ws);
     if (!playerId) return;
     if (raw.length > MAX_MESSAGE_CHARS) return;
+    this.stats.wsReceived++;
     const entry = this.rosterRow(playerId);
     if (!entry || entry.place !== null) return;
 
@@ -480,6 +484,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /** Writes the start of a trip (call inside `transactionSync` when it must commit with other writes). */
   private startTripInTx(entry: RosterRow, to: number, durationMs: number, now: number): Trip {
+    this.stats.trips++;
     const arrivesAt = now + durationMs;
     this.db
       .update(roster)
@@ -561,6 +566,7 @@ export class GameRoom extends DurableObject<Env> {
    * `BATTLE_STARTED`. The alarm resolves each round at its deadline.
    */
   private startBattle(p1: Duelist, p2: Duelist, buildingId: number, now: number) {
+    this.stats.duels++;
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     const fighters = createDuelFighters(p1, p2, config);
     const battle = {
@@ -639,6 +645,7 @@ export class GameRoom extends DurableObject<Env> {
       config,
     );
     rounds.push(resolved.round);
+    this.stats.rounds++;
     const hpHalf = { [fighters[0].id]: resolved.hpHalf[0], [fighters[1].id]: resolved.hpHalf[1] };
 
     if (!resolved.over) {
@@ -821,14 +828,17 @@ export class GameRoom extends DurableObject<Env> {
     if (this.finalizeRetryAt !== null && now < this.finalizeRetryAt) return;
     this.finalizeRetryAt = null;
     try {
-      await d1Run(this.env.DB, {
-        sql: "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?",
-        params: [now, match.resultsJson, match.id],
-      });
+      const finishSql = "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?";
+      logD1(this.env, finishSql);
+      await d1Run(this.env.DB, { sql: finishSql, params: [now, match.resultsJson, match.id] });
     } catch (err) {
       console.error(`Match ${match.id} is over but could not be finalized yet; retrying:`, err);
       this.finalizeRetryAt = Date.now() + FINALIZE_RETRY_MS;
       return;
+    }
+    if (statsEnabled(this.env)) {
+      const summary = this.stats.summary(match.id, this.rosterCounts().total, this.hub.sent, Date.now());
+      console.log(`[match-stats] ${JSON.stringify(summary)}`);
     }
     this.wiped = true;
     this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");

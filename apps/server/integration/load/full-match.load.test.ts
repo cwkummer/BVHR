@@ -21,7 +21,7 @@ import { buildingMapOfSize } from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
 import { seededRandom } from "../../src/duel/random";
-import { GameClient, sleep, waitUntil } from "../support/client";
+import { GameClient, post, sleep, waitUntil } from "../support/client";
 import { startServer, type TestServer } from "../support/server";
 
 const enabled = process.env.LOAD_TEST === "1";
@@ -59,7 +59,9 @@ beforeAll(async () => {
       MATCH_MAX_PLAYERS: String(PLAYERS),
       MATCH_START_WAIT_SECONDS: "30",
       MATCH_MAX_MINUTES: "20",
+      MATCH_STATS: "1", // the room and the D1 calls log what they did (see src/match-stats.ts)
     },
+    keepAllLogs: true,
   });
 }, 180_000);
 afterAll(async () => {
@@ -219,6 +221,9 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
         "every match to be recorded as finished",
       );
 
+      // Every player goes back to the lobby, as a real player does after a match.
+      await Promise.all(clients.map((c) => post(server, "/api/match/leave", c.userId)));
+
       // No socket was closed by anything but a duel loss, the end of the match, or the bot's own drop.
       const closes = clients.map((c) => c.closeCode).filter((code) => code !== null);
       const unexpected = closes.filter((code) => ![1000, CLOSE_ELIMINATED, CLOSE_MATCH_OVER].includes(code as number));
@@ -236,6 +241,26 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
           return (Math.min(...times) - matchStart) / 1000;
         })
         .sort((a, b) => a - b);
+      // What the rooms and D1 counted themselves (MATCH_STATS=1), averaged over the matches.
+      const all = server.logs();
+      type RoomSummary = Record<
+        | "wsSent"
+        | "wsReceived"
+        | "storageStatements"
+        | "storageRowsRead"
+        | "storageRowsWritten"
+        | "trips"
+        | "duels"
+        | "rounds"
+        | "seconds",
+        number
+      >;
+      const summaries = [...all.matchAll(/\[match-stats\] (\{.*\})/g)].map((m) => JSON.parse(m[1]) as RoomSummary);
+      const avg = (key: keyof RoomSummary) =>
+        summaries.length === 0 ? 0 : Math.round(summaries.reduce((a, s) => a + s[key], 0) / summaries.length);
+      const d1Reads = (all.match(/\[d1\] read/g) ?? []).length;
+      const d1Writes = (all.match(/\[d1\] write/g) ?? []).length;
+      expect(summaries).toHaveLength(MATCHES);
       const perType = new Map<string, number>();
       for (const c of clients) for (const m of c.messages) perType.set(m.type, (perType.get(m.type) ?? 0) + 1);
       const totalMessages = [...perType.values()].reduce((a, b) => a + b, 0);
@@ -250,6 +275,11 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
         `  trip arrival reached the player: ${arrivals.length} trips; lateness p50 ${percentile(arrivals, 0.5)} ms, p95 ${percentile(arrivals, 0.95)} ms, max ${arrivals.at(-1)} ms`,
         `  length of a match:            p50 ${percentile(matchSeconds, 0.5).toFixed(0)} s, p95 ${percentile(matchSeconds, 0.95).toFixed(0)} s, max ${matchSeconds.at(-1)?.toFixed(0)} s`,
         `  test process timer lag:       p50 ${percentile(lags, 0.5).toFixed(0)} ms, p95 ${percentile(lags, 0.95).toFixed(0)} ms, max ${(lags.at(-1) ?? 0).toFixed(0)} ms (the bots' own load)`,
+        `  per game, counted by the rooms (${summaries.length} matches, averaged):`,
+        `    messages sent to players:     ${avg("wsSent")}   received from players (pings excluded): ${avg("wsReceived")}`,
+        `    storage statements:           ${avg("storageStatements")}   rows read: ${avg("storageRowsRead")}   rows written: ${avg("storageRowsWritten")}`,
+        `    trips ${avg("trips")}, duels ${avg("duels")}, rounds ${avg("rounds")}, ${avg("seconds")} s from creation to the end`,
+        `  per game, D1 statements:      ${(d1Reads / MATCHES).toFixed(1)} reads, ${(d1Writes / MATCHES).toFixed(1)} writes (joins, match start, the result, leaving)`,
         `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
         "",
       ];

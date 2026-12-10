@@ -17,6 +17,7 @@ import { type Continent, newMatchId } from "shared/shard-config";
 import { d1Batch, d1Run, storageDeleteAlarm, storageGet, storagePut, storageSetAlarm } from "./cf-async";
 import type { Env } from "./index";
 import { matchConfigFromEnv } from "./match-config";
+import { logD1 } from "./match-stats";
 import type { PlayerDuelStats } from "./player-identity";
 import { locationHintFor } from "./regions";
 
@@ -227,10 +228,9 @@ export class Lobby extends DurableObject<Env> {
    */
   private async refreshNames(pending: Pending): Promise<void> {
     const ids = pending.players.map((p) => p.id);
-    const { results } = await d1Run(this.env.DB, {
-      sql: `SELECT id, username FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`,
-      params: ids,
-    });
+    const namesSql = `SELECT id, username FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`;
+    logD1(this.env, namesSql);
+    const { results } = await d1Run(this.env.DB, { sql: namesSql, params: ids });
     const names = new Map((results as { id: string; username: string }[]).map((r) => [r.id, r.username]));
     for (const p of pending.players) p.username = names.get(p.id) ?? p.username;
   }
@@ -254,7 +254,7 @@ export class Lobby extends DurableObject<Env> {
         players: pending.players,
         maxMinutes: config.maxMinutes,
       });
-      await d1Batch(this.env.DB, [
+      const statements = [
         {
           sql: "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)",
           params: [pending.matchId, state.region, Date.now()],
@@ -263,7 +263,9 @@ export class Lobby extends DurableObject<Env> {
           sql: "UPDATE users SET match_id = ? WHERE id = ? AND match_id IS NULL",
           params: [pending.matchId, p.id],
         })),
-      ]);
+      ];
+      logD1(this.env, ...statements.map((s) => s.sql));
+      await d1Batch(this.env.DB, statements);
       state.pending = null;
       await this.save(state);
       return true;
