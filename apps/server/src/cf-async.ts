@@ -53,3 +53,13 @@ export function d1Run(db: D1Database, statement: D1Statement): Promise<D1Result>
 export function d1Batch(db: D1Database, statements: ReadonlyArray<D1Statement>): Promise<D1Result[]> {
   return db.batch(statements.map((s) => db.prepare(s.sql).bind(...s.params)));
 }
+
+/**
+ * Runs a Drizzle D1 query. Drizzle's D1 query builders are lazy thenables: nothing is sent until they are awaited, so
+ * a forgotten `await` would silently skip the query, and Biome cannot see them as promises. Wrapping the builder here
+ * gives it a real `Promise` type, so `noFloatingPromises` flags an unawaited call. The lint rule bans awaiting or
+ * leaving a bare builder anywhere else.
+ */
+export function d1Query<T>(query: PromiseLike<T>): Promise<T> {
+  return Promise.resolve(query);
+}

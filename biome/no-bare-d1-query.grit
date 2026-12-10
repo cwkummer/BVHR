@@ -1,0 +1,18 @@
+language js
+
+// Drizzle D1 query builders are lazy thenables. Awaiting one directly, or leaving one as a bare statement, is
+// banned: wrap it in d1Query() (cf-async.ts) so that Biome sees a real Promise and flags a missing await.
+or {
+  `await $q`,
+  `$q;`
+} where {
+  $q <: or {
+    `$_.where($...)`,
+    `$_.from($...)`,
+    `$_.values($...)`,
+    `$_.returning($...)`,
+    `$_.onConflictDoNothing($...)`,
+    `$_.onConflictDoUpdate($...)`
+  },
+  register_diagnostic(span=$q, message="Wrap Drizzle D1 queries in d1Query() from cf-async.ts, so a missing await is caught by noFloatingPromises.", severity="error")
+}

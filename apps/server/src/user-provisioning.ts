@@ -9,6 +9,7 @@
 
 import { eq } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { d1Query } from "./cf-async";
 import { type UserProfile, users } from "./db/d1-schema";
 
 /** Longest username (and the length Google names are truncated to). */
@@ -94,11 +95,11 @@ export async function findOrCreateUser(
 export function d1UserStore(db: DrizzleD1Database): UserStore {
   return {
     async findByGoogleSub(googleSub) {
-      const [row] = await db.select().from(users).where(eq(users.googleSub, googleSub));
+      const [row] = await d1Query(db.select().from(users).where(eq(users.googleSub, googleSub)));
       return row;
     },
     async insertIgnoringConflicts(user) {
-      await db.insert(users).values(user).onConflictDoNothing();
+      await d1Query(db.insert(users).values(user).onConflictDoNothing());
     },
   };
 }

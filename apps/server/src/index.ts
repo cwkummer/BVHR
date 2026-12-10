@@ -22,6 +22,7 @@ import {
   verifySessionToken,
   verifyWsTicket,
 } from "./auth";
+import { d1Query } from "./cf-async";
 import { requireGoogleClientId, requireJwtSecret } from "./config";
 import { matches, type UserProfile, users } from "./db/d1-schema";
 import type { GameRoom } from "./game-room";
@@ -100,7 +101,7 @@ const app = baseApp
       return c.json({ error: "Invalid or expired session token" }, 401);
     }
     const d1 = drizzle(c.env.DB);
-    const [profile] = await d1.select().from(users).where(eq(users.id, userId));
+    const [profile] = await d1Query(d1.select().from(users).where(eq(users.id, userId)));
     if (!profile) {
       return c.json({ error: "Player not found" }, 404);
     }
@@ -171,21 +172,23 @@ const app = baseApp
     }
 
     const d1 = drizzle(c.env.DB);
-    const [user] = await d1
-      .select({
-        username: users.username,
-        weaponBonus: users.weaponBonus,
-        armorBonus: users.armorBonus,
-        matchId: users.matchId,
-      })
-      .from(users)
-      .where(eq(users.id, userId));
+    const [user] = await d1Query(
+      d1
+        .select({
+          username: users.username,
+          weaponBonus: users.weaponBonus,
+          armorBonus: users.armorBonus,
+          matchId: users.matchId,
+        })
+        .from(users)
+        .where(eq(users.id, userId)),
+    );
     if (!user) return c.json({ error: "Player not found" }, 404);
 
     // Where an assigned player belongs: their match (with a ticket) or its results. Null when the assignment points
     // at a match that does not exist (it should never happen), in which case the player is freed.
     const respondForMatch = async (matchId: string) => {
-      const [match] = await d1.select().from(matches).where(eq(matches.id, matchId));
+      const [match] = await d1Query(d1.select().from(matches).where(eq(matches.id, matchId)));
       if (match?.status === "FINISHED" && match.resultsJson) {
         return c.json({ status: "results" as const, results: JSON.parse(match.resultsJson) as MatchResults }, 200);
       }
@@ -193,10 +196,12 @@ const app = baseApp
         const wsTicket = await mintWsTicket(secret, userId, match.id, Date.now());
         return c.json({ status: "match" as const, roomId: match.id, wsTicket }, 200);
       }
-      await d1
-        .update(users)
-        .set({ matchId: null })
-        .where(and(eq(users.id, userId), eq(users.matchId, matchId)));
+      await d1Query(
+        d1
+          .update(users)
+          .set({ matchId: null })
+          .where(and(eq(users.id, userId), eq(users.matchId, matchId))),
+      );
       return null;
     };
 
@@ -223,7 +228,7 @@ const app = baseApp
     // Not queued and no stats given: the player picks their stats for this game first, unless a match was made for
     // them while this request was in flight (the lobby removed them from the queue after we read their assignment above).
     if (!status) {
-      const [now] = await d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId));
+      const [now] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
       if (now?.matchId) {
         const response = await respondForMatch(now.matchId);
         if (response) return response;
@@ -243,7 +248,7 @@ const app = baseApp
     }
 
     const d1 = drizzle(c.env.DB);
-    const [user] = await d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId));
+    const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
     if (!user) return c.json({ error: "Player not found" }, 404);
     if (user.matchId) return c.json({ error: "Your match has already started" }, 409);
 
@@ -262,11 +267,11 @@ const app = baseApp
     }
 
     const d1 = drizzle(c.env.DB);
-    const [user] = await d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId));
+    const [user] = await d1Query(d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId)));
     if (!user) return c.json({ error: "Player not found" }, 404);
     if (!user.matchId) return c.json({ ok: true as const }, 200);
 
-    const [match] = await d1.select().from(matches).where(eq(matches.id, user.matchId));
+    const [match] = await d1Query(d1.select().from(matches).where(eq(matches.id, user.matchId)));
     const parsed = parseMatchId(user.matchId);
     let free = !match || match.status === "FINISHED";
     if (!free && parsed) {
@@ -279,10 +284,12 @@ const app = baseApp
     }
     if (!free) return c.json({ error: "You are still in the match" }, 409);
 
-    await d1
-      .update(users)
-      .set({ matchId: null })
-      .where(and(eq(users.id, userId), eq(users.matchId, user.matchId)));
+    await d1Query(
+      d1
+        .update(users)
+        .set({ matchId: null })
+        .where(and(eq(users.id, userId), eq(users.matchId, user.matchId))),
+    );
     return c.json({ ok: true as const }, 200);
   })
   // Upgrades an authenticated WebSocket request after validating the room-bound ticket and
