@@ -266,7 +266,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /**
    * Re-syncs an existing `LivePlayer` on reconnect (resetting movement/dirty state and refreshing
-   * D1 stats when outside combat) or inserts and registers a brand-new player row.
+   * the username from the roster when outside combat) or inserts and registers a brand-new player row.
    */
   private hydrateOrCreatePlayer(
     profile: PlayerIdentity,
@@ -280,7 +280,7 @@ export class GameRoom extends DurableObject<Env> {
       existing.dy = 0;
       existing.dirty = false;
 
-      // Sync the username from D1 when reconnecting outside of an active battle.
+      // Sync the username from the roster when reconnecting outside of an active battle.
       if (!existing.battleId) {
         existing.username = profile.username;
         this.db.update(players).set({ username: existing.username }).where(eq(players.id, existing.id)).run();
@@ -491,7 +491,7 @@ export class GameRoom extends DurableObject<Env> {
 
     const { anyoneMoving, moved } = advanceMovement(this.state.values(), dt, now);
 
-    // Not awaited: reading stats from D1 must not delay this tick's position broadcast.
+    // Synchronous: the roster is read from this room's own SQLite, so a due duel starts before the broadcast below.
     this.startDueEncounters(now);
 
     const flushNow = Date.now();

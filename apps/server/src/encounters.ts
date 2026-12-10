@@ -19,7 +19,7 @@ export type EncounterCandidate = {
 export type EncounterPair<T extends EncounterCandidate> = { zoneId: string; first: T; second: T };
 
 /**
- * Returns disjoint pairs to start battles for. Among armed players, the one who entered the zone most recently (the "challenger") takes the first turn.
+ * Returns disjoint pairs to start battles for. Among armed players, the one who entered the zone most recently (the "challenger") is returned as `first`.
  */
 export function pickEncounterPairs<T extends EncounterCandidate>(
   players: Iterable<T>,

@@ -62,7 +62,7 @@ describe("createApiClient", () => {
       return new Response("{}");
     }) as unknown as typeof fetch;
     try {
-      await client.api.me.$get();
+      await client.api.match.leave.$post();
     } finally {
       globalThis.fetch = realFetch;
     }

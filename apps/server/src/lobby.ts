@@ -39,15 +39,18 @@ export class Lobby extends DurableObject<Env> {
     return run;
   }
 
-  private async load(region: Continent): Promise<LobbyState> {
+  /** The saved lobby state, or null when this lobby has never been used. */
+  private async loadExisting(): Promise<LobbyState | null> {
     if (!this.loaded) {
-      this.loaded = (await storageGet<LobbyState>(this.ctx.storage, "state")) ?? {
-        region,
-        queue: [],
-        startsAt: null,
-        pending: null,
-      };
+      this.loaded = (await storageGet<LobbyState>(this.ctx.storage, "state")) ?? null;
     }
+    return this.loaded;
+  }
+
+  private async load(region: Continent): Promise<LobbyState> {
+    const existing = await this.loadExisting();
+    if (existing) return existing;
+    this.loaded = { region, queue: [], startsAt: null, pending: null };
     return this.loaded;
   }
 
@@ -98,8 +101,9 @@ export class Lobby extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.exclusive(async () => {
-      const state = await this.load("na");
-      await this.advance(state, Date.now());
+      // An alarm is only ever armed after a join, so there is state to advance; an unused lobby has nothing to do.
+      const state = await this.loadExisting();
+      if (state) await this.advance(state, Date.now());
     });
   }
 

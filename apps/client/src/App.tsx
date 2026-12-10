@@ -2,7 +2,7 @@
  * Top-level client application shell for BHVR Edge RPG.
  * Coordinates:
  *  1. Google Identity Services sign-in and exchange of Google ID tokens for minimal session tokens.
- *  2. Session persistence in `sessionStorage` and background `/api/me` session verification.
+ *  2. Session persistence in `sessionStorage`. An expired session is noticed by the first request that gets a 401.
  *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
  *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
  *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), the duel screen (BattleModal) and the
@@ -54,7 +54,7 @@ class RoomUnavailableError extends Error {
 
 /**
  * Minimal client-side session container. User identity and profile stats remain
- * server-authoritative and are retrieved via `/api/me` or WebSocket `SYNC_STATE`.
+ * server-authoritative and arrive over the WebSocket (`SYNC_STATE`).
  */
 type AuthSession = {
   token: string;
@@ -170,9 +170,10 @@ export default function App() {
       return null;
     }
   });
+  // The player's own id, needed for screens shown when no room is connected. It is read from the session token
+  // (no request, so it cannot fail), and is only used to find the player in the results, never to trust an identity.
+  const myUserId = auth ? sessionTokenSubject(auth.token) : null;
   const [joined, setJoined] = useState<JoinState | null>(null);
-  // The player's own id (from `/api/me`), needed for screens shown when no room is connected.
-  const [myUserId, setMyUserId] = useState<string | null>(null);
   const session = joined?.status === "match" ? joined : null;
   const [joinError, setJoinError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -376,30 +377,7 @@ export default function App() {
     [authedRequest],
   );
 
-  /**
-   * Validates the stored session token against `/api/me` on mount or token change (and learns the player's id).
-   * Only forces sign-out on explicit 401; transient errors keep the current session intact.
-   */
   const signedIn = auth !== null;
-  useEffect(() => {
-    if (!signedIn) return;
-    let cancelled = false;
-
-    authedRequest((token) => createApiClient(token).api.me.$get())
-      .then(async (res) => {
-        if (cancelled || !res.ok) return;
-        const data = await res.json();
-        if (cancelled) return;
-        setMyUserId(data.profile.id);
-      })
-      .catch(() => {
-        // Expiry is handled inside authedRequest; keep the session on any transient failure.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [signedIn, authedRequest]);
 
   // The build picker only belongs to the lobby: leave it behind once the player is anywhere else.
   useEffect(() => {

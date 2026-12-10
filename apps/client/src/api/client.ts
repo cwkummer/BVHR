@@ -11,7 +11,7 @@ export type { AppType };
 /**
  * Creates a Hono RPC client targeting the same origin ("/").
  * When `authToken` is provided, attaches a `Bearer` Authorization header to every request
- * so session-authenticated endpoints (/api/me, /api/join, /api/match/leave) can verify identity.
+ * so session-authenticated endpoints (/api/join, /api/lobby/leave, /api/match/leave) can verify identity.
  */
 export function createApiClient(authToken?: string) {
   return hc<AppType>("/", {

@@ -59,7 +59,6 @@ describe("requests from a signed-in user who does not exist", () => {
   test("every route that reads the player answers 404", async () => {
     // A valid session for a user id that was never created (e.g. an account removed after sign-in).
     const headers = await authed("ghost");
-    expect((await fetch(url("/api/me"), { headers })).status).toBe(404);
     for (const path of ["/api/join", "/api/lobby/leave", "/api/match/leave"]) {
       const res = await fetch(url(path), { method: "POST", headers });
       expect([path, res.status]).toEqual([path, 404]);

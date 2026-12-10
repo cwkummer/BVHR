@@ -44,21 +44,6 @@ describe("authentication", () => {
     }
   });
 
-  test("the profile endpoint returns game data but not the e-mail address or Google id", async () => {
-    const res = await fetch(`${server.baseUrl}/api/me`, {
-      headers: { Authorization: `Bearer ${await server.token("u00")}` },
-    });
-    expect(res.status).toBe(200);
-    const { profile } = (await res.json()) as { profile: Record<string, unknown> };
-    expect(profile).toMatchObject({
-      id: "u00",
-      username: "U00",
-      weaponBonus: 0,
-      armorBonus: 0,
-    });
-    expect(Object.keys(profile).sort()).toEqual(["armorBonus", "id", "username", "weaponBonus"]);
-  });
-
   test("there is no separate ticket route any more", async () => {
     const res = await post(server, "/api/ws-ticket", "u00", { roomId: "na-0123456789ab" });
     expect(res.status).not.toBe(200);

@@ -16,6 +16,7 @@ import {
   type GoogleUser,
   type NewUser,
   randomHexSuffix,
+  toPublicProfile,
   USERNAME_MAX_LENGTH,
   type UserStore,
 } from "../user-provisioning";
@@ -231,5 +232,22 @@ describe("users table definition", () => {
   test("usernames are unique ignoring case", () => {
     const [index] = getTableConfig(users).indexes;
     expect(index.config).toMatchObject({ name: "users_username_lower_unique", unique: true });
+  });
+});
+
+describe("toPublicProfile", () => {
+  test("keeps the game data and drops the e-mail address and Google id", () => {
+    const row = {
+      id: "u1",
+      googleSub: "sub-1",
+      email: "player@example.com",
+      username: "Hero",
+      weaponBonus: 2,
+      armorBonus: 1,
+      matchId: null,
+    };
+    const profile = toPublicProfile(row as never);
+    expect(profile).toEqual({ id: "u1", username: "Hero", weaponBonus: 2, armorBonus: 1 });
+    expect(Object.keys(profile).sort()).toEqual(["armorBonus", "id", "username", "weaponBonus"]);
   });
 });

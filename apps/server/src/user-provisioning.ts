@@ -103,3 +103,20 @@ export function d1UserStore(db: DrizzleD1Database): UserStore {
     },
   };
 }
+
+/** The part of a user row that is sent to the client. */
+export type PublicUserProfile = Pick<UserProfile, "id" | "username" | "weaponBonus" | "armorBonus">;
+
+/**
+ * Projects a D1 `UserProfile` row into `PublicUserProfile` for API responses. The e-mail address and Google
+ * account id are never sent to the client: it has no use for them, and keeping them server-side means a
+ * stolen session token cannot be used to read them back.
+ */
+export function toPublicProfile(profile: UserProfile): PublicUserProfile {
+  return {
+    id: profile.id,
+    username: profile.username,
+    weaponBonus: profile.weaponBonus,
+    armorBonus: profile.armorBonus,
+  };
+}

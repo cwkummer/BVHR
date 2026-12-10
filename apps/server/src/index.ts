@@ -1,7 +1,7 @@
 /**
  * Cloudflare Worker HTTP/WebSocket entry point built with Hono.
  * Responsibilities:
- *  - Health check (`/api/health`) and authenticated profile lookup (`/api/me`).
+ *  - Health check (`/api/health`).
  *  - Google OAuth sign-in (`/api/auth/google`) with unique username assignment (`Hero-xxxxxxxx` fallback).
  *  - One join route (`/api/join`) that puts a player where they belong: in their match (with a WebSocket ticket),
  *    on the results of a match that has ended, or in their region's lobby queue. "Back to lobby" is `/api/match/leave`.
@@ -24,14 +24,14 @@ import {
 } from "./auth";
 import { d1Query } from "./cf-async";
 import { requireGoogleClientId, requireJwtSecret } from "./config";
-import { matches, type UserProfile, users } from "./db/d1-schema";
+import { matches, users } from "./db/d1-schema";
 import type { GameRoom } from "./game-room";
 import { clientIpKey, isWithinRateLimit, RATE_LIMIT_RETRY_AFTER_SEC, RATE_LIMITED_MESSAGE } from "./http-rate-limit";
 import type { Lobby } from "./lobby";
 import type { MatchConfigEnv } from "./match-config";
 import { type PlayerDuelStats, parseChosenStats } from "./player-identity";
 import { locationHintFor, resolveContinent } from "./regions";
-import { d1UserStore, findOrCreateUser, type GoogleUser } from "./user-provisioning";
+import { d1UserStore, findOrCreateUser, type GoogleUser, toPublicProfile } from "./user-provisioning";
 
 export { GameRoom } from "./game-room";
 export { Lobby } from "./lobby";
@@ -57,22 +57,6 @@ function getRoomStub(env: Env, matchId: string, continent: Parameters<typeof loc
   return env.GAME_ROOM.get(env.GAME_ROOM.idFromName(matchId), { locationHint: locationHintFor(continent) });
 }
 
-type PublicUserProfile = Pick<UserProfile, "id" | "username" | "weaponBonus" | "armorBonus">;
-
-/**
- * Projects a D1 `UserProfile` row into `PublicUserProfile` for API responses. The e-mail address and Google
- * account id are never sent to the client: it has no use for them, and keeping them server-side means a
- * stolen session token cannot be used to read them back.
- */
-function toPublicProfile(profile: UserProfile): PublicUserProfile {
-  return {
-    id: profile.id,
-    username: profile.username,
-    weaponBonus: profile.weaponBonus,
-    armorBonus: profile.armorBonus,
-  };
-}
-
 /** Verifies the bearer token of a request; returns the user id, or null when it is missing, invalid or expired. */
 async function authenticate(c: Context<{ Bindings: Env }>): Promise<{ secret: string; userId: string } | null> {
   const secret = requireJwtSecret(c.env);
@@ -92,20 +76,6 @@ const app = baseApp
   // Lightweight liveness probe for health checks.
   .get("/api/health", (c) => {
     return c.json({ ok: true, service: "bhvr-rpg-game" }, 200);
-  })
-  // Returns the authenticated caller's current D1 profile projection.
-  .get("/api/me", async (c) => {
-    const secret = requireJwtSecret(c.env);
-    const userId = await verifySessionToken(c.req.header("Authorization"), secret);
-    if (!userId) {
-      return c.json({ error: "Invalid or expired session token" }, 401);
-    }
-    const d1 = drizzle(c.env.DB);
-    const [profile] = await d1Query(d1.select().from(users).where(eq(users.id, userId)));
-    if (!profile) {
-      return c.json({ error: "Player not found" }, 404);
-    }
-    return c.json({ profile: toPublicProfile(profile) }, 200);
   })
   // Verifies a Google ID token, provisions a new user row with a unique username if needed,
   // and returns a scoped session JWT along with the user's public profile.
@@ -317,7 +287,7 @@ const app = baseApp
     const stub = getRoomStub(c.env, matchId, parsedRoom.continent);
     const headers = new Headers(c.req.raw.headers);
     // `set` replaces any client-supplied value, and only the verified user id is forwarded. The room reads
-    // everything else about the player from D1 itself (and 404s if the user no longer exists).
+    // everything else about the player (name, stats, position) from its own roster, and turns away anyone not on it.
     headers.set("X-Player-Id", userId);
 
     return stub.fetch(new Request(c.req.url, { headers }));
