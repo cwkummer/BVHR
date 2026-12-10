@@ -108,9 +108,9 @@ describe("a three player match", () => {
 
 describe("disconnecting during a duel", () => {
   test("a player who drops mid-duel is not removed until the duel is over, and is still in the match afterwards", async () => {
-    // The previous test left two players waiting in the lobby; let the lobby forget them (it does so after 8 s of
+    // The previous test left two players waiting in the lobby; let the lobby forget them (it does so after 3 s of
     // silence) so they are not matched into this test's game.
-    await sleep(8_500);
+    await sleep(3_500);
     const [a, b, c] = await joinTogether(["alice2", "bob2", "cara2"]);
     await a.walkInto("tavern");
     await b.walkInto("tavern");

@@ -19,8 +19,8 @@ import type { PlayerDuelStats } from "./player-identity";
 import { matchConfigFromEnv } from "./match-config";
 import { locationHintFor } from "./regions";
 
-/** A queued player who has not polled for this long has left. Clients poll every few seconds. */
-export const LOBBY_STALE_MS = 8_000;
+/** A queued player who has not polled for this long has left. Clients poll every second. */
+export const LOBBY_STALE_MS = 3_000;
 const START_RETRY_MS = 2_000;
 
 type QueueEntry = { userId: string; username: string; stats: PlayerDuelStats; seenAt: number };

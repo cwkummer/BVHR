@@ -93,7 +93,7 @@ describe("the lobby", () => {
   test("a player who stops polling drops out of the queue", async () => {
     const [gone, stayer, later] = fresh(3);
     await lobbyOf(gone); // queues once, then never comes back
-    await sleep(9_500); // longer than the lobby remembers a silent player
+    await sleep(3_500); // longer than the lobby remembers a silent player
     const status = await lobbyOf(stayer);
     expect(status.queued).toBe(1);
     expect(status.startsAt).toBeNull();
@@ -104,7 +104,7 @@ describe("the lobby", () => {
   }, 30_000);
 
   test("stats are chosen for each lobby join: no stats means choose first, bad stats are refused, a queued player may re-choose", async () => {
-    await sleep(9_000); // let players left queued by the previous test expire, so they do not join this one
+    await sleep(3_500); // let players left queued by the previous test expire, so they do not join this one
     const [p, q] = fresh(2);
     // Not queued and no stats: nothing happens except being asked to choose.
     expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" });

@@ -29,8 +29,8 @@ import {
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
 type JoinState = JoinSuccess & { receivedAt: number };
 
-/** How often a player waiting in the lobby asks again (the server forgets a silent player after about 8 s). */
-const LOBBY_POLL_MS = 3_000;
+/** How often a player waiting in the lobby asks again (the server forgets a silent player after 3 s). */
+const LOBBY_POLL_MS = 1_000;
 
 /**
  * Sentinel error thrown when an authenticated API call receives HTTP 401,
@@ -458,16 +458,13 @@ export default function App() {
     [requestJoin]
   );
 
-  // While waiting in the lobby, ask again every few seconds: that keeps the player in the queue and finds the match
-  // as soon as it has started. The countdown makes the last wait shorter so the game starts promptly.
+  // While waiting in the lobby, ask again every second: that keeps the player in the queue (the server drops a
+  // player it has not heard from for 3 s) and finds the match as soon as it has started.
   useEffect(() => {
     if (!signedIn || joined?.status !== "lobby") return;
-    const { startsAt, serverNow } = joined.lobby;
-    const untilStart = startsAt === null ? null : startsAt - serverNow - (Date.now() - joined.receivedAt);
-    const delay = untilStart !== null && untilStart < LOBBY_POLL_MS ? Math.max(1_000, untilStart + 400) : LOBBY_POLL_MS;
     const epoch = joinEpochRef.current;
     let cancelled = false;
-    const timer = setTimeout(() => runJoinRequest(epoch, () => cancelled), delay);
+    const timer = setTimeout(() => runJoinRequest(epoch, () => cancelled), LOBBY_POLL_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);

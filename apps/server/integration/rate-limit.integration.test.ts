@@ -1,6 +1,6 @@
 /**
  * HTTP rate limits against a real Worker with its rate limit bindings: sign-in per client IP (10 a minute),
- * and joins and leaving a match per user and route (30 a minute each).
+ * and joins and leaving a match per user and route (120 a minute each; the lobby is polled once a second).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { post } from "./support/client";
@@ -54,10 +54,10 @@ describe("rate limits", () => {
   });
 
   test("joins are limited per user, and one user's limit does not affect another's", async () => {
-    const statuses = await sendUntilRefused(30, async () => (await post(server, "/api/join", "a")).status);
+    const statuses = await sendUntilRefused(120, async () => (await post(server, "/api/join", "a")).status);
     const refusedAt = statuses.indexOf(429);
-    expect(refusedAt).toBeGreaterThanOrEqual(30);
-    expect(refusedAt).toBeLessThanOrEqual(60);
+    expect(refusedAt).toBeGreaterThanOrEqual(120);
+    expect(refusedAt).toBeLessThanOrEqual(240);
     expect(statuses.slice(0, refusedAt).every((s) => s === 200)).toBe(true);
 
     expect((await post(server, "/api/join", "b")).status).toBe(200);
@@ -68,10 +68,10 @@ describe("rate limits", () => {
     expect((await post(server, "/api/join", "a")).status).toBe(429);
     expect((await post(server, "/api/match/leave", "a")).status).toBe(200);
 
-    const statuses = await sendUntilRefused(30, async () => (await post(server, "/api/match/leave", "b")).status);
+    const statuses = await sendUntilRefused(120, async () => (await post(server, "/api/match/leave", "b")).status);
     const refusedAt = statuses.indexOf(429);
-    expect(refusedAt).toBeGreaterThanOrEqual(30);
-    expect(refusedAt).toBeLessThanOrEqual(60);
+    expect(refusedAt).toBeGreaterThanOrEqual(120);
+    expect(refusedAt).toBeLessThanOrEqual(240);
     expect(statuses.slice(0, refusedAt).every((s) => s === 200)).toBe(true);
   });
 });

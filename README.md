@@ -48,7 +48,7 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
 3. **Lobby.** Once `minPlayers` (2) are queued, a countdown of `startWaitSeconds` (15) starts; when it ends, or
    `maxPlayers` (20) are queued, the first `maxPlayers` queued players become a match. The lobby creates the match's
    room with that **fixed roster**, records the match in D1 and sets each player's `users.match_id`. A player
-   who stops polling for about 8 seconds leaves the queue. All of these numbers are configurable
+   who stops polling for 3 seconds leaves the queue (the client polls every second). All of these numbers are configurable
    (`apps/server/src/match-config.ts`, `MATCH_*` variables).
 4. **Sticky assignment.** A player stays assigned to their match until they leave its results or elimination
    screen, so every reload, reconnect or new tab leads back to the same match. A new ticket is just another
@@ -115,7 +115,7 @@ New accounts are named after their Google name, or `Hero-<8 hex>` when Google gi
 | `GET /api/health` | none | Liveness check |
 | `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute). |
 | `GET /api/me` | session JWT | The player's public profile |
-| `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (30 a minute). |
+| `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
 | `POST /api/match/leave` | session JWT | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing) |
 | `GET /ws/:matchId` | ticket | WebSocket upgrade, forwarded to the match's room (roster members only) |
 
@@ -306,8 +306,8 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   every join.
 - **Client tests:** the client has a few unit tests (result wording, API errors); components and the room hook are
   covered only by manual and Playwright smoke runs.
-- **Lobby polling:** players in the lobby poll `/api/join` every 3 seconds (the server forgets a player after about
-  8 seconds of silence). A push channel would make starts snappier, but polling needs no extra connection.
+- **Lobby polling:** players in the lobby poll `/api/join` every second (the server forgets a player after 3
+  seconds of silence). A push channel would make starts snappier, but polling needs no extra connection.
 - **Stalled matches:** an idle roster member who never returns cannot be eliminated, so a match that nobody finishes
   runs to its time limit (20 minutes) and the survivors share first place.
 - **One lobby per region:** a single lobby Durable Object serializes all queueing for a continent; that is plenty

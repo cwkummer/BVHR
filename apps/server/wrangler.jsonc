@@ -35,7 +35,7 @@
   // route; both fail open in code if the limiter errors. `period` may only be 10 or 60 seconds.
   "ratelimits": [
     { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "TICKET_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+    { "name": "TICKET_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
   ],
   // Durable Object namespaces: one GameRoom per match, and one Lobby per region (the queue players wait in).
   "durable_objects": {
@@ -76,7 +76,7 @@
       // Rate limit bindings are not inherited by environments; keep these in step with the top level.
       "ratelimits": [
         { "name": "AUTH_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
-        { "name": "TICKET_LIMITER", "namespace_id": "2002", "simple": { "limit": 30, "period": 60 } }
+        { "name": "TICKET_LIMITER", "namespace_id": "2002", "simple": { "limit": 120, "period": 60 } }
       ],
       "durable_objects": {
         "bindings": [

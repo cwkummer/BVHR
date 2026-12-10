@@ -68,7 +68,7 @@ export async function waitForMatch(
       throw new Error(`/api/join for ${userId}: ${res.status} ${JSON.stringify(res.json)}`);
     }
     if (Date.now() > deadline) throw new Error(`${userId} was not put into a match within ${timeoutMs}ms`);
-    // The real client polls every few seconds; `/api/join` allows 30 requests a minute per user.
+    // The real client polls every second; `/api/join` allows 120 requests a minute per user.
     await sleep(1_000);
   }
 }
