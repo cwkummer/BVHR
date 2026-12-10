@@ -21,6 +21,7 @@ These also run in CI (`.github/workflows/ci.yml`) on every push, in parallel wit
 | `match` | elimination and no spectating, the last player standing winning, results, "Back to lobby", the room wiping itself, a dropped player staying in a duel until it is over and on the roster afterwards |
 | `match-timeout` | a match nobody finishes ends at its time limit with the survivors sharing first place (takes about a minute) |
 | `battle` | zone encounters, the stats chosen for the game, live rounds (default Attack when nobody chooses, last choice counts, late choices ignored), fleeing (no attack that round, still hit, nobody eliminated, both may flee), no rewards, dropping out of and resuming a duel, rematch rules |
+| `forfeit` | a player who never connects, or drops and stays away, is eliminated and the match ends; a player who returns in time is not (limits shortened to 4 s and 6 s) |
 | `rate-limit` | sign-in, join and leave-match limits: 429 with `Retry-After`, per-client and per-user buckets |
 
 `support/client.ts` has a small scripted `GameClient` (queue and join a match, walk into a building, wait for a message) that new tests can reuse.

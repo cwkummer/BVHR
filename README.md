@@ -94,6 +94,10 @@ The room is the authoritative game server for one match. It is created by the lo
   outage delays this but never loses a result.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
   (`room/recovery.ts`). A duel's rounds, deadline and choices are stored, so it survives too.
+- **Forfeit.** A roster player who never connects forfeits 30 seconds after the match starts, and one who drops
+  forfeits after 60 seconds away (`MATCH_NO_SHOW_SECONDS`, `MATCH_ABSENT_SECONDS`). A forfeit is an elimination: the
+  player places last among those alive, and the match ends when one is left. A player in a duel is not forfeited
+  until the duel is over. Coming back before the limit cancels it.
 - **Connection checks.** The client pings every 5 seconds and reconnects if no `pong` comes back within 5 seconds.
   The room answers pings by itself and closes a socket that has been silent for 15 seconds, removing its player from
   the map unless they are in a duel (a dropped player in a duel keeps fighting with the default Attack).
@@ -311,7 +315,7 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   covered only by manual and Playwright smoke runs.
 - **Lobby polling:** players in the lobby poll `/api/join` every second (the server forgets a player after 3
   seconds of silence). A push channel would make starts snappier, but polling needs no extra connection.
-- **Stalled matches:** an idle roster member who never returns cannot be eliminated, so a match that nobody finishes
-  runs to its time limit (20 minutes) and the survivors share first place.
+- **Stalled matches:** a player who is connected but never goes near another player cannot be forced into a duel,
+  so a match like that runs to its time limit (20 minutes) and the survivors share first place.
 - **One lobby per region:** a single lobby Durable Object serializes all queueing for a continent; that is plenty
   for hundreds of players, but a very large region would need several lobbies.

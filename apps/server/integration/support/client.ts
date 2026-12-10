@@ -83,6 +83,7 @@ export class GameClient {
   closeCode: number | null = null;
   roomId = "";
   private ws!: WebSocket;
+  private pinger: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly server: TestServer,
@@ -144,11 +145,19 @@ export class GameClient {
     this.ws.onmessage = (e) => this.onMessage(e.data as string);
     this.ws.onclose = (e) => {
       this.closeCode = e.code;
+      if (this.pinger) clearInterval(this.pinger);
+      this.pinger = null;
     };
     await new Promise<void>((resolve, reject) => {
       this.ws.onopen = () => resolve();
       this.ws.onerror = () => reject(new Error(`WebSocket to ${roomId} failed for ${this.userId}`));
     });
+    // Like the real client, ping every 5 s: the room drops a socket that has been silent for 15 s.
+    const ws = this.ws;
+    if (this.pinger) clearInterval(this.pinger);
+    this.pinger = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+    }, 5_000);
     if (options.expectSync !== false) await this.waitFor("SYNC_STATE", undefined, 5_000, mark);
   }
 

@@ -42,6 +42,7 @@ import {
 } from "shared/protocol";
 import type { Env } from "./index";
 import { POST_BATTLE_IMMUNITY_MS } from "./combat";
+import { matchConfigFromEnv } from "./match-config";
 import { cryptoRandom, type RandomSource } from "./duel/random";
 import { pickEncounterPairs } from "./encounters";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
@@ -49,6 +50,7 @@ import { createDuelFighters, duelConfigFromEnv, resolveDuelRound, type Duelist }
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
+import { dueForfeits, nextForfeitDeadline, type ForfeitTimes } from "./room/forfeit";
 import { LIVENESS_CHECK_MS, isSilent } from "./room/liveness";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
@@ -110,6 +112,11 @@ export class GameRoom extends DurableObject<Env> {
       this.lastPositionFlushAt = now;
       this.alarms.reset();
       this.state = recoverRoomState(this.db, ctx.storage, this.hub.openPlayerIds(), now);
+      // After a restart, anyone on the roster without a connection starts their forfeit clock now.
+      const connected = this.hub.openPlayerIds();
+      for (const entry of this.db.select().from(roster).where(isNull(roster.place)).all()) {
+        if (!connected.has(entry.playerId)) this.markAbsent(entry.playerId, now);
+      }
       await this.syncNextAlarm();
     });
   }
@@ -146,7 +153,9 @@ export class GameRoom extends DurableObject<Env> {
             defense: p.defense,
             stamina: p.stamina,
             weaponBonus: p.weaponBonus,
-            armorBonus: p.armorBonus
+            armorBonus: p.armorBonus,
+            // Nobody has connected yet: the forfeit clock for a no-show starts with the match.
+            absentSince: now
           })
           .run();
       }
@@ -192,6 +201,7 @@ export class GameRoom extends DurableObject<Env> {
     const [client, server] = Object.values(new WebSocketPair());
     this.hub.accept(server, profile.id);
     this.hub.closeSuperseded(profile.id, server);
+    this.db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, profile.id)).run();
 
     const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile);
     this.sendInitialSync(server, profile.id, player, isNewJoin);
@@ -313,6 +323,7 @@ export class GameRoom extends DurableObject<Env> {
    * settled), notifying the room via `PLAYER_LEFT`. Always stops their movement.
    */
   private removeIfDisconnected(playerId: string): void {
+    this.markAbsent(playerId, Date.now());
     const p = this.state.get(playerId);
     if (!p) return;
     p.dx = 0;
@@ -321,6 +332,38 @@ export class GameRoom extends DurableObject<Env> {
       this.state.delete(playerId);
       this.db.delete(players).where(eq(players.id, playerId)).run();
       this.hub.broadcast({ type: "PLAYER_LEFT", playerId });
+    }
+  }
+
+  /** Starts the forfeit clock for a player with no connection (keeps the earlier time if it is already running). */
+  private markAbsent(playerId: string, now: number): void {
+    this.db
+      .update(roster)
+      .set({ absentSince: now })
+      .where(and(eq(roster.playerId, playerId), isNull(roster.absentSince), isNull(roster.place)))
+      .run();
+  }
+
+  private forfeitTimes(): ForfeitTimes {
+    const config = matchConfigFromEnv(this.env);
+    return { noShowMs: config.noShowSeconds * 1000, absentMs: config.absentSeconds * 1000 };
+  }
+
+  /**
+   * Eliminates players who have been away too long (see `room/forfeit.ts`), longest-away first, exactly as if
+   * they had lost a duel: they place last among those alive, and the match ends when one player is left.
+   */
+  private forfeitAbsentPlayers(now: number): void {
+    const times = this.forfeitTimes();
+    const inDuel = (id: string) => Boolean(this.state.get(id)?.battleId);
+    const due = dueForfeits(this.db.select().from(roster).all(), inDuel, now, times);
+    for (const id of due) {
+      if (this.getMatch()?.status !== "ACTIVE") return;
+      let elimination: ReturnType<GameRoom["eliminateInTx"]>;
+      this.ctx.storage.transactionSync(() => {
+        elimination = this.eliminateInTx(id, now);
+      });
+      this.announceElimination(id, elimination);
     }
   }
 
@@ -365,6 +408,8 @@ export class GameRoom extends DurableObject<Env> {
 
     if (playerId && !this.hub.hasOpenSocket(playerId, ws)) {
       this.removeIfDisconnected(playerId);
+      // The player's forfeit clock has started: make sure the alarm will be there when it runs out.
+      await this.syncNextAlarm();
     }
   }
 
@@ -845,6 +890,14 @@ export class GameRoom extends DurableObject<Env> {
         // A finished match waits only for its result to reach D1 before it wipes itself.
         finished ? (this.finalizeRetryAt ?? Date.now()) : undefined,
         finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now()),
+        // The next player due to forfeit for being away too long.
+        finished
+          ? undefined
+          : nextForfeitDeadline(
+              this.db.select().from(roster).all(),
+              (id) => Boolean(this.state.get(id)?.battleId),
+              this.forfeitTimes()
+            ),
         // While anyone is connected, look for sockets that have gone silent.
         finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS
       ])
@@ -870,6 +923,7 @@ export class GameRoom extends DurableObject<Env> {
       dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id)))
     );
 
+    this.forfeitAbsentPlayers(Date.now());
     this.finishIfTimeUp(Date.now());
     if (this.getMatch()?.status === "FINISHED") {
       await this.finalizeMatch(Date.now());

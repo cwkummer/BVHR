@@ -11,13 +11,19 @@ export type MatchConfig = {
   startWaitSeconds: number;
   /** Longest a match may run, in minutes; when it runs out the survivors share first place. */
   maxMinutes: number;
+  /** Seconds after the match starts that a player who has not connected forfeits. */
+  noShowSeconds: number;
+  /** Seconds a player who dropped may stay away before they forfeit. */
+  absentSeconds: number;
 };
 
 export const MATCH_CONFIG: MatchConfig = {
   maxPlayers: 20,
   minPlayers: 2,
   startWaitSeconds: 15,
-  maxMinutes: 20
+  maxMinutes: 20,
+  noShowSeconds: 30,
+  absentSeconds: 60
 };
 
 export type MatchConfigEnv = {
@@ -25,6 +31,8 @@ export type MatchConfigEnv = {
   MATCH_MIN_PLAYERS?: string;
   MATCH_START_WAIT_SECONDS?: string;
   MATCH_MAX_MINUTES?: string;
+  MATCH_NO_SHOW_SECONDS?: string;
+  MATCH_ABSENT_SECONDS?: string;
 };
 
 function intOr(raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -44,6 +52,8 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     maxPlayers,
     minPlayers,
     startWaitSeconds: intOr(env.MATCH_START_WAIT_SECONDS, base.startWaitSeconds, 0, 3600),
-    maxMinutes: intOr(env.MATCH_MAX_MINUTES, base.maxMinutes, 1, 24 * 60)
+    maxMinutes: intOr(env.MATCH_MAX_MINUTES, base.maxMinutes, 1, 24 * 60),
+    noShowSeconds: intOr(env.MATCH_NO_SHOW_SECONDS, base.noShowSeconds, 1, 3600),
+    absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600)
   };
 }

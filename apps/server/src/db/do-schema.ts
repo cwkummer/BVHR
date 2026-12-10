@@ -39,7 +39,12 @@ export const roster = sqliteTable("roster", {
   weaponBonus: integer("weapon_bonus").notNull().default(0),
   armorBonus: integer("armor_bonus").notNull().default(0),
   place: integer("place"),
-  eliminatedAt: integer("eliminated_at")
+  eliminatedAt: integer("eliminated_at"),
+  // When the player went away (epoch ms): from the start of the match until they first connect, and from the moment
+  // their last connection ends; null while they are connected. A player away too long forfeits (see `room/forfeit.ts`).
+  absentSince: integer("absent_since"),
+  // Whether the player has ever connected to this match (a no-show forfeits sooner than a player who dropped).
+  hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false)
 });
 
 export const players = sqliteTable("players", {

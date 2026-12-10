@@ -44,9 +44,17 @@ describe("matchConfigFromEnv", () => {
   test("applies valid overrides", () => {
     expect(
       matchConfigFromEnv({
-        MATCH_MAX_PLAYERS: "8", MATCH_MIN_PLAYERS: "3", MATCH_START_WAIT_SECONDS: "1", MATCH_MAX_MINUTES: "5"
+        MATCH_MAX_PLAYERS: "8", MATCH_MIN_PLAYERS: "3", MATCH_START_WAIT_SECONDS: "1", MATCH_MAX_MINUTES: "5",
+        MATCH_NO_SHOW_SECONDS: "10", MATCH_ABSENT_SECONDS: "20"
       })
-    ).toEqual({ maxPlayers: 8, minPlayers: 3, startWaitSeconds: 1, maxMinutes: 5 });
+    ).toEqual({
+      maxPlayers: 8,
+      minPlayers: 3,
+      startWaitSeconds: 1,
+      maxMinutes: 5,
+      noShowSeconds: 10,
+      absentSeconds: 20
+    });
   });
 
   test("ignores invalid values and never lets the minimum exceed the maximum or drop below 2", () => {
