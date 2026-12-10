@@ -140,6 +140,10 @@ export class GameRoom extends DurableObject<Env> {
   // building (once after the room starts, since it may have been stopped between an event and its duels).
   private readonly dirtyBuildings = new Set<number>();
   private checkAllBuildings = true;
+  // Whether a player who is alive may be away from the match. The forfeit and alarm code look for them, and when nobody can
+  // be away (everyone has connected and stayed) that question is not asked. It is true after a restart, when
+  // players are marked away, and while the last look found someone.
+  private mayHaveAbsent = true;
   // Where duel dice, initiative, starting buildings and flee destinations come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
@@ -216,6 +220,7 @@ export class GameRoom extends DurableObject<Env> {
           .run();
       });
     });
+    this.mayHaveAbsent = true; // every player starts away, until they connect
     await this.syncNextAlarm();
   }
 
@@ -308,8 +313,9 @@ export class GameRoom extends DurableObject<Env> {
     return toSelfState(entry, maxHpHalfFor(entry));
   }
 
-  private sendSelf(playerId: string): void {
-    const entry = this.rosterRow(playerId);
+  /** Tells a player about themselves, from `row` when the caller has just written it, else from the database. */
+  private sendSelf(playerId: string, row?: RosterRow): void {
+    const entry = row ?? this.rosterRow(playerId);
     if (entry && entry.place === null)
       this.hub.sendToPlayers([playerId], { type: "SELF_UPDATE", self: this.selfState(entry) });
   }
@@ -369,7 +375,16 @@ export class GameRoom extends DurableObject<Env> {
 
   /** Starts the forfeit clock for a player with no connection (keeps the earlier time if it is already running). */
   private markAbsent(playerId: string, now: number): void {
+    this.mayHaveAbsent = true;
     markAbsent(this.sql, playerId, now);
+  }
+
+  /** Alive players who are away from the match; no question is asked while none can be. */
+  private absentPlayers(): RosterRow[] {
+    if (!this.mayHaveAbsent) return [];
+    const rows = absentPlayers(this.sql);
+    this.mayHaveAbsent = rows.length > 0;
+    return rows;
   }
 
   private forfeitTimes(): ForfeitTimes {
@@ -388,7 +403,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private forfeitAbsentPlayers(now: number): void {
     const times = this.forfeitTimes();
-    const rows = absentPlayers(this.sql);
+    const rows = this.absentPlayers();
     const inDuel = this.duelistIds(rows);
     const due = dueForfeits(rows, (id) => inDuel.has(id), now, times);
     for (const id of due) {
@@ -511,7 +526,12 @@ export class GameRoom extends DurableObject<Env> {
     const stepMs = matchConfigFromEnv(this.env).travelStepMs;
     const trip = this.startTripInTx(entry, to, stepsBetween(map, entry.buildingId, to) * stepMs, now);
     this.hub.broadcast({ type: "TRIP_STARTED", trip });
-    this.sendSelf(entry.playerId);
+    this.sendSelf(entry.playerId, {
+      ...entry,
+      travelTo: trip.to,
+      departedAt: trip.departedAt,
+      arrivesAt: trip.arrivesAt,
+    });
     // A new trip adds one deadline, its arrival. While an alarm is already set for a time still to come, the alarm
     // only needs to be no later than that; the full recomputation happens when the alarm goes off.
     if (this.alarms.hasFutureAlarm()) await this.alarms.schedule(trip.arrivesAt);
@@ -541,7 +561,7 @@ export class GameRoom extends DurableObject<Env> {
     const due = dueArrivals(this.sql, now);
     for (const p of due) {
       completeArrival(this.sql, p.playerId, p.travelTo!, p.arrivesAt);
-      this.sendSelf(p.playerId);
+      this.sendSelf(p.playerId, { ...p, buildingId: p.travelTo!, travelTo: null, arrivedAt: p.arrivesAt });
       this.dirtyBuildings.add(p.travelTo!);
       this.startDueDuels(now);
     }
@@ -883,7 +903,7 @@ export class GameRoom extends DurableObject<Env> {
 
     const match = this.getMatch();
     const finished = match?.status === "FINISHED";
-    const rows = finished ? [] : absentPlayers(this.sql);
+    const rows = finished ? [] : this.absentPlayers();
     const inDuel = this.duelistIds(rows);
     await this.alarms.schedule(
       earliestTime([
