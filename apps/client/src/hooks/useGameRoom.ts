@@ -8,7 +8,8 @@
  *  - The end of the player's game: `eliminated` (they lost a duel) and `gameOver` (the match ended); the socket is
  *    closed by the server in both cases and is not reopened.
  *  - Session supersession handling (close code 4001) when another tab opens the same player session.
- *  - Server clock offset estimation (`clockOffsetMs`), synced `roster` state, active `battle` state,
+ *  - Server clock offset estimation (`clockOffsetMs`) and the connection's one-way delay (`latencyMs`, from the
+ *    ping round trip), synced `roster` state, active `battle` state,
  *    and mutable `positionsRef` read directly by `GameSceneController` each animation frame.
  */
 import { useEffect, useRef, useState, useCallback } from "react";
@@ -24,6 +25,7 @@ import {
   type MatchInfo,
   type MatchResults
 } from "shared/protocol";
+import { smoothRtt } from "shared/duel-playback";
 
 /**
  * Mutable client-side entity position record updated on `SYNC_STATE`, `SNAPSHOT`, and `PLAYER_JOINED`
@@ -78,6 +80,8 @@ export function useGameRoom(
   const [selfId, setSelfId] = useState<string | null>(null);
   const [superseded, setSuperseded] = useState(false);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  // Estimated one-way delay to the server (half the smoothed ping round trip), in ms; 0 until measured.
+  const [latencyMs, setLatencyMs] = useState(0);
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [roster, setRoster] = useState<Record<string, PlayerSnapshot>>({});
   const [battle, setBattle] = useState<BattleState | null>(null);
@@ -109,6 +113,8 @@ export function useGameRoom(
     let pingTimer: ReturnType<typeof setInterval>;
     let pongTimeout: ReturnType<typeof setTimeout> | undefined;
     let onVisible: (() => void) | null = null;
+    let pingSentAt: number | null = null;
+    let smoothedRtt: number | null = null;
     let isUnmounted = false;
     let reconnectAttempt = 0;
     let openedOnce = false;
@@ -172,6 +178,7 @@ export function useGameRoom(
         // died silently may never report its close, so give up on it here and reconnect without waiting for that.
         const sendPing = () => {
           if (ws.readyState !== WebSocket.OPEN || pongTimeout !== undefined) return;
+          pingSentAt = performance.now();
           ws.send("ping");
           pongTimeout = setTimeout(() => {
             pongTimeout = undefined;
@@ -186,6 +193,7 @@ export function useGameRoom(
           }, PONG_TIMEOUT_MS);
         };
         pingTimer = setInterval(sendPing, PING_INTERVAL_MS);
+        sendPing(); // measure the connection straight away, not only after the first interval
         // Browsers slow timers in hidden tabs: ping the moment the tab is back so a quiet tab is not taken for dead.
         onVisible = () => {
           if (document.visibilityState === "visible") sendPing();
@@ -197,6 +205,12 @@ export function useGameRoom(
         if (event.data === "pong") {
           clearTimeout(pongTimeout);
           pongTimeout = undefined;
+          if (pingSentAt !== null) {
+            smoothedRtt = smoothRtt(smoothedRtt, performance.now() - pingSentAt);
+            pingSentAt = null;
+            const oneWay = Math.round(smoothedRtt / 2);
+            setLatencyMs((prev) => (Math.abs(prev - oneWay) >= 5 ? oneWay : prev));
+          }
           return;
         }
         let msg: ServerMessage;
@@ -431,6 +445,7 @@ export function useGameRoom(
     selfId,
     superseded,
     clockOffsetMs,
+    latencyMs,
     positionsRef,
     roster,
     battle,

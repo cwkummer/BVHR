@@ -523,6 +523,7 @@ export default function App() {
     selfId,
     superseded,
     clockOffsetMs,
+    latencyMs,
     positionsRef,
     roster,
     battle,
@@ -711,6 +712,7 @@ export default function App() {
           myId={selfId}
           battle={battle}
           clockOffsetMs={clockOffsetMs}
+          latencyMs={latencyMs}
           onAction={sendDuelAction}
         />
       )}

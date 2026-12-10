@@ -75,10 +75,13 @@ The room is the authoritative game server for one match. It is created by the lo
   match roster, and applies to **that game only**; the next lobby asks again. Weapon and armor bonuses are gear on the
   account (all 0 for now).
 - **Duels.** Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
-  numbers in `shared/duel-config.ts`). A duel runs in **rounds of 3 seconds** (`ROUND_MS`; `DUEL_ROUND_MS`
+  numbers in `shared/duel-config.ts`). A duel runs in **rounds of 2.75 seconds** (`ROUND_MS`; `DUEL_ROUND_MS`
   overrides it). In each round both players choose **Attack** or **Flee**; the client shows a bar that empties over
-  the 3 seconds. A player who has not chosen when the time is up **attacks**. The room resolves the round at its
-  deadline:
+  the round. A choice made just before the bar empties needs time to reach the server, so the room accepts choices for
+  a further 0.25 seconds (`ACTION_GRACE_MS`) before it resolves the round: a round takes 3 seconds from one start to
+  the next. The client measures the connection (the ping round trip) and ends the bar early, and locks the buttons,
+  only for a connection slower than the grace covers (over 250 ms each way). A player who has not chosen when the
+  time is up **attacks**. The room resolves the round at its deadline:
   - an attacker strikes (the first attacker is a coin flip); a player who **flees makes no attack that round** and
     still takes the opponent's attack, if it comes before they flee;
   - a defeated player loses the duel and is eliminated; if nobody is defeated and someone chose Flee, **the duel

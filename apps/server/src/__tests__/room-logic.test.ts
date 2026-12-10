@@ -9,7 +9,7 @@ import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { KeyedSerialQueue } from "../room/keyed-queue";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
 import { toBattleState } from "../room/snapshots";
-import { createDuelFighters, duelConfigFromEnv, resolveDuelRound } from "../room/duels";
+import { createDuelFighters, duelConfigFromEnv, isActionOnTime, resolveDuelRound, roundResolveAt } from "../room/duels";
 import { DUEL_CONFIG } from "../duel/config";
 import { seededRandom } from "../duel/random";
 
@@ -151,9 +151,19 @@ describe("duels for the room", () => {
     expect(r.fledIds.sort()).toEqual(["a", "b"]);
   });
 
+  test("a choice counts until the grace period after the round's end, and the round is resolved then", () => {
+    const config = DUEL_CONFIG;
+    expect(DUEL_CONFIG.ROUND_MS + DUEL_CONFIG.ACTION_GRACE_MS).toBe(3000); // one round every 3 seconds
+    expect(roundResolveAt(10_000, config)).toBe(10_000 + config.ACTION_GRACE_MS);
+    expect(isActionOnTime(9_999, 10_000, config)).toBe(true);
+    expect(isActionOnTime(10_000, 10_000, config)).toBe(true); // just after the end, within the grace
+    expect(isActionOnTime(10_000 + config.ACTION_GRACE_MS - 1, 10_000, config)).toBe(true);
+    expect(isActionOnTime(10_000 + config.ACTION_GRACE_MS, 10_000, config)).toBe(false);
+  });
+
   test("round length can be changed with DUEL_ROUND_MS and bad values are ignored", () => {
     expect(duelConfigFromEnv("300").ROUND_MS).toBe(300);
-    expect(DUEL_CONFIG.ROUND_MS).toBe(3000);
+    expect(DUEL_CONFIG.ROUND_MS).toBe(2750);
     for (const bad of [undefined, "", "abc", "10", "100000", "1.5", "-300"]) {
       expect(duelConfigFromEnv(bad).ROUND_MS).toBe(DUEL_CONFIG.ROUND_MS);
     }

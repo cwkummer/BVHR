@@ -21,6 +21,16 @@ export function duelConfigFromEnv(raw: string | undefined, base: DuelConfig = DU
   return Number.isInteger(ms) && ms >= MIN_ROUND_MS && ms <= MAX_ROUND_MS ? { ...base, ROUND_MS: ms } : base;
 }
 
+/** When a round that ends (for the players) at `roundEndsAt` is resolved: after the grace for late choices. */
+export function roundResolveAt(roundEndsAt: number, config: Pick<DuelConfig, "ACTION_GRACE_MS">): number {
+  return roundEndsAt + config.ACTION_GRACE_MS;
+}
+
+/** Whether a choice arriving at `now` still counts for a round that ends at `roundEndsAt` (see `ACTION_GRACE_MS`). */
+export function isActionOnTime(now: number, roundEndsAt: number, config: Pick<DuelConfig, "ACTION_GRACE_MS">): boolean {
+  return now < roundResolveAt(roundEndsAt, config);
+}
+
 export type Duelist = { id: string; username: string; stats: DuelStats };
 
 /** The two fighters of a new duel as sent to the players (and stored), both at full health. */

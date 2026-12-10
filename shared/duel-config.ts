@@ -39,10 +39,16 @@ export const DUEL_CONFIG = {
   ARMOR_BONUS_THRESHOLD: 3,
   /**
    * Pacing, not balance: how long each round lasts, in milliseconds. Each player chooses Attack or Flee during
-   * the round (no choice means Attack) and the room resolves it when the time is up, so a duel of N rounds takes
-   * N × ROUND_MS. Changing this does not change any win rate.
+   * the round (no choice means Attack). Changing this does not change any win rate.
    */
-  ROUND_MS: 3_000,
+  ROUND_MS: 2_750,
+  /**
+   * Pacing, not balance: how long after a round's end the room still accepts choices made during it, in
+   * milliseconds. A choice made just before the timer runs out needs time to reach the server, so the room waits
+   * this long before resolving the round. A round therefore takes ROUND_MS + ACTION_GRACE_MS from one start to the
+   * next (3 seconds by default), and a duel of N rounds takes N times that.
+   */
+  ACTION_GRACE_MS: 250,
   /**
    * Not a balance value: a duel that runs this many rounds means the config can no longer deal damage, so
    * the engine throws instead of looping forever. Real duels average about 6 rounds at full gear, and the

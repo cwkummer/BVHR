@@ -46,7 +46,14 @@ import { matchConfigFromEnv } from "./match-config";
 import { cryptoRandom, type RandomSource } from "./duel/random";
 import { pickEncounterPairs } from "./encounters";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
-import { createDuelFighters, duelConfigFromEnv, resolveDuelRound, type Duelist } from "./room/duels";
+import {
+  createDuelFighters,
+  duelConfigFromEnv,
+  isActionOnTime,
+  resolveDuelRound,
+  roundResolveAt,
+  type Duelist
+} from "./room/duels";
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
@@ -636,7 +643,9 @@ export class GameRoom extends DurableObject<Env> {
     if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
     const battle = this.db.select().from(battles).where(eq(battles.id, p.battleId)).get();
     if (!battle || battle.status !== "ACTIVE") return;
-    if (msg.round !== battle.round || Date.now() >= battle.roundEndsAt) return;
+    // A choice made just before the timer ran out may arrive a moment after it: it still counts (see `ACTION_GRACE_MS`).
+    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    if (msg.round !== battle.round || !isActionOnTime(Date.now(), battle.roundEndsAt, config)) return;
     this.db
       .update(battles)
       .set(battle.player1Id === p.id ? { action1: msg.action } : { action2: msg.action })
@@ -652,7 +661,9 @@ export class GameRoom extends DurableObject<Env> {
   private async advanceDuelLocked(battleId: string) {
     const battle = this.db.select().from(battles).where(eq(battles.id, battleId)).get();
     const now = Date.now();
-    if (!battle || battle.status !== "ACTIVE" || battle.roundEndsAt > now) return;
+    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const resolveAt = battle ? roundResolveAt(battle.roundEndsAt, config) : 0;
+    if (!battle || battle.status !== "ACTIVE" || resolveAt > now) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
     const present = participantIds
@@ -676,7 +687,6 @@ export class GameRoom extends DurableObject<Env> {
       return;
     }
 
-    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     const fighters = JSON.parse(battle.fightersJson) as [DuelFighter, DuelFighter];
     const rounds = JSON.parse(battle.roundsJson) as DuelRound[];
     const chosen: Record<string, DuelAction> = {};
@@ -695,8 +705,8 @@ export class GameRoom extends DurableObject<Env> {
     const hpHalf = { [fighters[0].id]: resolved.hpHalf[0], [fighters[1].id]: resolved.hpHalf[1] };
 
     if (!resolved.over) {
-      // The next round starts as this one ends, or now if the alarm was late, and gets its full length.
-      const startedAt = Math.max(battle.roundEndsAt, now);
+      // The next round starts as this one is resolved, or now if the alarm was late, and gets its full length.
+      const startedAt = Math.max(resolveAt, now);
       const next = { round: battle.round + 1, startedAt, endsAt: startedAt + config.ROUND_MS };
       this.db
         .update(battles)
@@ -893,7 +903,8 @@ export class GameRoom extends DurableObject<Env> {
     const finished = match?.status === "FINISHED";
     await this.alarms.schedule(
       earliestTime([
-        battleRow?.nextEnd,
+        // A duel's round is resolved once its grace for late choices has passed.
+        battleRow?.nextEnd == null ? undefined : roundResolveAt(battleRow.nextEnd, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
         // A running match ends at its time limit, but not while a duel is still being played.
         match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
         // A finished match waits only for its result to reach D1 before it wipes itself.
@@ -925,7 +936,12 @@ export class GameRoom extends DurableObject<Env> {
     const dueBattles = this.db
       .select()
       .from(battles)
-      .where(and(eq(battles.status, "ACTIVE"), lte(battles.roundEndsAt, now)))
+      .where(
+        and(
+          eq(battles.status, "ACTIVE"),
+          lte(battles.roundEndsAt, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS)
+        )
+      )
       .all();
 
     await Promise.allSettled(

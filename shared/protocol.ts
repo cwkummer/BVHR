@@ -3,9 +3,10 @@
  * Overworld `PlayerSnapshot` broadcasts carry only identity and position; combat numbers are sent only to the
  * two players in a duel.
  *
- * A duel is played in rounds of `roundMs` (3 seconds). During a round each fighter picks `ATTACK` or `FLEE`
- * (`DUEL_ACTION`); a fighter who has not picked when the round ends attacks. The server resolves the round
- * at its end and sends `ROUND_RESOLVED`; the duel ends when someone is defeated or flees.
+ * A duel is played in rounds of `roundMs` (2.75 seconds). During a round each fighter picks `ATTACK` or `FLEE`
+ * (`DUEL_ACTION`); a fighter who has not picked when the round ends attacks. The server accepts choices for a
+ * further 0.25 seconds (the grace period for choices that arrive just late), then resolves the round and sends
+ * `ROUND_RESOLVED`; the duel ends when someone is defeated or flees.
  */
 
 /**

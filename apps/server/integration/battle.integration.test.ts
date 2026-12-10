@@ -17,7 +17,7 @@ const track = <T extends GameClient>(c: T): T => (clients.push(c), c);
 
 const ids = [
   ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].flatMap((n) => [`alice${n}`, `bob${n}`, `cara${n}`]),
-  "rema", "remb", "remc", "fleea", "fleeb"
+  "rema", "remb", "remc", "fleea", "fleeb", "gracea", "graceb"
 ];
 
 beforeAll(async () => {
@@ -165,6 +165,22 @@ describe("rounds", () => {
     a.send({ type: "DUEL_ACTION", battleId: started.battle.id, round: 1, action: "FLEE" });
     await a.waitFor("BATTLE_ENDED", undefined, 30_000);
     expect(a.all("ROUND_RESOLVED").every((m) => m.round.fledIds.length === 0)).toBe(true);
+  }, 60_000);
+});
+
+describe("the grace period", () => {
+  test("a choice that arrives just after the timer ran out still counts, until the grace period ends", async () => {
+    const { a, b } = await meetInTavern("gracea", "graceb");
+    const started = await a.waitFor("BATTLE_STARTED");
+    await b.waitFor("BATTLE_STARTED");
+    // 80 ms after the round's end (the grace period is 250 ms): late for the timer, but in time for the room.
+    await sleep(Math.max(0, started.battle.roundEndsAt - Date.now()) + 80);
+    a.send({ type: "DUEL_ACTION", battleId: started.battle.id, round: 1, action: "FLEE" });
+    const first = await a.waitFor("ROUND_RESOLVED");
+    expect(first.round.actions.gracea).toBe("FLEE");
+    // The next round starts when this one was resolved (after the grace period), not when the timer ran out.
+    const resolvedAfterEnd = first.serverNow - started.battle.roundEndsAt;
+    expect(resolvedAfterEnd).toBeGreaterThanOrEqual(240);
   }, 60_000);
 });
 

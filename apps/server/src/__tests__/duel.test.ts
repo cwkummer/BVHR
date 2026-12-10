@@ -3,7 +3,7 @@
  * half-point damage, the worked example from the spec, round order, the armor-threshold attack bonus and
  * gear clamping. Randomness is scripted or seeded, so every test is deterministic.
  */
-import { hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
+import { effectiveRoundEnd, hpAfterRounds, roundTimeLeft, smoothRtt } from "shared/duel-playback";
 import type { DuelFighter, DuelRound } from "shared/protocol";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -87,7 +87,8 @@ describe("duel config", () => {
       ARMOR_MAX: 5,
       ATTACK_ROLL_BONUS: 1,
       ARMOR_BONUS_THRESHOLD: 3,
-      ROUND_MS: 3000
+      ROUND_MS: 2750,
+      ACTION_GRACE_MS: 250
     });
   });
 
@@ -448,5 +449,22 @@ describe("duel playback helpers", () => {
     expect(roundTimeLeft(1000, 4000, 9000)).toBe(0);
     expect(roundTimeLeft(1000, 4000, 0)).toBe(1);
     expect(roundTimeLeft(1000, 1000, 1000)).toBe(0);
+  });
+
+  test("the countdown bar ends early only by the delay the grace period does not cover", () => {
+    // Up to a delay equal to the grace period a choice made as the bar empties still counts: no early end.
+    expect(effectiveRoundEnd(5000, 0, 250)).toBe(5000);
+    expect(effectiveRoundEnd(5000, 100, 250)).toBe(5000);
+    expect(effectiveRoundEnd(5000, 250, 250)).toBe(5000);
+    // A slower connection loses the part beyond it.
+    expect(effectiveRoundEnd(5000, 400, 250)).toBe(4850);
+    expect(effectiveRoundEnd(5000, 1000, 250)).toBe(4250);
+  });
+
+  test("the round-trip estimate starts at the first sample and then moves gradually", () => {
+    expect(smoothRtt(null, 80)).toBe(80);
+    expect(smoothRtt(80, 80)).toBeCloseTo(80);
+    expect(smoothRtt(100, 200)).toBeCloseTo(130); // 0.7 × 100 + 0.3 × 200
+    expect(smoothRtt(100, 0)).toBeLessThan(100);
   });
 });

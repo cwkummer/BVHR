@@ -2,36 +2,44 @@
  * Duel screen shown while the local player is in an active duel. Every round lasts a few seconds (the bar at
  * the top vanishes over the round): each player picks Attack or Flee, and a player who picks nothing attacks.
  * The room resolves the round when the time is up and sends the result, which is added to the log. The deadline
- * comes from the server's clock (`clockOffsetMs`), so a reconnect lands mid-round with the right time left.
+ * comes from the server's clock (`clockOffsetMs`, corrected by the connection's one-way delay `latencyMs`), so a
+ * reconnect lands mid-round with the right time left. The bar ends when a choice made at that moment would still
+ * reach the room in time, and the buttons lock then.
  */
 import { useEffect, useRef, useState } from "react";
 import type { BattleState, DuelAction, DuelAttack } from "shared/protocol";
-import { hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
+import { DUEL_CONFIG } from "shared/duel-config";
+import { effectiveRoundEnd, hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
 
 type Props = {
   myId: string;
   battle: BattleState;
   clockOffsetMs: number;
+  /** Estimated one-way delay to the server in ms. */
+  latencyMs: number;
   onAction: (action: DuelAction) => void;
 };
 
 const half = (n: number) => (n % 2 === 0 ? String(n / 2) : (n / 2).toFixed(1));
 
-export function BattleModal({ myId, battle, clockOffsetMs, onAction }: Props) {
+export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }: Props) {
   const { fighters, rounds, round, roundStartedAt, roundEndsAt } = battle;
-  const [left, setLeft] = useState(() => roundTimeLeft(roundStartedAt, roundEndsAt, Date.now() + clockOffsetMs));
+  // The bar runs to the last moment a choice can still count; the clock is the server's, as seen one trip late.
+  const barEnd = effectiveRoundEnd(roundEndsAt, latencyMs, DUEL_CONFIG.ACTION_GRACE_MS);
+  const timeLeft = () => roundTimeLeft(roundStartedAt, barEnd, Date.now() + clockOffsetMs + latencyMs);
+  const [left, setLeft] = useState(timeLeft);
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   // Redraw every frame so the bar drains smoothly.
   useEffect(() => {
     let frame = 0;
     const tick = () => {
-      setLeft(roundTimeLeft(roundStartedAt, roundEndsAt, Date.now() + clockOffsetMs));
+      setLeft(roundTimeLeft(roundStartedAt, barEnd, Date.now() + clockOffsetMs + latencyMs));
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [roundStartedAt, roundEndsAt, clockOffsetMs]);
+  }, [roundStartedAt, barEnd, clockOffsetMs, latencyMs]);
 
   const hp = hpAfterRounds(fighters, rounds);
   const nameOf = (id: string) => fighters.find((f) => f.id === id)?.username ?? "?";
@@ -39,7 +47,9 @@ export function BattleModal({ myId, battle, clockOffsetMs, onAction }: Props) {
     `${nameOf(a.attackerId)} attacks ${nameOf(a.defenderId)}: ${a.attackTotal} vs ${a.defenseTotal}` +
     (a.damageHalf > 0 ? `, ${half(a.damageHalf)} damage` : ", blocked");
   const choice: DuelAction = battle.myAction ?? "ATTACK";
-  const secondsLeft = Math.max(0, Math.ceil((left * (roundEndsAt - roundStartedAt)) / 1000));
+  const secondsLeft = Math.max(0, Math.ceil((left * (barEnd - roundStartedAt)) / 1000));
+  // Out of time: a choice made now would arrive too late, so the buttons lock until the next round.
+  const locked = left <= 0;
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -48,8 +58,9 @@ export function BattleModal({ myId, battle, clockOffsetMs, onAction }: Props) {
   const actionButton = (action: DuelAction, label: string, tone: string) => (
     <button
       onClick={() => onAction(action)}
+      disabled={locked}
       aria-pressed={choice === action}
-      className={`flex-1 py-2 rounded font-bold text-sm cursor-pointer border ${
+      className={`flex-1 py-2 rounded font-bold text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 border ${
         choice === action ? `${tone} text-slate-950 border-transparent` : "bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700"
       }`}
     >
@@ -102,7 +113,9 @@ export function BattleModal({ myId, battle, clockOffsetMs, onAction }: Props) {
           {actionButton("FLEE", "Flee", "bg-sky-400")}
         </div>
         <p className="mt-1 text-xs text-slate-400" aria-live="polite">
-          {battle.myAction === null
+          {locked
+            ? `Locked in: you will ${choice === "FLEE" ? "flee" : "attack"} this round.`
+            : battle.myAction === null
             ? `No choice yet: you will attack in ${secondsLeft}s.`
             : battle.myAction === "ATTACK"
               ? "You will attack this round."
