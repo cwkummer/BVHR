@@ -102,6 +102,8 @@ export class Lobby extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.exclusive(async () => {
       // An alarm is only ever armed after a join, so there is state to advance; an unused lobby has nothing to do.
+      // TODO(#13): no test covers an alarm firing on an unused lobby (a real request cannot cause it). Add one with
+      // the Durable Object tests: it must leave storage empty. The normal alarm path is in lobby.integration.test.ts.
       const state = await this.loadExisting();
       if (state) await this.advance(state, Date.now());
     });
