@@ -26,7 +26,7 @@
  *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
-import { and, count, eq, isNull, lte, min } from "drizzle-orm";
+import { and, count, eq, isNull } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { type BuildingMap, buildingMapFor, FLEE_STEPS, isBuildingId, stepsBetween } from "shared/building-map";
@@ -69,9 +69,11 @@ import { type Occupant, pairWaitingPlayers } from "./room/pairing";
 import {
   absentPlayers,
   dueArrivals,
+  dueBattleIds,
   insideAnyBuilding,
   insideBuildings,
   nextArrival,
+  nextRoundEnd,
   playerRow,
   travellers,
 } from "./room/queries";
@@ -103,6 +105,8 @@ export type MatchSpec = {
 
 export class GameRoom extends DurableObject<Env> {
   db: DrizzleSqliteDODatabase;
+  // The room's SQL, for the statements written out by hand (see `room/queries.ts`); counted like `db` when the stats are on.
+  private readonly sql: SqlStorage;
   private readonly hub: SocketHub;
   private readonly alarms: AlarmScheduler;
   private readonly battleQueue = new KeyedSerialQueue();
@@ -129,7 +133,9 @@ export class GameRoom extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.db = drizzle(statsEnabled(env) ? this.stats.wrap(ctx.storage) : ctx.storage, { logger: false });
+    const storage = statsEnabled(env) ? this.stats.wrap(ctx.storage) : ctx.storage;
+    this.db = drizzle(storage, { logger: false });
+    this.sql = storage.sql;
     this.hub = new SocketHub(ctx);
     this.alarms = new AlarmScheduler(ctx.storage);
     // Respond automatically to lightweight "ping" frames without waking or running full message handlers.
@@ -264,7 +270,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private rosterRow(playerId: string): RosterRow | undefined {
-    return playerRow(this.db, playerId).get();
+    return playerRow(this.sql, playerId);
   }
 
   private rosterCounts(): { alive: number; total: number } {
@@ -325,7 +331,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /** Everyone who is travelling right now: the only thing about other players that is public. */
   private currentTrips(): Trip[] {
-    const rows = travellers(this.db).all();
+    const rows = travellers(this.sql);
     return rows.map(toTrip).filter((t): t is Trip => t !== null);
   }
 
@@ -376,7 +382,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private forfeitAbsentPlayers(now: number): void {
     const times = this.forfeitTimes();
-    const rows = absentPlayers(this.db).all();
+    const rows = absentPlayers(this.sql);
     const inDuel = this.duelistIds(rows);
     const due = dueForfeits(rows, (id) => inDuel.has(id), now, times);
     for (const id of due) {
@@ -530,7 +536,7 @@ export class GameRoom extends DurableObject<Env> {
    * building (and queued there by arrival time), and any duel that arrival makes possible starts at once.
    */
   private completeArrivals(now: number): void {
-    const due = dueArrivals(this.db, now).all();
+    const due = dueArrivals(this.sql, now);
     for (const p of due) {
       this.db
         .update(roster)
@@ -562,11 +568,11 @@ export class GameRoom extends DurableObject<Env> {
     if (this.checkAllBuildings) {
       this.checkAllBuildings = false;
       this.dirtyBuildings.clear();
-      inside = insideAnyBuilding(this.db).all();
+      inside = insideAnyBuilding(this.sql);
     } else if (this.dirtyBuildings.size > 0) {
       const buildingIds = [...this.dirtyBuildings];
       this.dirtyBuildings.clear();
-      inside = insideBuildings(this.db, buildingIds).all();
+      inside = insideBuildings(this.sql, buildingIds);
     } else {
       return;
     }
@@ -900,27 +906,21 @@ export class GameRoom extends DurableObject<Env> {
    * or the next check for silent sockets while anyone is connected.
    */
   private async syncNextAlarm() {
-    const battleRow = this.db
-      .select({ nextEnd: min(battles.roundEndsAt) })
-      .from(battles)
-      .where(eq(battles.status, "ACTIVE"))
-      .get();
-    const arrivalRow = nextArrival(this.db).get();
+    const nextRound = nextRoundEnd(this.sql);
+    const nextTrip = nextArrival(this.sql);
 
     const match = this.getMatch();
     const finished = match?.status === "FINISHED";
-    const rows = finished ? [] : absentPlayers(this.db).all();
+    const rows = finished ? [] : absentPlayers(this.sql);
     const inDuel = this.duelistIds(rows);
     await this.alarms.schedule(
       earliestTime([
         // A duel's round is resolved once its grace for late choices has passed.
-        battleRow?.nextEnd == null
-          ? undefined
-          : roundResolveAt(battleRow.nextEnd, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
+        nextRound === null ? undefined : roundResolveAt(nextRound, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
         // The next traveller to arrive.
-        finished ? undefined : (arrivalRow?.next ?? undefined),
+        finished ? undefined : (nextTrip ?? undefined),
         // A running match ends at its time limit, but not while a duel is still being played.
-        match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
+        match && !finished && nextRound === null ? match.endsAt : undefined,
         // A finished match waits only for its result to reach D1 before it wipes itself.
         finished ? (this.finalizeRetryAt ?? Date.now()) : undefined,
         // The next player due to forfeit for being away too long.
@@ -941,18 +941,9 @@ export class GameRoom extends DurableObject<Env> {
     this.alarms.reset();
     const now = Date.now();
     this.dropSilentSockets(now);
-    const dueBattles = this.db
-      .select()
-      .from(battles)
-      .where(
-        and(
-          eq(battles.status, "ACTIVE"),
-          lte(battles.roundEndsAt, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS),
-        ),
-      )
-      .all();
+    const dueBattles = dueBattleIds(this.sql, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS);
 
-    await Promise.allSettled(dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id))));
+    await Promise.allSettled(dueBattles.map((id) => this.battleQueue.run(id, () => this.advanceDuelLocked(id))));
 
     this.forfeitAbsentPlayers(Date.now());
     if (this.getMatch()?.status === "ACTIVE") this.completeArrivals(Date.now());
