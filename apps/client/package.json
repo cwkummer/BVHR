@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc -b && tsc -p tsconfig.test.json",
+    "typecheck": "tsc -b ../server && (tsc -b & a=$!; tsc -p tsconfig.test.json & b=$!; wait $a; x=$?; wait $b; y=$?; exit $((x + y)))",
     "build": "tsc -b && vite build"
   },
   "dependencies": {
