@@ -123,6 +123,7 @@ describe("the lobby", () => {
   }, 30_000);
 
   test("leaving the queue removes the player and cancels the countdown; they choose stats again to rejoin", async () => {
+    await sleep(3_500); // let players left queued by the previous test expire, so they do not join this one
     const [p, q] = fresh(2);
     await lobbyOf(p);
     expect((await lobbyOf(q)).startsAt).not.toBeNull(); // two players: the countdown has started
