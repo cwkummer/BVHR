@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "bun --filter '*' dev",
     "test": "bun test apps/server/src apps/client/src",
+    "test:do": "cd apps/server && bun run test:do",
     "test:integration": "cd apps/server && sh scripts/run-integration.sh",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
@@ -33,6 +34,7 @@
     "test": "Runs the fast unit tests (apps/server/src); needs no running services.",
     "lint": "Biome lint and format check across the repo; also bans direct Cloudflare storage and D1 calls outside apps/server/src/cf-async.ts.",
     "lint:fix": "Applies Biome formatting and safe lint fixes.",
+    "test:do": "Runs the Durable Object tests in apps/server/do-tests inside the Workers runtime (vitest).",
     "typecheck": "Typechecks shared, then server (emits declarations), then client (consumes them).",
     "preview:prod": "Typechecks, builds the client bundle, and runs Wrangler locally against the prod env config.",
     "db:generate": "Generates Drizzle migrations for both D1 and Durable Object SQLite schemas.",

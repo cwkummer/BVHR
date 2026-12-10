@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc -b && tsc -p tsconfig.test.json"
+    "typecheck": "tsc -b && tsc -p tsconfig.test.json && tsc -p tsconfig.do-tests.json",
+    "test:do": "vitest run"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -19,7 +20,8 @@
   },
   "_comment_overview": "Server workspace manifest for the Cloudflare Worker entry point (Hono API + WebSocket router) and GameRoom Durable Object with embedded SQLite and D1 persistence.",
   "_comment_scripts": {
-    "typecheck": "Emits declaration-only output (consumed by the client via project reference) while typechecking Worker sources.",
+    "typecheck": "Emits declaration-only output (consumed by the client via project reference) while typechecking Worker sources, then the Bun tests and the Durable Object tests (do-tests).",
+    "test:do": "Runs the Durable Object tests in do-tests inside the Workers runtime with vitest and the Cloudflare plugin.",
     "dev": "Runs the Worker and Durable Objects locally with Wrangler."
   },
   "_comment_dependencies": {

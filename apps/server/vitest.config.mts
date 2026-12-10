@@ -1,7 +1,17 @@
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
+/**
+ * Config for the Durable Object tests in `do-tests/`, which run inside the real Workers runtime (Miniflare) with the
+ * bindings from `wrangler.jsonc`. Run them with `bun run test:do`. `.mts` because the server package is not ESM.
+ */
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
-  test: { include: ["do-tests/**/*.test.ts"] },
+  plugins: [
+    cloudflareTest(async () => ({
+      wrangler: { configPath: "./wrangler.jsonc" },
+      // The D1 migrations are read here (in Node) and applied to the test database by `do-tests/setup.ts`.
+      miniflare: { bindings: { TEST_MIGRATIONS: await readD1Migrations("./drizzle-d1/migrations") } },
+    })),
+  ],
+  test: { include: ["do-tests/**/*.test.ts"], setupFiles: ["./do-tests/setup.ts"] },
 });

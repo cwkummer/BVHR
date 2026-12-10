@@ -1,17 +1,29 @@
 /**
- * Spike for #13: Durable Object tests that run inside the Workers runtime (`bun run` does not pick these up; they are
- * run with vitest, see `vitest.config.mts`). Not yet wired into scripts, CI or a tsconfig.
+ * Lobby tests that run inside the Workers runtime (see `vitest.config.mts`). They call the Durable Object directly,
+ * so they can reach states a real request cannot, such as an alarm firing on a lobby that was never used.
  */
-// biome-ignore-all lint/plugin: spike only; Step 2 of #13 replaces the direct storage call with a cf-async helper
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import { d1Run, storageList } from "../src/cf-async";
 
-test("alarm() on a lobby that was never used does nothing and stores nothing", async () => {
-  const stub = env.LOBBY.get(env.LOBBY.idFromName("spike-unused"));
-  const keys = await runInDurableObject(stub, async (lobby, state) => {
-    await lobby.alarm();
-    return [...(await state.storage.list()).keys()];
+describe("the test setup", () => {
+  test("the D1 migrations were applied", async () => {
+    const result = await d1Run(env.DB, {
+      sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'matches') ORDER BY name",
+      params: [],
+    });
+    expect(result.results.map((r) => (r as { name: string }).name)).toEqual(["matches", "users"]);
   });
-  expect(keys).toEqual([]);
+});
+
+describe("Lobby.alarm", () => {
+  test("on a lobby that was never used does nothing and stores nothing", async () => {
+    const stub = env.LOBBY.get(env.LOBBY.idFromName("unused"));
+    const keys = await runInDurableObject(stub, async (lobby, state) => {
+      await lobby.alarm();
+      return [...(await storageList(state.storage)).keys()];
+    });
+    expect(keys).toEqual([]);
+  });
 });

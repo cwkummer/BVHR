@@ -20,6 +20,14 @@ export function storagePut(storage: DurableObjectStorage, key: string, value: un
   return storage.put(key, value);
 }
 
+/** Reads every value in Durable Object storage, or those matching `options` (a key prefix, a limit, ...). */
+export function storageList<T>(
+  storage: DurableObjectStorage,
+  options?: DurableObjectListOptions,
+): Promise<Map<string, T>> {
+  return storage.list<T>(options);
+}
+
 /** Arms the Durable Object alarm for the given time (epoch milliseconds). */
 export function storageSetAlarm(storage: DurableObjectStorage, at: number): Promise<void> {
   return storage.setAlarm(at);

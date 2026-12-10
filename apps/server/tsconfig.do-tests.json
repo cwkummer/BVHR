@@ -1,0 +1,15 @@
+{
+  // Typechecks the Durable Object tests (`do-tests/`), which run in the Workers runtime under vitest, so they use the
+  // Workers types and `cloudflare:test` rather than Bun's types. The Worker code they import is checked here as well.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": ["./do-tests/**/*.ts", "./src/**/*.d.ts", "./src/**/*.ts", "../../shared/**/*.ts"],
+  "exclude": ["./src/__tests__/**/*.ts"]
+}

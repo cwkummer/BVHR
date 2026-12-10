@@ -11,6 +11,7 @@ import {
   storageDeleteAlarm,
   storageDeleteAll,
   storageGet,
+  storageList,
   storagePut,
   storageSetAlarm,
 } from "../cf-async";
@@ -25,6 +26,7 @@ function fakeStorage() {
     };
   const storage = {
     get: record("get", "stored"),
+    list: record("list", new Map([["k", 1]])),
     put: record("put", undefined),
     setAlarm: record("setAlarm", undefined),
     deleteAlarm: record("deleteAlarm", undefined),
@@ -41,7 +43,15 @@ describe("Durable Object storage helpers", () => {
     await storageSetAlarm(storage, 1234);
     await storageDeleteAlarm(storage);
     await storageDeleteAll(storage);
-    expect(calls).toEqual([["get", "k"], ["put", "k", { a: 1 }], ["setAlarm", 1234], ["deleteAlarm"], ["deleteAll"]]);
+    expect([...(await storageList<number>(storage, { prefix: "k" }))]).toEqual([["k", 1]]);
+    expect(calls).toEqual([
+      ["get", "k"],
+      ["put", "k", { a: 1 }],
+      ["setAlarm", 1234],
+      ["deleteAlarm"],
+      ["deleteAll"],
+      ["list", { prefix: "k" }],
+    ]);
   });
 
   test("a failing storage call rejects the helper's promise", async () => {
