@@ -5,7 +5,9 @@
   "name": "bhvr-rpg-game",
   // Main Worker fetch and scheduled/DO export entry point.
   "main": "src/index.ts",
-  // Workers runtime compatibility date.
+  // Workers runtime compatibility date. Changed by hand, never by a dependency update: it selects which runtime
+  // behaviour changes apply. It must not be newer than the installed workerd supports (`wrangler dev` refuses to
+  // start otherwise), so update wrangler first, then move the date and run the integration tests.
   "compatibility_date": "2026-12-01",
   // Treat .sql migration files as text modules so Drizzle can bundle and apply them at startup.
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
