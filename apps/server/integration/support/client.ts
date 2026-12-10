@@ -202,6 +202,11 @@ export class GameClient {
     this.ws.send(JSON.stringify(msg));
   }
 
+  /** Sends a raw frame exactly as given (for malformed or binary input a real client would never send). */
+  sendRaw(data: string | Uint8Array): void {
+    this.ws.send(data);
+  }
+
   /** Chooses `action` for the current round of the player's duel. */
   chooseAction(action: DuelAction): void {
     const b = this.battle;

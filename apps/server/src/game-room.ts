@@ -457,6 +457,8 @@ export class GameRoom extends DurableObject<Env> {
     } catch {
       return;
     }
+    // Valid JSON can still be `null`, a number or a string: only an object is a message.
+    if (typeof msg !== "object" || msg === null) return;
 
     const isStopInput = msg.type === "WASD" && Number(msg.dx) === 0 && Number(msg.dy) === 0;
     if (!tryConsumeMessageToken(p, Date.now(), isStopInput)) return;
