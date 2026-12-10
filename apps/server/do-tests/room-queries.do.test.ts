@@ -1,18 +1,31 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { and, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
 import { expect, test } from "vitest";
-import { roster } from "../src/db/do-schema";
+import { type BattleRow, battles, roster } from "../src/db/do-schema";
 import {
   absentPlayers,
+  battleById,
+  battleForAction,
+  completeArrival,
+  deleteBattle,
   dueArrivals,
   dueBattleIds,
+  eliminate,
+  insertBattle,
   insideAnyBuilding,
   insideBuildings,
+  leaveDuel,
+  markAbsent,
   nextArrival,
+  nextRound,
   nextRoundEnd,
   playerRow,
   ROSTER_SQL,
+  setAction,
+  setBattle,
+  startTrip,
   travellers,
 } from "../src/room/queries";
 
@@ -132,5 +145,221 @@ test("the hand-written queries return exactly what the query builder's rows say"
     expect(dueBattleIds(sql, 399)).toEqual([]);
     expect(dueBattleIds(sql, 400)).toEqual(["soon"]);
     expect(dueBattleIds(sql, 1_000).sort()).toEqual(["late", "soon"]);
+  });
+});
+
+const battle = (id: string, over: Partial<BattleRow> = {}): BattleRow => ({
+  id,
+  buildingId: 2,
+  player1Id: "a",
+  player2Id: "b",
+  fightersJson: '[{"id":"a"},{"id":"b"}]',
+  roundsJson: "[]",
+  round: 1,
+  roundStartedAt: 100,
+  roundEndsAt: 400,
+  hp1Half: 10,
+  hp2Half: 9,
+  action1: null,
+  action2: null,
+  status: "ACTIVE",
+  ...over,
+});
+
+/** Everything the room stores, in a fixed order, to compare two rooms after the same change. */
+const dump = (sql: SqlStorage) => ({
+  roster: sql.exec("SELECT * FROM roster ORDER BY player_id").toArray(),
+  battles: sql.exec("SELECT * FROM battles ORDER BY id").toArray(),
+});
+
+/**
+ * Each write is made twice, on two rooms that start the same: once by the hand-written SQL and once by the query
+ * builder statement it replaces. The two rooms must end up with the same rows.
+ */
+test("the hand-written writes leave the same rows as the query builder statements they replace", async () => {
+  const mine = await roomWithPlayers("writes-mine");
+  const reference = await roomWithPlayers("writes-reference");
+  const seed = (sql: SqlStorage) => {
+    // A new room starts players in random buildings at the time it was made: make the two rooms the same.
+    sql.exec("UPDATE roster SET absent_since = NULL, building_id = 0, arrived_at = 0");
+    sql.exec(
+      "UPDATE roster SET building_id = 2, travel_to = NULL, arrived_at = 50, battle_id = 'x1' WHERE player_id IN ('a','b')",
+    );
+    sql.exec("UPDATE roster SET travel_to = 3, departed_at = 100, arrives_at = 500 WHERE player_id = 'c'");
+    sql.exec("UPDATE roster SET absent_since = 77 WHERE player_id = 'd'");
+    sql.exec("UPDATE roster SET place = 5, eliminated_at = 9 WHERE player_id = 'e'");
+    sql.exec("DELETE FROM battles");
+  };
+  const run = async (stub: typeof mine, how: "raw" | "builder") =>
+    runInDurableObject(stub, async (_room, state) => {
+      const sql = state.storage.sql;
+      const db = drizzle(state.storage);
+      seed(sql);
+      const out: Record<string, unknown> = {};
+      const step = (name: string, raw: () => void, builder: () => void) => {
+        (how === "raw" ? raw : builder)();
+        out[name] = dump(sql);
+      };
+
+      step(
+        "insert duel",
+        () => insertBattle(sql, battle("x1")),
+        () => db.insert(battles).values(battle("x1")).run(),
+      );
+      step(
+        "insert a second duel",
+        () => insertBattle(sql, battle("x2", { buildingId: 3, roundEndsAt: 900 })),
+        () =>
+          db
+            .insert(battles)
+            .values(battle("x2", { buildingId: 3, roundEndsAt: 900 }))
+            .run(),
+      );
+      step(
+        "put players in the duel",
+        () => {
+          setBattle(sql, "c", "x2");
+          setBattle(sql, "d", "x2");
+        },
+        () => {
+          db.update(roster).set({ battleId: "x2" }).where(eq(roster.playerId, "c")).run();
+          db.update(roster).set({ battleId: "x2" }).where(eq(roster.playerId, "d")).run();
+        },
+      );
+      step(
+        "first fighter chooses",
+        () => setAction(sql, "x1", true, "FLEE"),
+        () => db.update(battles).set({ action1: "FLEE" }).where(eq(battles.id, "x1")).run(),
+      );
+      step(
+        "second fighter chooses",
+        () => setAction(sql, "x1", false, "ATTACK"),
+        () => db.update(battles).set({ action2: "ATTACK" }).where(eq(battles.id, "x1")).run(),
+      );
+      step(
+        "next round",
+        () =>
+          nextRound(sql, "x1", {
+            roundsJson: '[{"round":1}]',
+            round: 2,
+            startedAt: 400,
+            endsAt: 700,
+            hp1Half: 7,
+            hp2Half: 5,
+          }),
+        () =>
+          db
+            .update(battles)
+            .set({
+              roundsJson: '[{"round":1}]',
+              round: 2,
+              roundStartedAt: 400,
+              roundEndsAt: 700,
+              hp1Half: 7,
+              hp2Half: 5,
+              action1: null,
+              action2: null,
+            })
+            .where(eq(battles.id, "x1"))
+            .run(),
+      );
+      step(
+        "start a trip",
+        () => startTrip(sql, "a", 4, 1000, 1300),
+        () =>
+          db
+            .update(roster)
+            .set({ travelTo: 4, departedAt: 1000, arrivesAt: 1300 })
+            .where(eq(roster.playerId, "a"))
+            .run(),
+      );
+      step(
+        "complete a trip",
+        () => completeArrival(sql, "c", 3, 500),
+        () =>
+          db
+            .update(roster)
+            .set({ buildingId: 3, travelTo: null, arrivedAt: 500 })
+            .where(eq(roster.playerId, "c"))
+            .run(),
+      );
+      step(
+        "end the duel for a fighter",
+        () => leaveDuel(sql, "b", 3),
+        () => db.update(roster).set({ battleId: null, hpHalf: 3 }).where(eq(roster.playerId, "b")).run(),
+      );
+      step(
+        "eliminate a player on a trip",
+        () => eliminate(sql, "a", 4, 1400),
+        () =>
+          db
+            .update(roster)
+            .set({ place: 4, eliminatedAt: 1400, battleId: null, travelTo: null })
+            .where(eq(roster.playerId, "a"))
+            .run(),
+      );
+      step(
+        "mark absent: new",
+        () => markAbsent(sql, "b", 1500),
+        () =>
+          db
+            .update(roster)
+            .set({ absentSince: 1500 })
+            .where(and(eq(roster.playerId, "b"), isNull(roster.absentSince), isNull(roster.place)))
+            .run(),
+      );
+      step(
+        "mark absent: keeps the earlier time",
+        () => markAbsent(sql, "d", 1600),
+        () =>
+          db
+            .update(roster)
+            .set({ absentSince: 1600 })
+            .where(and(eq(roster.playerId, "d"), isNull(roster.absentSince), isNull(roster.place)))
+            .run(),
+      );
+      step(
+        "mark absent: not for a player who is out",
+        () => markAbsent(sql, "e", 1700),
+        () =>
+          db
+            .update(roster)
+            .set({ absentSince: 1700 })
+            .where(and(eq(roster.playerId, "e"), isNull(roster.absentSince), isNull(roster.place)))
+            .run(),
+      );
+      step(
+        "delete a duel",
+        () => deleteBattle(sql, "x1"),
+        () => db.delete(battles).where(eq(battles.id, "x1")).run(),
+      );
+      return out;
+    });
+
+  const a = await run(mine, "raw");
+  const b = await run(reference, "builder");
+  expect(Object.keys(a)).toHaveLength(14);
+  for (const name of Object.keys(b)) expect(a[name], name).toEqual(b[name]);
+});
+
+test("the hand-written duel reads return what the query builder's rows say", async () => {
+  const stub = await roomWithPlayers("duel-reads");
+  await runInDurableObject(stub, async (_room, state) => {
+    const sql = state.storage.sql;
+    const db = drizzle(state.storage);
+    sql.exec("DELETE FROM battles");
+    const stored = battle("x1", { action1: "FLEE", roundsJson: '[{"round":1}]', round: 2 });
+    insertBattle(sql, stored);
+    expect(battleById(sql, "x1")).toEqual(db.select().from(battles).where(eq(battles.id, "x1")).get());
+    expect(battleById(sql, "x1")).toEqual(stored);
+    expect(battleById(sql, "missing")).toBeUndefined();
+    expect(battleForAction(sql, "x1")).toEqual({
+      id: "x1",
+      status: "ACTIVE",
+      round: 2,
+      roundEndsAt: 400,
+      player1Id: "a",
+    });
+    expect(battleForAction(sql, "missing")).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@
  * is about and not the whole roster. The statements are exported so that a test can ask the database how it would run
  * each, and compare the rows with what the query builder returns.
  */
-import type { RosterRow } from "../db/do-schema";
+import type { BattleRow, RosterRow } from "../db/do-schema";
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -23,6 +23,25 @@ export const ROSTER_SQL = {
   playerRow: `SELECT ${ROSTER_COLUMNS} FROM roster WHERE player_id = ?`,
   nextRoundEnd: "SELECT MIN(round_ends_at) AS next FROM battles WHERE status = 'ACTIVE'",
   dueBattleIds: "SELECT id FROM battles WHERE status = 'ACTIVE' AND round_ends_at <= ?",
+} as const;
+
+/** The room's writes and the duel reads, as plain SQL too (see the top of the file). */
+export const WRITE_SQL = {
+  startTrip: "UPDATE roster SET travel_to = ?, departed_at = ?, arrives_at = ? WHERE player_id = ?",
+  completeArrival: "UPDATE roster SET building_id = ?, travel_to = NULL, arrived_at = ? WHERE player_id = ?",
+  markAbsent: "UPDATE roster SET absent_since = ? WHERE player_id = ? AND absent_since IS NULL AND place IS NULL",
+  setBattle: "UPDATE roster SET battle_id = ? WHERE player_id = ?",
+  leaveDuel: "UPDATE roster SET battle_id = NULL, hp_half = ? WHERE player_id = ?",
+  eliminate: "UPDATE roster SET place = ?, eliminated_at = ?, battle_id = NULL, travel_to = NULL WHERE player_id = ?",
+  insertBattle:
+    "INSERT INTO battles (id, building_id, player1_id, player2_id, fighters_json, rounds_json, round, round_started_at, round_ends_at, hp1_half, hp2_half, action1, action2, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  setAction1: "UPDATE battles SET action1 = ? WHERE id = ?",
+  setAction2: "UPDATE battles SET action2 = ? WHERE id = ?",
+  nextRound:
+    "UPDATE battles SET rounds_json = ?, round = ?, round_started_at = ?, round_ends_at = ?, hp1_half = ?, hp2_half = ?, action1 = NULL, action2 = NULL WHERE id = ?",
+  deleteBattle: "DELETE FROM battles WHERE id = ?",
+  battleById: "SELECT * FROM battles WHERE id = ?",
+  battleForAction: "SELECT id, status, round, round_ends_at, player1_id FROM battles WHERE id = ?",
 } as const;
 
 /** A roster row as the query builder returns it (camel-case names, a boolean for `has_connected`). */
@@ -88,3 +107,111 @@ export const dueBattleIds = (sql: SqlStorage, dueBy: number): string[] =>
     .exec(ROSTER_SQL.dueBattleIds, dueBy)
     .toArray()
     .map((r) => r.id as string);
+
+const run = (sql: SqlStorage, query: string, ...params: SqlStorageValue[]) => void sql.exec(query, ...params);
+
+/** Starts a player's trip. */
+export const startTrip = (sql: SqlStorage, playerId: string, to: number, departedAt: number, arrivesAt: number) =>
+  run(sql, WRITE_SQL.startTrip, to, departedAt, arrivesAt, playerId);
+
+/** Puts a player into the building their trip ended at. */
+export const completeArrival = (sql: SqlStorage, playerId: string, buildingId: number, arrivedAt: number) =>
+  run(sql, WRITE_SQL.completeArrival, buildingId, arrivedAt, playerId);
+
+/** Starts a player's absence clock (keeps the earlier time when it is running; never for a player who is out). */
+export const markAbsent = (sql: SqlStorage, playerId: string, now: number) =>
+  run(sql, WRITE_SQL.markAbsent, now, playerId);
+
+/** Marks a player as being in a duel. */
+export const setBattle = (sql: SqlStorage, playerId: string, battleId: string) =>
+  run(sql, WRITE_SQL.setBattle, battleId, playerId);
+
+/** Takes a player out of their duel and keeps the hit points they have left. */
+export const leaveDuel = (sql: SqlStorage, playerId: string, hpHalf: number) =>
+  run(sql, WRITE_SQL.leaveDuel, hpHalf, playerId);
+
+/** Puts a player out of the match in the given place. */
+export const eliminate = (sql: SqlStorage, playerId: string, place: number, at: number) =>
+  run(sql, WRITE_SQL.eliminate, place, at, playerId);
+
+/** Stores a new duel. */
+export const insertBattle = (sql: SqlStorage, b: BattleRow) =>
+  run(
+    sql,
+    WRITE_SQL.insertBattle,
+    b.id,
+    b.buildingId,
+    b.player1Id,
+    b.player2Id,
+    b.fightersJson,
+    b.roundsJson,
+    b.round,
+    b.roundStartedAt,
+    b.roundEndsAt,
+    b.hp1Half,
+    b.hp2Half,
+    b.action1,
+    b.action2,
+    b.status,
+  );
+
+/** Records what one fighter chose for the current round. */
+export const setAction = (sql: SqlStorage, battleId: string, isFirstFighter: boolean, action: string) =>
+  run(sql, isFirstFighter ? WRITE_SQL.setAction1 : WRITE_SQL.setAction2, action, battleId);
+
+/** Moves a duel on to its next round. */
+export const nextRound = (
+  sql: SqlStorage,
+  battleId: string,
+  next: { roundsJson: string; round: number; startedAt: number; endsAt: number; hp1Half: number; hp2Half: number },
+) =>
+  run(
+    sql,
+    WRITE_SQL.nextRound,
+    next.roundsJson,
+    next.round,
+    next.startedAt,
+    next.endsAt,
+    next.hp1Half,
+    next.hp2Half,
+    battleId,
+  );
+
+export const deleteBattle = (sql: SqlStorage, battleId: string) => run(sql, WRITE_SQL.deleteBattle, battleId);
+
+const toBattle = (r: Row): BattleRow => ({
+  id: r.id as string,
+  buildingId: r.building_id as number,
+  player1Id: r.player1_id as string,
+  player2Id: r.player2_id as string,
+  fightersJson: r.fighters_json as string,
+  roundsJson: r.rounds_json as string,
+  round: r.round as number,
+  roundStartedAt: r.round_started_at as number,
+  roundEndsAt: r.round_ends_at as number,
+  hp1Half: r.hp1_half as number,
+  hp2Half: r.hp2_half as number,
+  action1: r.action1 as string | null,
+  action2: r.action2 as string | null,
+  status: r.status as BattleRow["status"],
+});
+
+/** A duel by id. */
+export const battleById = (sql: SqlStorage, battleId: string): BattleRow | undefined => {
+  const row = sql.exec(WRITE_SQL.battleById, battleId).toArray()[0];
+  return row ? toBattle(row) : undefined;
+};
+
+/** Only what a choice for the current round needs of a duel. */
+export const battleForAction = (sql: SqlStorage, battleId: string) => {
+  const r = sql.exec(WRITE_SQL.battleForAction, battleId).toArray()[0];
+  return r
+    ? {
+        id: r.id as string,
+        status: r.status as BattleRow["status"],
+        round: r.round as number,
+        roundEndsAt: r.round_ends_at as number,
+        player1Id: r.player1_id as string,
+      }
+    : undefined;
+};

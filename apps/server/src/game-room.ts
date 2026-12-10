@@ -26,7 +26,7 @@
  *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
-import { and, count, eq, isNull } from "drizzle-orm";
+import { count, eq, isNull } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { type BuildingMap, buildingMapFor, FLEE_STEPS, isBuildingId, stepsBetween } from "shared/building-map";
@@ -68,13 +68,25 @@ import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
 import { type Occupant, pairWaitingPlayers } from "./room/pairing";
 import {
   absentPlayers,
+  battleById,
+  battleForAction,
+  completeArrival,
+  deleteBattle,
   dueArrivals,
   dueBattleIds,
+  eliminate,
+  insertBattle,
   insideAnyBuilding,
   insideBuildings,
+  leaveDuel,
+  markAbsent,
   nextArrival,
+  nextRound,
   nextRoundEnd,
   playerRow,
+  setAction,
+  setBattle,
+  startTrip,
   travellers,
 } from "./room/queries";
 import { MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, type TokenBucket, tryConsumeMessageToken } from "./room/rate-limit";
@@ -341,9 +353,7 @@ export class GameRoom extends DurableObject<Env> {
    * client can pick it up at the right round. Players standing in buildings are not listed.
    */
   private sendInitialSync(server: WebSocket, entry: RosterRow): void {
-    const rawBattle = entry.battleId
-      ? (this.db.select().from(battles).where(eq(battles.id, entry.battleId)).get() ?? null)
-      : null;
+    const rawBattle = entry.battleId ? (battleById(this.sql, entry.battleId) ?? null) : null;
 
     const syncMsg: ServerMessage = {
       type: "SYNC_STATE",
@@ -359,11 +369,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /** Starts the forfeit clock for a player with no connection (keeps the earlier time if it is already running). */
   private markAbsent(playerId: string, now: number): void {
-    this.db
-      .update(roster)
-      .set({ absentSince: now })
-      .where(and(eq(roster.playerId, playerId), isNull(roster.absentSince), isNull(roster.place)))
-      .run();
+    markAbsent(this.sql, playerId, now);
   }
 
   private forfeitTimes(): ForfeitTimes {
@@ -516,11 +522,7 @@ export class GameRoom extends DurableObject<Env> {
   private startTripInTx(entry: RosterRow, to: number, durationMs: number, now: number): Trip {
     this.stats.trips++;
     const arrivesAt = now + durationMs;
-    this.db
-      .update(roster)
-      .set({ travelTo: to, departedAt: now, arrivesAt })
-      .where(eq(roster.playerId, entry.playerId))
-      .run();
+    startTrip(this.sql, entry.playerId, to, now, arrivesAt);
     return {
       playerId: entry.playerId,
       username: entry.username,
@@ -538,11 +540,7 @@ export class GameRoom extends DurableObject<Env> {
   private completeArrivals(now: number): void {
     const due = dueArrivals(this.sql, now);
     for (const p of due) {
-      this.db
-        .update(roster)
-        .set({ buildingId: p.travelTo!, travelTo: null, arrivedAt: p.arrivesAt })
-        .where(eq(roster.playerId, p.playerId))
-        .run();
+      completeArrival(this.sql, p.playerId, p.travelTo!, p.arrivesAt);
       this.sendSelf(p.playerId);
       this.dirtyBuildings.add(p.travelTo!);
       this.startDueDuels(now);
@@ -622,10 +620,8 @@ export class GameRoom extends DurableObject<Env> {
     };
 
     this.ctx.storage.transactionSync(() => {
-      this.db.insert(battles).values(battle).run();
-      for (const id of [p1.id, p2.id]) {
-        this.db.update(roster).set({ battleId: battle.id }).where(eq(roster.playerId, id)).run();
-      }
+      insertBattle(this.sql, battle);
+      for (const id of [p1.id, p2.id]) setBattle(this.sql, id, battle.id);
     });
 
     for (const id of [p1.id, p2.id]) {
@@ -640,26 +636,12 @@ export class GameRoom extends DurableObject<Env> {
   private recordDuelAction(p: RosterRow, msg: Extract<ClientMessage, { type: "DUEL_ACTION" }>): void {
     if (!p.battleId || msg.battleId !== p.battleId) return;
     if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
-    const battle = this.db
-      .select({
-        id: battles.id,
-        status: battles.status,
-        round: battles.round,
-        roundEndsAt: battles.roundEndsAt,
-        player1Id: battles.player1Id,
-      })
-      .from(battles)
-      .where(eq(battles.id, p.battleId))
-      .get();
+    const battle = battleForAction(this.sql, p.battleId);
     if (battle?.status !== "ACTIVE") return;
     // A choice made just before the timer ran out may arrive a moment after it: it still counts (see `ACTION_GRACE_MS`).
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     if (msg.round !== battle.round || !isActionOnTime(Date.now(), battle.roundEndsAt, config)) return;
-    this.db
-      .update(battles)
-      .set(battle.player1Id === p.playerId ? { action1: msg.action } : { action2: msg.action })
-      .where(eq(battles.id, battle.id))
-      .run();
+    setAction(this.sql, battle.id, battle.player1Id === p.playerId, msg.action);
   }
 
   /**
@@ -668,7 +650,7 @@ export class GameRoom extends DurableObject<Env> {
    * flees the duel ends; otherwise the next round starts at once.
    */
   private async advanceDuelLocked(battleId: string) {
-    const battle = this.db.select().from(battles).where(eq(battles.id, battleId)).get();
+    const battle = battleById(this.sql, battleId);
     const now = Date.now();
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     const resolveAt = battle ? roundResolveAt(battle.roundEndsAt, config) : 0;
@@ -697,20 +679,14 @@ export class GameRoom extends DurableObject<Env> {
       // The next round starts as this one is resolved, or now if the alarm was late, and gets its full length.
       const startedAt = Math.max(resolveAt, now);
       const next = { round: battle.round + 1, startedAt, endsAt: startedAt + config.ROUND_MS };
-      this.db
-        .update(battles)
-        .set({
-          roundsJson: JSON.stringify(rounds),
-          round: next.round,
-          roundStartedAt: next.startedAt,
-          roundEndsAt: next.endsAt,
-          hp1Half: resolved.hpHalf[0],
-          hp2Half: resolved.hpHalf[1],
-          action1: null,
-          action2: null,
-        })
-        .where(eq(battles.id, battle.id))
-        .run();
+      nextRound(this.sql, battle.id, {
+        roundsJson: JSON.stringify(rounds),
+        round: next.round,
+        startedAt: next.startedAt,
+        endsAt: next.endsAt,
+        hp1Half: resolved.hpHalf[0],
+        hp2Half: resolved.hpHalf[1],
+      });
       this.hub.sendToPlayers(participantIds, {
         type: "ROUND_RESOLVED",
         battleId: battle.id,
@@ -729,9 +705,9 @@ export class GameRoom extends DurableObject<Env> {
     this.dirtyBuildings.add(battle.buildingId); // whoever is still waiting there may fight now
     const outcome: { elimination?: { place: number; results: MatchResults | null }; trips: Trip[] } = { trips: [] };
     this.ctx.storage.transactionSync(() => {
-      this.db.delete(battles).where(eq(battles.id, battle.id)).run();
+      deleteBattle(this.sql, battle.id);
       participantIds.forEach((id, i) => {
-        this.db.update(roster).set({ battleId: null, hpHalf: resolved.hpHalf[i] }).where(eq(roster.playerId, id)).run();
+        leaveDuel(this.sql, id, resolved.hpHalf[i]);
       });
       if (resolved.defeatedId) outcome.elimination = this.eliminateInTx(resolved.defeatedId, now);
       const map = this.map();
@@ -790,11 +766,7 @@ export class GameRoom extends DurableObject<Env> {
     const entry = this.rosterRow(loserId);
     if (!entry || entry.place !== null) return undefined;
     const { alive } = this.rosterCounts();
-    this.db
-      .update(roster)
-      .set({ place: alive, eliminatedAt: now, battleId: null, travelTo: null })
-      .where(eq(roster.playerId, loserId))
-      .run();
+    eliminate(this.sql, loserId, alive, now);
     this.cachedAlive = null;
     const results = alive - 1 <= 1 ? this.finishMatchInTx("last_standing", now) : null;
     return { place: alive, results };
