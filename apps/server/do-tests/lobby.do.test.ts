@@ -6,28 +6,26 @@
  */
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { d1Run, storageGet, storageGetAlarm, storageList } from "../src/cf-async";
 import type { Lobby } from "../src/lobby";
 import { LOBBY_STALE_MS } from "../src/lobby";
+import { useFakeClock } from "./clock";
 
 const COUNTDOWN_MS = 15_000;
 const STATS = { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 };
 
 let lobbyNumber = 0;
 let userNumber = 0;
-// The fake clock starts at the real time: an alarm set for a time that has already passed (in real time) would run at
-// once, on its own, instead of when a test runs it.
+const clock = useFakeClock();
 let START = 0;
 beforeEach(() => {
-  START = Date.now();
-  vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(START);
+  START = clock.start();
 });
-afterEach(() => vi.useRealTimers());
 
 /** A lobby no other test has touched. */
 const freshLobby = () => env.LOBBY.get(env.LOBBY.idFromName(`lobby-${++lobbyNumber}`));
-const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+const advance = clock.advance;
 
 /** Creates `n` players in D1 (a match start assigns them) and returns their ids. */
 async function newPlayers(n: number): Promise<{ userId: string; username: string }[]> {
