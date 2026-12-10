@@ -8,7 +8,9 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { env } from "cloudflare:workers";
 import { describe, expect, test, vi } from "vitest";
 import { d1Run, storageDeleteAlarm, storageGetAlarm, storageList } from "../src/cf-async";
+import { players as playersTable } from "../src/db/do-schema";
 import type { GameRoom, MatchSpec } from "../src/game-room";
+import { createLivePlayer } from "../src/room/live-player";
 import { useFakeClock } from "./clock";
 
 const clock = useFakeClock();
@@ -208,5 +210,52 @@ describe("recording the result", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect((await recordedMatch(matchId)).status).toBe("FINISHED");
     expect((await inspect(stub)).tables).toEqual([]);
+  });
+});
+
+describe("starting duels", () => {
+  /**
+   * Puts players a and b in the same zone, both able to start a fight, then runs the room's encounter check at the
+   * current time. Returns how many duels exist and whether a is in one. Reaches into the room because no socket is
+   * connected to move players with.
+   */
+  const meet = (stub: DurableObjectStub<GameRoom>) =>
+    runInDurableObject(stub, (room, state) => {
+      const internals = room as unknown as {
+        db: GameRoom["db"];
+        state: Map<string, ReturnType<typeof createLivePlayer>>;
+        startDueEncounters(now: number): void;
+      };
+      const now = Date.now();
+      for (const id of ["a", "b"]) {
+        const row = {
+          id,
+          username: `Name-${id}`,
+          x: 0,
+          y: 0,
+          currentZoneId: "hall",
+          battleId: null,
+          battleCooldownUntil: 0,
+        };
+        internals.db.insert(playersTable).values(row).run();
+        internals.state.set(id, { ...createLivePlayer(row, now), zoneArmed: true, zoneEnteredAt: now });
+      }
+      internals.startDueEncounters(now);
+      return {
+        battles: state.storage.sql.exec("SELECT COUNT(*) AS n FROM battles").toArray()[0].n as number,
+        aInDuel: internals.state.get("a")?.battleId != null,
+      };
+    });
+
+  test("two players who meet while there is time left fight", async () => {
+    const { stub } = await newMatch(1);
+    clock.advance(30_000);
+    expect(await meet(stub)).toEqual({ battles: 1, aInDuel: true });
+  });
+
+  test("no duel starts once the time limit has passed, so a match cannot be held open past it", async () => {
+    const { stub } = await newMatch(1);
+    clock.advance(61_000);
+    expect(await meet(stub)).toEqual({ battles: 0, aInDuel: false });
   });
 });

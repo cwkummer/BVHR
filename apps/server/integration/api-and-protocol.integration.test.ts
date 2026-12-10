@@ -129,6 +129,18 @@ describe("what a connected player can send", () => {
     ca.send({ type: "WASD", dx: 0, dy: 0 });
   });
 
+  test("a message over the size cap is ignored, however valid it looks, and a normal one still works", async () => {
+    const { ca } = await pair();
+    const x0 = ca.x;
+    ca.sendRaw(JSON.stringify({ type: "WASD", dx: 1, dy: 0, padding: "x".repeat(2_000) }));
+    await sleep(500);
+    expect(ca.x).toBe(x0);
+    expect(ca.isOpen).toBe(true);
+    ca.send({ type: "WASD", dx: 1, dy: 0 });
+    await waitUntil(() => ca.x > x0 + 5, 5_000, "the player to move after the oversized message");
+    ca.send({ type: "WASD", dx: 0, dy: 0 });
+  });
+
   test("movement follows the input, and a stop halts it", async () => {
     const { ca } = await pair();
     const x0 = ca.x;

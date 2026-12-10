@@ -10,7 +10,7 @@ import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/al
 import { createDuelFighters, duelConfigFromEnv, isActionOnTime, resolveDuelRound, roundResolveAt } from "../room/duels";
 import { KeyedSerialQueue } from "../room/keyed-queue";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
-import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
+import { isFreeStop, MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { toBattleState } from "../room/snapshots";
 
 describe("zones", () => {
@@ -211,6 +211,45 @@ describe("rate limiting", () => {
     const b = { msgTokens: 0, lastTokenRefill: 0 };
     expect(tryConsumeMessageToken(b, 0, true)).toBe(true);
     expect(b.msgTokens).toBe(0);
+  });
+
+  test("a stop is free only when it stops a moving player", () => {
+    expect(isFreeStop({ type: "WASD", dx: 0, dy: 0 }, true)).toBe(true);
+    expect(isFreeStop({ type: "WASD", dx: "0", dy: 0 }, true)).toBe(true); // text that reads as 0 is still a stop
+    expect(isFreeStop({ type: "WASD", dx: 0, dy: 0 }, false)).toBe(false); // already still: nothing to stop
+    expect(isFreeStop({ type: "WASD", dx: 1, dy: 0 }, true)).toBe(false); // a move is never free
+    expect(isFreeStop({ type: "WASD", dx: 0, dy: -1 }, true)).toBe(false);
+    expect(isFreeStop({ type: "DUEL_ACTION", dx: 0, dy: 0 }, true)).toBe(false);
+    expect(isFreeStop({}, true)).toBe(false);
+  });
+
+  test("a flood of stops sent to a player who is not moving runs out of tokens like any other message", () => {
+    const bucket = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: 0 };
+    const stop = { type: "WASD", dx: 0, dy: 0 };
+    let accepted = 0;
+    for (let i = 0; i < 1000; i++) if (tryConsumeMessageToken(bucket, 0, isFreeStop(stop, false))) accepted++;
+    expect(accepted).toBe(MAX_MSGS_PER_SEC);
+  });
+
+  test("each stop that really stops a walking player is free, but the move before it cost a token", () => {
+    const bucket = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: 0 };
+    let accepted = 0;
+    for (let i = 0; i < 1000; i++) {
+      // Move, then stop, as fast as possible: the stops are free, the moves are not.
+      if (tryConsumeMessageToken(bucket, 0, isFreeStop({ type: "WASD", dx: 1, dy: 0 }, false))) accepted++;
+      expect(tryConsumeMessageToken(bucket, 0, isFreeStop({ type: "WASD", dx: 0, dy: 0 }, true))).toBe(true);
+    }
+    expect(accepted).toBe(MAX_MSGS_PER_SEC);
+  });
+
+  test("the largest real message is far below the size cap", () => {
+    const duelAction = JSON.stringify({
+      type: "DUEL_ACTION",
+      battleId: crypto.randomUUID(),
+      round: 99,
+      action: "FLEE",
+    });
+    expect(duelAction.length).toBeLessThan(MAX_MESSAGE_CHARS / 3);
   });
 
   test("the bucket never refills past its maximum", () => {

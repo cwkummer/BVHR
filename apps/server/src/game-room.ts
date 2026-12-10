@@ -59,7 +59,7 @@ import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
-import { tryConsumeMessageToken } from "./room/rate-limit";
+import { isFreeStop, MAX_MESSAGE_CHARS, tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
 import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
@@ -449,6 +449,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!playerId) return;
     const p = this.state.get(playerId);
     if (!p) return;
+    if (raw.length > MAX_MESSAGE_CHARS) return;
 
     let msg: ClientMessage;
     try {
@@ -459,8 +460,7 @@ export class GameRoom extends DurableObject<Env> {
     // Valid JSON can still be `null`, a number or a string: only an object is a message.
     if (typeof msg !== "object" || msg === null) return;
 
-    const isStopInput = msg.type === "WASD" && Number(msg.dx) === 0 && Number(msg.dy) === 0;
-    if (!tryConsumeMessageToken(p, Date.now(), isStopInput)) return;
+    if (!tryConsumeMessageToken(p, Date.now(), isFreeStop(msg, p.dx !== 0 || p.dy !== 0))) return;
 
     if (msg.type === "DUEL_ACTION") {
       this.recordDuelAction(p, msg);
@@ -564,6 +564,10 @@ export class GameRoom extends DurableObject<Env> {
    * on the roster, so a duel starts at once.
    */
   private startDueEncounters(now: number): void {
+    // No new duel once the time limit has passed: each one would hold the match open past its limit (it only ends
+    // when no duel is running), and could knock players out after time is up.
+    const match = this.getMatch();
+    if (match?.status !== "ACTIVE" || now >= match.endsAt) return;
     const candidates = Array.from(this.state.values());
     let started = false;
     for (const { zoneId, first, second } of pickEncounterPairs(candidates, now)) {
