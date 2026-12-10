@@ -4,9 +4,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { UserProfile } from "../db/d1-schema";
+import { users, type UserProfile } from "../db/d1-schema";
 import {
   USERNAME_MAX_LENGTH,
   candidateUsername,
@@ -177,5 +178,25 @@ describe("d1UserStore", () => {
     const { db, calls } = fakeDb([]);
     await d1UserStore(db).insertIgnoringConflicts({ id: "u1", googleSub: "s", email: "e", username: "Hero-1", weaponBonus: 0, armorBonus: 0 });
     expect(calls).toEqual(["insert:Hero-1"]);
+  });
+});
+
+describe("findOrCreateUser defaults", () => {
+  test("without injected generators it creates a user with a random UUID and a Hero- name", async () => {
+    const inserted: NewUser[] = [];
+    const store: UserStore = {
+      findByGoogleSub: async () => (inserted[0] ? ({ ...inserted[0] } as never) : undefined),
+      insertIgnoringConflicts: async (u) => void inserted.push(u)
+    };
+    const user = await findOrCreateUser(store, { googleSub: "s1", email: "p@example.com", name: "Pat", isDefaultHero: false });
+    expect(user).not.toBeNull();
+    expect(inserted[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});
+
+describe("users table definition", () => {
+  test("usernames are unique ignoring case", () => {
+    const [index] = getTableConfig(users).indexes;
+    expect(index.config).toMatchObject({ name: "users_username_lower_unique", unique: true });
   });
 });

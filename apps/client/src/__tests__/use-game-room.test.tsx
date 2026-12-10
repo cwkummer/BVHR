@@ -318,14 +318,22 @@ describe("useGameRoom", () => {
     await unmount(s);
   });
 
-  test("another ticket failure retries with backoff", async () => {
+  test("another ticket failure retries with backoff, and the retry asks for a ticket again", async () => {
+    let asked = 0;
     const s = await mount({
       ticket: null,
       fetch: async () => {
-        throw new Error("network");
+        asked++;
+        if (asked === 1) throw new Error("network");
+        return "second";
       }
     });
-    expect(timers.filter((t) => t.live && t.ms >= 1000)).toHaveLength(1);
+    const retry = timers.filter((t) => t.live && t.ms >= 1000);
+    expect(retry).toHaveLength(1);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    await run(async () => retry[0].fn());
+    expect(asked).toBe(2);
+    expect(s.ws().url).toContain("ticket=second");
     await unmount(s);
   });
 

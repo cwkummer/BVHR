@@ -12,6 +12,7 @@ import type { BattleState, PlayerSnapshot } from "shared/protocol";
 import { BattleResultModal } from "../components/BattleResultModal";
 import { LobbyScreen } from "../components/LobbyScreen";
 import { BattleModal } from "../components/BattleModal";
+import { ErrorPanel } from "../components/ErrorPanel";
 import { MatchEndScreen } from "../components/MatchEndScreen";
 import { StatChoiceScreen } from "../components/StatChoiceScreen";
 
@@ -281,6 +282,40 @@ describe("BattleModal countdown", () => {
       expect(scrolls).toBe(first + 1);
     } finally {
       proto.scrollIntoView = savedScroll;
+    }
+  });
+});
+
+describe("BattleModal buttons", () => {
+  test("Attack and Flee report the player's choice", async () => {
+    const t = Date.now();
+    const f = (id: string) => ({ id, username: id, attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 });
+    const battle = {
+      id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: [f("me"), f("bob")], rounds: [],
+      round: 1, roundStartedAt: t, roundEndsAt: t + 2750, roundMs: 2750, status: "ACTIVE", myAction: null
+    } as unknown as BattleState;
+    const chosen: string[] = [];
+    const host = await mount(<BattleModal myId="me" battle={battle} clockOffsetMs={0} latencyMs={0} onAction={(a) => chosen.push(a)} />);
+    await click(button(host, "Flee"));
+    await click(button(host, "Attack"));
+    expect(chosen).toEqual(["FLEE", "ATTACK"]);
+  });
+});
+
+describe("ErrorPanel buttons", () => {
+  test("Try again calls back and Reload page reloads the page", async () => {
+    let retried = 0;
+    let reloaded = 0;
+    const loc = window.location as unknown as { reload: () => void };
+    const saved = loc.reload;
+    loc.reload = () => void reloaded++;
+    try {
+      const host = await mount(<ErrorPanel title="Oops" message="Broke" onRetry={() => retried++} />);
+      await click(button(host, "Try again"));
+      await click(button(host, "Reload page"));
+      expect([retried, reloaded]).toEqual([1, 1]);
+    } finally {
+      loc.reload = saved;
     }
   });
 });
