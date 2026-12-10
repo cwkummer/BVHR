@@ -168,6 +168,8 @@ apps/
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
     src/duel/                the duel rules engine: rules and random sources (numbers are in shared/duel-config.ts)
     src/__tests__/           unit tests
+    do-tests/                Durable Object tests that run inside the Workers runtime (vitest; see Testing)
+    vitest.config.mts        config for those tests (bindings from wrangler.jsonc, D1 migrations applied)
     integration/             integration tests against a real local Worker (see its README)
     scripts/                 duel balance checks (simulation and exact probabilities)
     drizzle-d1/, drizzle-do/ generated migrations
@@ -178,7 +180,7 @@ shared/
   shard-config.ts            regions and match ids
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
   duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
-.github/workflows/ci.yml     typecheck, unit tests and integration tests on every push
+.github/workflows/ci.yml     typecheck, unit tests, Durable Object tests and integration tests on every push
 ```
 
 ---
@@ -240,8 +242,9 @@ To see two players, use a second browser profile with another Google account.
 | Command                    | What it runs                                                                                                                                                                                                          | Time                                    |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | `bun run lint`             | Biome lint and format check (`bun run lint:fix` applies fixes). Direct Cloudflare storage and D1 calls, and bare Drizzle D1 queries, are banned outside `apps/server/src/cf-async.ts` (use its helpers and `d1Query`) | under a second                          |
-| `bun run typecheck`        | `shared`, then the server (including test files), then the client, with the TypeScript 7 compiler (`tsc`)                                                                                                             | about 2 seconds                         |
+| `bun run typecheck`        | `shared`, then the server (including both kinds of test files), then the client, with the TypeScript 7 compiler (`tsc`)                                                                                               | about 2 seconds                         |
 | `bun run test`             | Unit tests: the server's in `apps/server/src/__tests__` and the client's in `apps/client/src/__tests__`                                                                                                               | seconds                                 |
+| `bun run test:do`          | Durable Object tests (`apps/server/do-tests`): the `Lobby` and `GameRoom` classes run inside the real Workers runtime under vitest, with a controlled clock and no sockets                                          | a few seconds                           |
 | `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database                                                                                                                                    | about 2 minutes (files run in parallel) |
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, live duel rounds (default attack, flee),
@@ -249,7 +252,14 @@ per-lobby stat choice, lobby and match flow and rate limits. See
 [`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
 file.
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, unit tests and integration tests on every push.
+The Durable Object tests call the classes directly, so they reach states a client cannot: an alarm firing on a lobby
+that was never used, a match start that fails halfway and is retried, a room recovering after the runtime evicts it, a
+match ending by forfeit or by its time limit, and a result that waits in the room until D1 accepts it. They use
+`@cloudflare/vitest-plugin` (the renamed `vitest-pool-workers`), which needs Node 22.19 or newer. The fake clock in
+`do-tests/clock.ts` starts at the real time, because an alarm set for a time that has already passed would run at
+once. Duel rounds and socket traffic are covered by the integration tests instead.
+
+CI (`.github/workflows/ci.yml`) runs the typecheck, unit tests, Durable Object tests and integration tests on every push.
 
 ---
 
@@ -274,7 +284,7 @@ wider so sampling noise does not fail a correct engine.
 
 Dependencies are updated by hand for now (automated updates are recommended but deferred; see the note at the top of
 `.github/workflows/ci.yml`). Bump the versions in the `package.json` files, run `bun install`, then run `bun run lint`,
-`bun run typecheck`, `bun run test`, `bun run test:integration` and `bun --filter client build`.
+`bun run typecheck`, `bun run test`, `bun run test:do`, `bun run test:integration` and `bun --filter client build`.
 
 - **Wrangler before the compatibility date.** `compatibility_date` in `apps/server/wrangler.jsonc` is changed by hand,
   never by a dependency update. It must not be newer than the installed workerd supports: `wrangler dev` refuses to
@@ -283,6 +293,10 @@ Dependencies are updated by hand for now (automated updates are recommended but 
 - **Biome is pinned to an exact version.** The promise rules the project relies on (`noFloatingPromises` and
   `noMisusedPromises`) are still Biome "nursery" rules and can change between releases. After a Biome upgrade, run
   `bun run lint` and the `lint-rules` unit test, which checks that the rules still catch a forgotten `await`.
+- **The Durable Object tests run on the Workers plugin's own runtime.** `@cloudflare/vitest-plugin` bundles Miniflare
+  (and so workerd), separately from Wrangler. When you raise `compatibility_date` or update Wrangler, update the plugin
+  to a release whose Miniflare is at least as new, or the tests will fail to start. Check that its `vitest` range
+  covers the installed vitest.
 - **TypeScript 7 (`tsc`) does all typechecking.** The linter is Biome rather than typescript-eslint, which does not yet
   support the TypeScript 7 compiler.
 

@@ -1,6 +1,7 @@
-# Runs on every push: lint, typecheck + unit tests, and the integration suite against a real local Worker,
-# Durable Object and D1 (`wrangler dev`, no Cloudflare account or secrets needed). The integration suite is not
-# repeated on `main` for a commit that already passed it on a branch.
+# Runs on every push: lint, typecheck + unit tests, the Durable Object tests (inside the Workers runtime, under
+# vitest) and the integration suite against a real local Worker, Durable Object and D1 (`wrangler dev`, no Cloudflare
+# account or secrets needed). The integration suite is not repeated on `main` for a commit that already passed it on
+# a branch.
 #
 # Recommended, deferred: automated dependency updates (Dependabot or Renovate), which would also keep the actions below
 # current. When adding them: never let them change `compatibility_date` in apps/server/wrangler.jsonc (it moves by hand
@@ -46,6 +47,9 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test --coverage
+      # vitest and the Workers plugin run on Node (22.19 or newer), which the runner image provides.
+      - run: node --version
+      - run: bun run test:do
 
   integration:
     name: Integration tests
