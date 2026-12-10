@@ -74,6 +74,8 @@ export async function waitForMatch(
 
 export class GameClient {
   readonly messages: ServerMessage[] = [];
+  /** When each message in `messages` arrived (the same index), in ms since the epoch. */
+  readonly receivedAt: number[] = [];
   selfId = "";
   /** What the room last told this player about themselves: their building or trip, and their hit points. */
   self: SelfState | null = null;
@@ -168,6 +170,7 @@ export class GameClient {
     }
     const m = JSON.parse(raw) as ServerMessage;
     this.messages.push(m);
+    this.receivedAt.push(Date.now());
     switch (m.type) {
       case "SYNC_STATE": {
         this.selfId = m.selfId;

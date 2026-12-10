@@ -5,8 +5,10 @@
  * does nothing unless `LOAD_TEST=1` is set. Run it with `bun run test:load`. Settings (environment variables):
  *
  *   LOAD_PLAYERS   players per match, 2 to 20 (default 20: an 80-building map)
- *   LOAD_MATCHES   matches played at the same time, 1 to 10 (default 1)
+ *   LOAD_MATCHES   matches played at the same time, 1 to 100 (default 1)
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
+ *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
+ *                  core rounds run later, so raise it, e.g. 50 matches: 3000)
  *
  * The bots travel (mostly between a few busy buildings, so that duels happen), fight (one choice in ten is Flee),
  * and a few of them drop their connection and come back. The test checks that every match ends with everyone
@@ -28,7 +30,7 @@ const intEnv = (name: string, fallback: number, min: number, max: number) => {
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
 };
 const PLAYERS = intEnv("LOAD_PLAYERS", 20, 2, 20);
-const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 10);
+const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing, so a whole match takes minutes at most. */
@@ -37,7 +39,7 @@ const ROUND_MS = 400;
 /** The match must be over by then. */
 const MATCH_TIMEOUT_MS = 8 * 60_000;
 /** A round may resolve this much later than its deadline plus the grace period (the 95th percentile). */
-const MAX_P95_LATE_MS = 1_000;
+const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
 /** Bots that drop their connection once and reconnect. */
 const DROPPERS = Math.min(3, PLAYERS - 1);
 
@@ -115,6 +117,25 @@ async function play(c: GameClient, buildings: number, seed: number, drops: boole
   }
 }
 
+/** How long after its arrival time each trip's arrival reached the player (the test and the Worker share a clock). */
+function arrivalLateness(c: GameClient): number[] {
+  const late: number[] = [];
+  const trips = new Map<string, number>();
+  c.messages.forEach((m, i) => {
+    // A reconnect starts afresh: an arrival missed while offline must not be matched with a later message.
+    if (m.type === "SYNC_STATE") trips.clear();
+    if (m.type === "SELF_UPDATE" && m.self.trip) trips.set(`${m.self.trip.to}`, m.self.trip.arrivesAt);
+    if (m.type === "SELF_UPDATE" && m.self.buildingId !== null) {
+      const due = trips.get(`${m.self.buildingId}`);
+      if (due !== undefined) {
+        late.push(c.receivedAt[i] - due);
+        trips.delete(`${m.self.buildingId}`);
+      }
+    }
+  });
+  return late;
+}
+
 /** How late each round resolved after its deadline plus the grace period, as seen by one client. */
 function roundLateness(c: GameClient): number[] {
   const deadline = new Map<string, number>();
@@ -151,12 +172,22 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
       for (const c of clients) rooms.set(c.roomId, [...(rooms.get(c.roomId) ?? []), c]);
       expect([...rooms.values()].map((r) => r.length)).toEqual(Array(MATCHES).fill(PLAYERS));
 
+      // How far behind the test process itself runs: a busy test process makes every number below look worse.
+      const lag: number[] = [];
+      let tick = performance.now();
+      const lagTimer = setInterval(() => {
+        const now = performance.now();
+        lag.push(Math.max(0, now - tick - 50));
+        tick = now;
+      }, 50);
+
       const matchStart = Date.now();
       const bots = [...rooms.values()].flatMap((room, r) => {
         const buildings = buildingMapOfSize(room[0].all("SYNC_STATE")[0].match.buildingCount).count;
         return room.map((c, i) => play(c, buildings, SEED * 1000 + r * 100 + i, i < DROPPERS, matchStart));
       });
       await Promise.all(bots);
+      clearInterval(lagTimer);
       const playedMs = Date.now() - matchStart;
 
       // Every match produced one set of results, with every player placed once and a single winner.
@@ -193,15 +224,18 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
       const unexpected = closes.filter((code) => ![1000, CLOSE_ELIMINATED, CLOSE_MATCH_OVER].includes(code as number));
       expect(unexpected).toEqual([]);
 
-      // Rounds resolve close to their deadline.
-      const late = clients.flatMap(roundLateness).sort((a, b) => a - b);
-      expect(late.length).toBeGreaterThan(0);
-      expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
-
-      // The Worker did not crash or run out of resources.
-      expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
-
       // The report.
+      const late = clients.flatMap(roundLateness).sort((a, b) => a - b);
+      const arrivals = clients.flatMap(arrivalLateness).sort((a, b) => a - b);
+      const lags = lag.sort((a, b) => a - b);
+      const matchSeconds = [...rooms.values()]
+        .map((members) => {
+          const times = members.flatMap((c) =>
+            c.all("GAME_OVER").map((_m, k) => c.receivedAt[c.messages.indexOf(c.all("GAME_OVER")[k])]),
+          );
+          return (Math.min(...times) - matchStart) / 1000;
+        })
+        .sort((a, b) => a - b);
       const perType = new Map<string, number>();
       for (const c of clients) for (const m of c.messages) perType.set(m.type, (perType.get(m.type) ?? 0) + 1);
       const totalMessages = [...perType.values()].reduce((a, b) => a + b, 0);
@@ -213,10 +247,18 @@ describe.skipIf(!enabled)(`load: ${MATCHES} match(es) of ${PLAYERS} players, pla
         `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
         ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
         `  rounds resolved (per client): ${late.length}; lateness p50 ${percentile(late, 0.5)} ms, p95 ${percentile(late, 0.95)} ms, max ${late.at(-1)} ms`,
+        `  trip arrival reached the player: ${arrivals.length} trips; lateness p50 ${percentile(arrivals, 0.5)} ms, p95 ${percentile(arrivals, 0.95)} ms, max ${arrivals.at(-1)} ms`,
+        `  length of a match:            p50 ${percentile(matchSeconds, 0.5).toFixed(0)} s, p95 ${percentile(matchSeconds, 0.95).toFixed(0)} s, max ${matchSeconds.at(-1)?.toFixed(0)} s`,
+        `  test process timer lag:       p50 ${percentile(lags, 0.5).toFixed(0)} ms, p95 ${percentile(lags, 0.95).toFixed(0)} ms, max ${(lags.at(-1) ?? 0).toFixed(0)} ms (the bots' own load)`,
         `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
         "",
       ];
       console.log(lines.join("\n"));
+
+      // Rounds resolve close to their deadline, and the Worker did not crash or run out of resources.
+      expect(late.length).toBeGreaterThan(0);
+      expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
+      expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
     },
     MATCH_TIMEOUT_MS + 120_000,
   );
