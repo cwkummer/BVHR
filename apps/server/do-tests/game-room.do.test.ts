@@ -176,6 +176,18 @@ describe("the alarm", () => {
     expect(room.alarm).toBeNull();
   });
 
+  test("a socket that closes after the room has wiped itself is ignored (the close frames arrive after the wipe)", async () => {
+    const { stub } = await newMatch(120);
+    clock.advance(NO_SHOW_MS + 1_000);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await inspect(stub)).tables).toEqual([]);
+    const closed = { deserializeAttachment: () => ({ playerId: "a" }), close: () => {}, readyState: 3 };
+    await runInDurableObject(stub, async (room) => {
+      await room.webSocketClose(closed as unknown as WebSocket, 1000);
+    });
+    expect((await inspect(stub)).tables).toEqual([]); // still wiped: nothing was written or scheduled
+  });
+
   test("when the time limit passes the survivors share first place", async () => {
     const { stub, matchId } = await newMatch(1);
     clock.advance(61_000);

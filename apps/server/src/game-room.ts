@@ -395,6 +395,9 @@ export class GameRoom extends DurableObject<Env> {
       // Ignore already-closed sockets.
     }
 
+    // After the match is over the room has wiped its tables (the close frames of the sockets it closed arrive
+    // later): there is nobody left to mark absent and nothing to schedule.
+    if (this.wiped) return;
     if (playerId && !this.hub.hasOpenSocket(playerId, ws)) {
       this.markAbsent(playerId, Date.now());
       // The player's forfeit clock has started: make sure the alarm will be there when it runs out.

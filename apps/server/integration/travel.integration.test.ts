@@ -60,19 +60,27 @@ describe("where players start", () => {
 
 describe("trips", () => {
   test("a trip takes the same time for everyone to see, five seconds (here 0.3) for every step", async () => {
-    const [a, b] = await joinTogether(["t1", "t2"]);
-    const map = mapOf(a);
-    const from = a.building!;
-    const far = [...Array(map.count).keys()].reduce((best, id) =>
-      stepsBetween(map, from, id) > stepsBetween(map, from, best) ? id : best,
+    const pair = await joinTogether(["t1", "t2"]);
+    const map = mapOf(pair[0]);
+    const farthest = (from: number) =>
+      [...Array(map.count).keys()].reduce((best, id) =>
+        stepsBetween(map, from, id) > stepsBetween(map, from, best) ? id : best,
+      );
+    // Players start in random buildings, and one who starts in the middle of the map is within a step of
+    // everything: the one with the longer trip ahead travels.
+    const [a, b] = [...pair].sort(
+      (x, y) =>
+        stepsBetween(map, y.building!, farthest(y.building!)) - stepsBetween(map, x.building!, farthest(x.building!)),
     );
+    const from = a.building!;
+    const far = farthest(from);
     const steps = stepsBetween(map, from, far);
     expect(steps).toBeGreaterThanOrEqual(2);
 
     const left = Date.now();
     a.send({ type: "TRAVEL", to: far });
     const announced = await b.waitFor("TRIP_STARTED");
-    expect(announced.trip).toMatchObject({ playerId: "t1", username: "T1", from, to: far });
+    expect(announced.trip).toMatchObject({ playerId: a.userId, from, to: far });
     expect(announced.trip.arrivesAt - announced.trip.departedAt).toBe(steps * STEP_MS);
     // While on the road the player is in no building.
     const own = await a.waitFor("SELF_UPDATE", (m) => m.self.trip !== null);

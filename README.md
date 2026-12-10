@@ -292,13 +292,19 @@ To see two players, use a second browser profile with another Google account.
 
 ## Testing
 
-| Command                    | What it runs                                                                                                                                                                                                          | Time                                    |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `bun run lint`             | Biome lint and format check (`bun run lint:fix` applies fixes). Direct Cloudflare storage and D1 calls, and bare Drizzle D1 queries, are banned outside `apps/server/src/cf-async.ts` (use its helpers and `d1Query`) | under a second                          |
-| `bun run typecheck`        | `shared`, then the server (including both kinds of test files), then the client, with the TypeScript 7 compiler (`tsc`)                                                                                               | about 2 seconds                         |
-| `bun run test`             | Unit tests: the server's in `apps/server/src/__tests__` and the client's in `apps/client/src/__tests__`                                                                                                               | seconds                                 |
-| `bun run test:do`          | Durable Object tests (`apps/server/do-tests`): the `Lobby` and `GameRoom` classes run inside the real Workers runtime under vitest, with a controlled clock and no sockets                                            | a few seconds                           |
-| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database                                                                                                                                    | about 2 minutes (files run in parallel) |
+| Command                    | What it runs                                                                                                                                                                                                                    | Time                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `bun run lint`             | Biome lint and format check (`bun run lint:fix` applies fixes). Direct Cloudflare storage and D1 calls, and bare Drizzle D1 queries, are banned outside `apps/server/src/cf-async.ts` (use its helpers and `d1Query`)           | under a second                          |
+| `bun run typecheck`        | `shared`, then the server (including both kinds of test files), then the client, with the TypeScript 7 compiler (`tsc`)                                                                                                         | about 2 seconds                         |
+| `bun run test`             | Unit tests: the server's in `apps/server/src/__tests__` and the client's in `apps/client/src/__tests__`                                                                                                                         | seconds                                 |
+| `bun run test:do`          | Durable Object tests (`apps/server/do-tests`): the `Lobby` and `GameRoom` classes run inside the real Workers runtime under vitest, with a controlled clock and no sockets                                                      | a few seconds                           |
+| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database                                                                                                                                              | about 2 minutes (files run in parallel) |
+| `bun run test:load`        | Load test, **not run in CI or by `test:integration`**: bots play whole matches of up to 20 players to the end against a local Worker and a report is printed (`LOAD_PLAYERS`, `LOAD_MATCHES`, `LOAD_SEED`; see the file header) | a few minutes                           |
+
+The load test (`apps/server/integration/load/`) is off unless `LOAD_TEST=1` is set, which `bun run test:load` does. Its bots
+travel, fight, flee and drop and reconnect, and it checks that every match ends with each player placed once, that no
+socket closes unexpectedly, that rounds resolve close to their deadline and that the Worker logs no crash. Local numbers
+only compare one change with another; they say little about Cloudflare's real latency.
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, travel between buildings (trip timing, who can see whom), live duel rounds (default attack, flee),
 per-lobby stat choice, lobby and match flow and rate limits. See
