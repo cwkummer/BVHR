@@ -5,50 +5,8 @@
     {
       "idx": 0,
       "version": "6",
-      "when": 1795203488932,
-      "tag": "0000_shiny_norrin_radd",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1795204023188,
-      "tag": "0001_hard_betty_ross",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1796462030311,
-      "tag": "0002_special_sphinx",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1796890574732,
-      "tag": "0003_acoustic_secret_warriors",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1796892337212,
-      "tag": "0004_tan_exodus",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1796896107552,
-      "tag": "0005_famous_exodus",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "6",
-      "when": 1796896224637,
-      "tag": "0006_dusty_redwing",
+      "when": 1796899994407,
+      "tag": "0000_light_jasper_sitwell",
       "breakpoints": true
     }
   ]

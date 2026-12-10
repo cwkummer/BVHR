@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "dff5c517-aa86-4293-b64d-df34f2226de4",
+  "id": "4754b609-274f-441a-b125-30e096db2b8c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "battles": {
@@ -35,43 +35,70 @@
           "notNull": true,
           "autoincrement": false
         },
-        "active_turn_player_id": {
-          "name": "active_turn_player_id",
+        "fighters_json": {
+          "name": "fighters_json",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "turn_number": {
-          "name": "turn_number",
+        "rounds_json": {
+          "name": "rounds_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
+        "round": {
+          "name": "round",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
           "default": 1
         },
-        "turn_deadline_at": {
-          "name": "turn_deadline_at",
+        "round_started_at": {
+          "name": "round_started_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "p1_timeouts": {
-          "name": "p1_timeouts",
+        "round_ends_at": {
+          "name": "round_ends_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false,
-          "default": 0
+          "autoincrement": false
         },
-        "p2_timeouts": {
-          "name": "p2_timeouts",
+        "hp1_half": {
+          "name": "hp1_half",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false,
-          "default": 0
+          "autoincrement": false
+        },
+        "hp2_half": {
+          "name": "hp2_half",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "action1": {
+          "name": "action1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "action2": {
+          "name": "action2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "status": {
           "name": "status",
@@ -83,11 +110,11 @@
         }
       },
       "indexes": {
-        "idx_battles_status_deadline": {
-          "name": "idx_battles_status_deadline",
+        "idx_battles_status_ends": {
+          "name": "idx_battles_status_ends",
           "columns": [
             "status",
-            "turn_deadline_at"
+            "round_ends_at"
           ],
           "isUnique": false
         }
@@ -97,8 +124,8 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "pending_rewards": {
-      "name": "pending_rewards",
+    "match_state": {
+      "name": "match_state",
       "columns": {
         "id": {
           "name": "id",
@@ -107,52 +134,44 @@
           "notNull": true,
           "autoincrement": false
         },
-        "user_id": {
-          "name": "user_id",
+        "region": {
+          "name": "region",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "xp": {
-          "name": "xp",
+        "started_at": {
+          "name": "started_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "gold": {
-          "name": "gold",
+        "ends_at": {
+          "name": "ends_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
+        "status": {
+          "name": "status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": 0
+          "default": "'ACTIVE'"
         },
-        "next_retry_at": {
-          "name": "next_retry_at",
-          "type": "integer",
+        "results_json": {
+          "name": "results_json",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         }
       },
-      "indexes": {
-        "idx_pending_rewards_retry": {
-          "name": "idx_pending_rewards_retry",
-          "columns": [
-            "next_retry_at"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -191,38 +210,6 @@
           "autoincrement": false,
           "default": 120
         },
-        "hp": {
-          "name": "hp",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 100
-        },
-        "max_hp": {
-          "name": "max_hp",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 100
-        },
-        "attack": {
-          "name": "attack",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 15
-        },
-        "defense": {
-          "name": "defense",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 6
-        },
         "current_zone_id": {
           "name": "current_zone_id",
           "type": "text",
@@ -233,6 +220,121 @@
         "battle_id": {
           "name": "battle_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "battle_cooldown_until": {
+          "name": "battle_cooldown_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "roster": {
+      "name": "roster",
+      "columns": {
+        "player_id": {
+          "name": "player_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "username": {
+          "name": "username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attack": {
+          "name": "attack",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "defense": {
+          "name": "defense",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "stamina": {
+          "name": "stamina",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "weapon_bonus": {
+          "name": "weapon_bonus",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "armor_bonus": {
+          "name": "armor_bonus",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "place": {
+          "name": "place",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "eliminated_at": {
+          "name": "eliminated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "absent_since": {
+          "name": "absent_since",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "has_connected": {
+          "name": "has_connected",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "x": {
+          "name": "x",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "y": {
+          "name": "y",
+          "type": "real",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

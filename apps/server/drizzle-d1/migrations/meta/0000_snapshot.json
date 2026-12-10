@@ -1,11 +1,11 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6e63581f-8479-4c06-b53a-b128ddaa3e60",
+  "id": "9bedc4f3-fdf4-4341-85c6-c930d13d1aaf",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
-    "reward_claims": {
-      "name": "reward_claims",
+    "matches": {
+      "name": "matches",
       "columns": {
         "id": {
           "name": "id",
@@ -14,32 +14,40 @@
           "notNull": true,
           "autoincrement": false
         },
-        "user_id": {
-          "name": "user_id",
+        "region": {
+          "name": "region",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "xp": {
-          "name": "xp",
-          "type": "integer",
+        "status": {
+          "name": "status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "gold": {
-          "name": "gold",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
+          "autoincrement": false,
+          "default": "'ACTIVE'"
         },
         "created_at": {
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "results_json": {
+          "name": "results_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },
@@ -80,53 +88,28 @@
           "notNull": true,
           "autoincrement": false
         },
-        "level": {
-          "name": "level",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "xp": {
-          "name": "xp",
+        "weapon_bonus": {
+          "name": "weapon_bonus",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
           "default": 0
         },
-        "gold": {
-          "name": "gold",
+        "armor_bonus": {
+          "name": "armor_bonus",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": 50
+          "default": 0
         },
-        "max_hp": {
-          "name": "max_hp",
-          "type": "integer",
+        "match_id": {
+          "name": "match_id",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 100
-        },
-        "attack": {
-          "name": "attack",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 15
-        },
-        "defense": {
-          "name": "defense",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 6
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -134,6 +117,13 @@
           "name": "users_google_sub_unique",
           "columns": [
             "google_sub"
+          ],
+          "isUnique": true
+        },
+        "users_username_lower_unique": {
+          "name": "users_username_lower_unique",
+          "columns": [
+            "lower(\"username\")"
           ],
           "isUnique": true
         }
@@ -152,6 +142,14 @@
     "columns": {}
   },
   "internal": {
-    "indexes": {}
+    "indexes": {
+      "users_username_lower_unique": {
+        "columns": {
+          "lower(\"username\")": {
+            "isExpression": true
+          }
+        }
+      }
+    }
   }
 }
