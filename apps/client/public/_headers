@@ -3,8 +3,8 @@
 #
 # Content-Security-Policy:
 #  - scripts only from this site and Google Identity Services (sign-in); no inline scripts, no eval
-#    (GameSceneController imports "pixi.js/unsafe-eval" so Pixi needs none);
-#  - styles may be inline because React and Pixi set style attributes; Google's sign-in button loads its own stylesheet;
+#    (the client has no canvas or other code that needs them);
+#  - styles may be inline because React sets style attributes (the travellers on the map); Google's sign-in button loads its own stylesheet;
 #  - connections only to this site (REST and the WebSocket) and Google's sign-in endpoint;
 #  - the page cannot be framed, and cannot be given a different <base> or form target.
 /*

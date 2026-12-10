@@ -1,5 +1,5 @@
 {
-  // TypeScript compiler configuration for the browser client and shared protocol/zone modules.
+  // TypeScript compiler configuration for the browser client and shared protocol/building-map modules.
   "compilerOptions": {
     // Target modern ES2022 features supported by evergreen browsers and Vite bundles.
     "target": "ES2022",

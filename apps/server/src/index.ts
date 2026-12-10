@@ -341,7 +341,7 @@ const app = baseApp
     const stub = getRoomStub(c.env, matchId, parsedRoom.continent);
     const headers = new Headers(c.req.raw.headers);
     // `set` replaces any client-supplied value, and only the verified user id is forwarded. The room reads
-    // everything else about the player (name, stats, position) from its own roster, and turns away anyone not on it.
+    // everything else about the player (name, stats, building) from its own roster, and turns away anyone not on it.
     headers.set("X-Player-Id", userId);
 
     return stub.fetch(new Request(c.req.url, { headers }));

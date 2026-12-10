@@ -529,9 +529,9 @@ export default function App() {
     handleShardUnavailable,
   );
 
-  // The player id the canvas is drawn for. `selfId` is cleared whenever the socket drops, but the canvas
-  // must stay mounted across a reconnect (rebuilding the whole Pixi scene causes a blank flash), so keep
-  // the last known id until the user signs out.
+  // The player id the game screen is shown for. `selfId` is cleared whenever the socket drops, but the
+  // screen must stay mounted across a reconnect (it would flash blank), so keep the last known id until the
+  // user signs out.
   const [lastSelfId, setLastSelfId] = useState<string | null>(null);
   useEffect(() => {
     if (selfId) setLastSelfId(selfId);

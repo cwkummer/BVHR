@@ -87,7 +87,7 @@ describe("fleeing", () => {
     await a.waitFor("BATTLE_ENDED", undefined, 10_000);
     const trip = (await a.waitFor("TRIP_STARTED", (m) => m.trip.playerId === "fleea")).trip;
     await waitUntil(() => a.building === trip.to, 5_000, "the fleer to arrive next door");
-    // Walking back into the building where the other player is waiting starts a new duel at once.
+    // Travelling back into the building where the other player is waiting starts a new duel at once.
     const mark = a.mark();
     await a.travelTo(home);
     await a.waitFor("BATTLE_STARTED", undefined, 10_000, mark);

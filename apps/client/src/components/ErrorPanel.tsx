@@ -1,5 +1,5 @@
 /**
- * Full-area error message with recovery buttons, shared by the error boundaries and the game canvas.
+ * Full-area error message with recovery buttons, shared by the error boundaries and the building map.
  * Recovery is always possible: "Reload page" works whatever broke, and "Try again" is shown when the caller
  * can retry without a reload.
  */

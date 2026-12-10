@@ -30,7 +30,7 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    │          ▼
    └──►  GameRoom Durable Object     one per match, e.g. "na-3f9a0c41b2de", created for a fixed roster
             in-memory live state  ──  mirrored to the room's SQLite
-            (match_state, roster, players, battles)
+            (match_state, roster, battles)
             wipes itself when the match is over and its result is in D1
 ```
 
@@ -75,8 +75,8 @@ The room is the authoritative game server for one match. It is created by the lo
 - **The map.** There are 4 buildings per player in the match, on a square-ish grid (`shared/building-map.ts`);
   labels are a row letter and a column number (A1, B3, …). Each player starts in a random, different building. A
   player in a building (not in a duel or on a trip) sends `TRAVEL {to}` to go to any other building. A trip takes
-  5 seconds per step, where a step is one cell in any of the 8 directions (`MATCH_TRAVEL_STEP_MS` shortens it for
-  tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
+  5 seconds per step, where a step is one cell in any of the 8 directions (`MATCH_TRAVEL_STEP_MS` shortens it and
+  `MATCH_ORDERED_START=1` puts players in buildings 0, 1, 2… instead of random ones; both are for tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
   departure and arrival time); players inside buildings are invisible, and each client only knows its own building,
   trip and HP. A reconnecting client gets only the trips in progress.
 - **Stats.** Every time a player joins a lobby they pick a build (5/4/3 assigned to Attack, Defense and

@@ -13,9 +13,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // Keep React in its own long-lived chunk so app-only changes do not re-download it. PixiJS is
-        // deliberately NOT named here: it must stay bundled with the lazy-loaded canvas (naming it pulls
-        // Vite's shared dynamic-import helper into that chunk and makes the entry bundle preload all of Pixi).
+        // Keep React in its own long-lived chunk so app-only changes do not re-download it.
         manualChunks(id) {
           if (
             id.includes("/node_modules/react-dom/") ||
