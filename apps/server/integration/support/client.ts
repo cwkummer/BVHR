@@ -81,6 +81,8 @@ export class GameClient {
   zone: string | null = null;
   battle: BattleState | null = null;
   closeCode: number | null = null;
+  /** How many "pong" replies to our "ping" frames have arrived. */
+  pongs = 0;
   roomId = "";
   private ws!: WebSocket;
   private pinger: ReturnType<typeof setInterval> | null = null;
@@ -162,7 +164,10 @@ export class GameClient {
   }
 
   private onMessage(raw: string) {
-    if (raw === "pong") return;
+    if (raw === "pong") {
+      this.pongs++;
+      return;
+    }
     const m = JSON.parse(raw) as ServerMessage;
     this.messages.push(m);
     switch (m.type) {
@@ -200,6 +205,12 @@ export class GameClient {
 
   send(msg: ClientMessage): void {
     this.ws.send(JSON.stringify(msg));
+  }
+
+  /** Stops the automatic pings, as a connection that died without telling anyone would. */
+  stopPinging(): void {
+    if (this.pinger) clearInterval(this.pinger);
+    this.pinger = null;
   }
 
   /** Sends a raw frame exactly as given (for malformed or binary input a real client would never send). */

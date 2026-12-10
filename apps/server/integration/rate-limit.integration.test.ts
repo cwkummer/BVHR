@@ -74,4 +74,13 @@ describe("rate limits", () => {
     expect(refusedAt).toBeLessThanOrEqual(240);
     expect(statuses.slice(0, refusedAt).every((s) => s === 200)).toBe(true);
   });
+
+  test("leaving the queue has its own limit too", async () => {
+    // Users "a" and "b" have used up other routes; this one is counted separately.
+    const statuses = await sendUntilRefused(120, async () => (await post(server, "/api/lobby/leave", "a")).status);
+    const refusedAt = statuses.indexOf(429);
+    expect(refusedAt).toBeGreaterThanOrEqual(120);
+    expect(refusedAt).toBeLessThanOrEqual(240);
+    expect(statuses.slice(0, refusedAt).every((s) => s === 200)).toBe(true);
+  });
 });

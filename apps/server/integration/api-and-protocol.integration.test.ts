@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { GameClient, post, sleep, waitUntil } from "./support/client";
 import { startServer, type TestServer } from "./support/server";
 
-const USERS = Array.from({ length: 12 }, (_, n) => `a${String(n).padStart(2, "0")}`);
+const USERS = Array.from({ length: 24 }, (_, n) => `a${String(n).padStart(2, "0")}`);
 let server: TestServer;
 let clients: GameClient[] = [];
 let next = 0;
@@ -73,6 +73,24 @@ describe("join input", () => {
     expect(res.status).toBe(400);
     // Still not queued: with no stats the player is asked to choose.
     expect((await post(server, "/api/join", a)).json).toEqual({ status: "choose_stats" });
+  });
+});
+
+describe("assignments that point at nothing", () => {
+  const dangling = "na-0123456789ab";
+
+  test("a player assigned to a match that does not exist is freed and asked to choose stats again", async () => {
+    const [a] = fresh(1);
+    server.db.run("UPDATE users SET match_id = ? WHERE id = ?", [dangling, a]);
+    expect((await post(server, "/api/join", a)).json).toEqual({ status: "choose_stats" });
+    expect(server.db.query("SELECT match_id FROM users WHERE id = ?").get(a)).toEqual({ match_id: null });
+  });
+
+  test("leaving a match that does not exist succeeds and clears the assignment", async () => {
+    const [a] = fresh(1);
+    server.db.run("UPDATE users SET match_id = ? WHERE id = ?", [dangling, a]);
+    expect((await post(server, "/api/match/leave", a)).json).toEqual({ ok: true });
+    expect(server.db.query("SELECT match_id FROM users WHERE id = ?").get(a)).toEqual({ match_id: null });
   });
 });
 
@@ -169,4 +187,38 @@ describe("what a connected player can send", () => {
     await sleep(400);
     expect(ca.x).toBe(stopped);
   });
+
+  test("a ping frame is answered with a pong", async () => {
+    const { ca } = await pair();
+    const before = ca.pongs;
+    ca.sendRaw("ping");
+    await waitUntil(() => ca.pongs > before, 3_000, "a pong");
+  });
+
+  test("movement input is ignored while in a duel", async () => {
+    const { ca, cb } = await pair();
+    await ca.walkInto("tavern");
+    await cb.walkInto("tavern");
+    await ca.waitFor("BATTLE_STARTED");
+    const mark = ca.mark();
+    ca.send({ type: "WASD", dx: 1, dy: 0 });
+    cb.send({ type: "WASD", dx: 0, dy: 1 });
+    await sleep(500);
+    // Nobody in a duel moves, so the room has no position changes to broadcast.
+    expect(ca.all("SNAPSHOT", mark)).toHaveLength(0);
+  });
+});
+
+describe("a connection that goes silent", () => {
+  test("the room drops its player from the world after about 15 seconds without a ping", async () => {
+    const [a, b] = fresh(2);
+    const [ca, cb] = await GameClient.joinMatch(server, [a, b]);
+    clients.push(ca, cb);
+    const mark = cb.mark();
+    ca.stopPinging();
+    const left = await cb.waitFor("PLAYER_LEFT", (m) => m.playerId === a, 30_000, mark);
+    expect(left.playerId).toBe(a);
+    // The other player, who kept pinging, is untouched.
+    expect(cb.isOpen).toBe(true);
+  }, 60_000);
 });
