@@ -8,6 +8,7 @@
  *   LOAD_MATCHES   matches played at the same time, 1 to 100 (default 1)
  *   LOAD_LEAD      batches allowed to be joining on top of LOAD_MATCHES running games (default 2), so that a game's
  *                  replacement has joined by the time it ends
+ *   LOAD_GAMES_LOG a file that gets a line each second with the games running and the batches joining
  *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
  *                  ends, so LOAD_MATCHES stay running until the last ones finish
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
@@ -20,7 +21,9 @@
  * that the Worker logs no crash, then prints a report. Numbers from a local run only compare one change with
  * another: they say little about Cloudflare's real latency.
  */
+
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { buildingMapOfSize } from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
@@ -37,6 +40,7 @@ const PLAYERS = intEnv("LOAD_PLAYERS", 20, 2, 20);
 const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const LEAD = intEnv("LOAD_LEAD", 2, 0, 10);
+const GAMES_LOG = process.env.LOAD_GAMES_LOG ?? "";
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing, so a whole match takes minutes at most. */
@@ -235,7 +239,10 @@ describe.skipIf(!enabled)(
           const n = running();
           if (steadyFrom === 0 && n >= MATCHES) steadyFrom = Date.now();
           if (steadyFrom > 0 && launched < TOTAL) sampled.push(n);
+          // The games running and the batches still joining, once a second, for a monitor that reads the file.
+          if (GAMES_LOG) appendFileSync(GAMES_LOG, `${n} ${inFlight - n}\n`);
         }, 1_000);
+        if (GAMES_LOG) writeFileSync(GAMES_LOG, "");
         launch();
         await everyBotDone;
         clearInterval(watcher);
