@@ -168,7 +168,6 @@ describe.skipIf(!enabled)(
       async () => {
         const rooms = new Map<string, GameClient[]>();
         const roomStart = new Map<string, number>();
-        let joined = 0;
 
         // How far behind the test process itself runs: a busy test process makes every number below look worse.
         const lag: number[] = [];
@@ -179,36 +178,65 @@ describe.skipIf(!enabled)(
           tick = now;
         }, 50);
 
-        // MATCHES slots each play one match after another until TOTAL have been played. Batches join one at a time,
-        // so the lobby never mixes the players of two batches.
-        let nextBatch = 0;
-        let joinLock: Promise<unknown> = Promise.resolve();
-        const slot = async () => {
-          for (;;) {
-            const batch = nextBatch++;
-            if (batch >= TOTAL) return;
-            const ids = users.slice(batch * PLAYERS, (batch + 1) * PLAYERS).map((u) => u.id);
-            const joining = joinLock.then(() => {
-              const t = Date.now();
-              return GameClient.joinMatch(server, ids).then((members) => {
-                joined += Date.now() - t;
-                return members;
-              });
+        // Keeps MATCHES games running: a new batch of players joins the moment a game ends (its GAME_OVER arrives), and
+        // batches join in parallel. The lobby starts a match as soon as 20 players are queued, so a room may hold
+        // players of two batches; rooms are told apart by their id.
+        const botsInAll = TOTAL * PLAYERS;
+        let launched = 0; // batches that have started joining
+        let inFlight = 0; // launched batches whose game has not ended
+        let finishedBots = 0;
+        let steadyFrom = 0; // when MATCHES games were first running at once
+        const roomOver = new Set<string>();
+        const sampled: number[] = []; // games running, once a second, while new batches were still being launched
+        let allBotsDone!: () => void;
+        let botFailed!: (e: unknown) => void;
+        const everyBotDone = new Promise<void>((resolve, reject) => {
+          allBotsDone = resolve;
+          botFailed = reject;
+        });
+        const matchStart = Date.now();
+
+        const playFrom = async (id: string, batch: number, i: number) => {
+          const c = await GameClient.join(server, id);
+          clients.push(c);
+          const members = rooms.get(c.roomId) ?? [];
+          rooms.set(c.roomId, members);
+          members.push(c);
+          if (members.length === PLAYERS) roomStart.set(c.roomId, Date.now());
+          const buildings = buildingMapOfSize(c.all("SYNC_STATE")[0].match.buildingCount).count;
+          await play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, Date.now());
+        };
+        const launch = () => {
+          while (launched < TOTAL && inFlight < MATCHES) {
+            const batch = launched++;
+            inFlight++;
+            users.slice(batch * PLAYERS, (batch + 1) * PLAYERS).forEach((u, i) => {
+              playFrom(u.id, batch, i).then(() => {
+                if (++finishedBots === botsInAll) allBotsDone();
+              }, botFailed);
             });
-            joinLock = joining.catch(() => {});
-            const room = await joining;
-            clients.push(...room);
-            rooms.set(room[0].roomId, room);
-            const start = Date.now();
-            roomStart.set(room[0].roomId, start);
-            const buildings = buildingMapOfSize(room[0].all("SYNC_STATE")[0].match.buildingCount).count;
-            await Promise.all(
-              room.map((c, i) => play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, start)),
-            );
           }
         };
-        const matchStart = Date.now();
-        await Promise.all(Array.from({ length: MATCHES }, slot));
+        const running = () => [...rooms].filter(([id, m]) => m.length === PLAYERS && !roomOver.has(id)).length;
+        const watcher = setInterval(() => {
+          for (const [id, members] of rooms) {
+            if (roomOver.has(id) || members.length < PLAYERS) continue;
+            if (members.some((c) => c.all("GAME_OVER").length > 0)) {
+              roomOver.add(id);
+              inFlight--;
+            }
+          }
+          launch();
+        }, 100);
+        const sampler = setInterval(() => {
+          const n = running();
+          if (steadyFrom === 0 && n >= MATCHES) steadyFrom = Date.now();
+          if (steadyFrom > 0 && launched < TOTAL) sampled.push(n);
+        }, 1_000);
+        launch();
+        await everyBotDone;
+        clearInterval(watcher);
+        clearInterval(sampler);
         clearInterval(lagTimer);
         const playedMs = Date.now() - matchStart;
         expect([...rooms.values()].map((r) => r.length)).toEqual(Array(TOTAL).fill(PLAYERS));
@@ -290,7 +318,7 @@ describe.skipIf(!enabled)(
         const lines = [
           "",
           `Load report: ${TOTAL} match(es), ${MATCHES} at a time, x ${PLAYERS} players, seed ${SEED}`,
-          `  time spent queueing and joining (batches one at a time): ${joined} ms`,
+          `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / Math.max(1, sampled.length)).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`,
           `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
           `  messages received in total:   ${totalMessages} (${(totalMessages / clients.length).toFixed(0)} per player, ${(totalMessages / (playedMs / 1000)).toFixed(0)} per second)`,
           ...[...perType].sort((a, b) => b[1] - a[1]).map(([t, n]) => `    ${t.padEnd(16)} ${n}`),
