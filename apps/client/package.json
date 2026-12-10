@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "hono": "^5.0.1",
-    "pixi.js": "^8.23.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "shared": "workspace:*"
@@ -24,7 +23,7 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   },
-  "_comment_overview": "Client workspace manifest for the BHVR Edge RPG React + PixiJS v8 + Tailwind CSS v4 frontend. Uses Vite for bundling and dev proxying (/api and /ws) to the Cloudflare Worker backend.",
+  "_comment_overview": "Client workspace manifest for the BHVR Edge RPG React + Tailwind CSS v4 frontend. Uses Vite for bundling and dev proxying (/api and /ws) to the Cloudflare Worker backend.",
   "_comment_scripts": {
     "dev": "Starts the Vite development server with HMR and backend proxy rules.",
     "typecheck": "Typechecks the client against the server's emitted AppType declarations.",
@@ -32,7 +31,6 @@
   },
   "_comment_dependencies": {
     "hono": "Provides typed RPC client utilities (hono/client) matching the server's AppType export.",
-    "pixi.js": "Renders the 2D overworld map, buildings, walls, and interpolated player sprites on HTML5 Canvas.",
     "react": "Core UI library for authentication, matchmaking status, HUD controls, and BattleModal.",
     "react-dom": "DOM renderer for mounting React components into #root."
   }

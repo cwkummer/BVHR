@@ -21,18 +21,19 @@ These also run in CI (`.github/workflows/ci.yml`) on every push, in parallel wit
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `connection`       | auth failures, the WebSocket upgrade (tickets bound to one match, roster-only access, forged identity header), roster messages, leaving and returning to the same match, second-tab takeover                                                     |
 | `lobby`            | queueing, stats chosen on each lobby join (`choose_stats`, invalid stats refused), leaving the queue, the start countdown, a full queue starting at once, fixed rosters, players who stop polling (3 players per match, 4 s wait on this server) |
-| `match`            | elimination and no spectating, the last player standing winning, results, "Back to lobby", the room wiping itself, a dropped player staying in a duel until it is over and on the roster afterwards                                              |
+| `match`            | elimination and no spectating, the last player standing winning, results, "Back to lobby", the room wiping itself, a dropped player fighting on with the default Attack and staying on the map                                                   |
+| `travel`           | random distinct starting buildings, trip timing and visibility (travellers only, no leaks to bystanders), diagonal steps, reconnecting during a trip, fighting a dropped player                                                                  |
 | `match-timeout`    | a match nobody finishes ends at its time limit with the survivors sharing first place (takes about a minute)                                                                                                                                     |
-| `battle-rounds`    | zone encounters, the stats chosen for the game, live rounds (default Attack when nobody chooses, last choice counts, late choices ignored), the grace period, no rewards                                                                         |
+| `battle-rounds`    | pairing in a building, the stats chosen for the game, live rounds (default Attack when nobody chooses, last choice counts, late choices ignored), the grace period, no rewards                                                                   |
 | `battle-fleeing`   | fleeing (no attack that round, still hit, nobody eliminated, both may flee), dropping out of and resuming a duel                                                                                                                                 |
 | `battle-rematch`   | rematch rules: the loser is out, the winner fights on, a player who fled can be fought again                                                                                                                                                     |
-| `api-and-protocol` | bad input to the HTTP API and the WebSocket (sign-in and join bodies, unknown users, junk frames, floods), movement limits, duels freezing movement, dangling match assignments, silent connections                                              |
-| `forfeit`          | a player who never connects, or drops and stays away, is eliminated and the match ends; a player who returns in time is not (limits shortened to 4 s and 6 s)                                                                                    |
+| `api-and-protocol` | bad input to the HTTP API and the WebSocket (sign-in and join bodies, unknown users, junk frames, floods), what a connected player can send (travel only from a building, not mid-duel or mid-trip), dangling match assignments                  |
+| `forfeit`          | a player who never connects, a silent connection, or drops and stays away, is eliminated and the match ends; a player who returns in time is not (limits shortened to 4 s and 6 s)                                                               |
 | `rate-limit`       | sign-in, join and leave-match limits: 429 with `Retry-After`, per-client and per-user buckets                                                                                                                                                    |
 
 The three `battle-*` files share their setup in `support/battle-suite.ts`.
 
-`support/client.ts` has a small scripted `GameClient` (queue and join a match, walk into a building, wait for a message) that new tests can reuse.
+`support/client.ts` has a small scripted `GameClient` (queue and join a match, travel to a building, wait for a message) that new tests can reuse.
 
 Not covered: a real D1 outage on Cloudflare and real Google sign-in.
 

@@ -1,4 +1,4 @@
-import m0000 from "./0000_light_jasper_sitwell.sql";
+import m0000 from "./0000_slippery_doctor_strange.sql";
 import journal from "./meta/_journal.json";
 
 export default {

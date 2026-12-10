@@ -3,13 +3,11 @@
  * Stays up until the player dismisses it, so the outcome is never missed. There are no rewards.
  */
 import { useEffect, useRef } from "react";
-import type { PlayerSnapshot } from "shared/protocol";
 import type { BattleResult } from "../hooks/useGameRoom";
 
 type Props = {
   myId: string;
   result: BattleResult;
-  roster: Record<string, PlayerSnapshot>;
   onClose: () => void;
 };
 
@@ -28,9 +26,8 @@ export function describeBattleResult(
   return { title: "Opponent fled", subtitle: `${opponentName} ran away.`, tone: "neutral" };
 }
 
-export function BattleResultModal({ myId, result, roster, onClose }: Props) {
-  const opponentId = result.participantIds.find((id) => id !== myId);
-  const opponentName = (opponentId && roster[opponentId]?.username) || "your opponent";
+export function BattleResultModal({ myId, result, onClose }: Props) {
+  const opponentName = result.opponentName ?? "your opponent";
   const { title, subtitle, tone } = describeBattleResult(result, myId, opponentName);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 

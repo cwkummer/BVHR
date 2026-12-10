@@ -61,6 +61,8 @@ describe("matchConfigFromEnv", () => {
         MATCH_MAX_MINUTES: "5",
         MATCH_NO_SHOW_SECONDS: "10",
         MATCH_ABSENT_SECONDS: "20",
+        MATCH_TRAVEL_STEP_MS: "200",
+        MATCH_ORDERED_START: "1",
       }),
     ).toEqual({
       maxPlayers: 8,
@@ -69,6 +71,8 @@ describe("matchConfigFromEnv", () => {
       maxMinutes: 5,
       noShowSeconds: 10,
       absentSeconds: 20,
+      travelStepMs: 200,
+      orderedStart: true,
     });
   });
 
@@ -77,5 +81,14 @@ describe("matchConfigFromEnv", () => {
     expect(matchConfigFromEnv({ MATCH_MIN_PLAYERS: "1" }).minPlayers).toBe(MATCH_CONFIG.minPlayers);
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "4", MATCH_MIN_PLAYERS: "9" }).minPlayers).toBe(4);
     expect(matchConfigFromEnv({ MATCH_START_WAIT_SECONDS: "0" }).startWaitSeconds).toBe(0);
+    for (const bad of ["abc", "5", "100000", "1.5", ""]) {
+      expect(matchConfigFromEnv({ MATCH_TRAVEL_STEP_MS: bad }).travelStepMs).toBe(5000);
+    }
+    expect(matchConfigFromEnv({ MATCH_ORDERED_START: "0" }).orderedStart).toBe(false);
+    expect(matchConfigFromEnv({ MATCH_ORDERED_START: "yes" }).orderedStart).toBe(false);
+  });
+
+  test("a real game takes 5 seconds a step and starts players in random buildings", () => {
+    expect(MATCH_CONFIG).toMatchObject({ travelStepMs: 5000, orderedStart: false });
   });
 });

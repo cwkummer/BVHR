@@ -1,49 +1,66 @@
 /**
- * Rematch rules: the loser is out, the winner fights on, and a player who fled can be fought again.
- * Part of the duel suites; see `support/battle-suite.ts` for the shared setup. A round is `ROUND` ms here.
+ * What happens after a duel: the loser is out, the winner fights the next player waiting in the building at once
+ * (with the hit points left from the first duel), and a player arriving at a building where a duel is going waits
+ * their turn. Part of the duel suites; see `support/battle-suite.ts` for the shared setup. A round is `ROUND` ms here.
  */
 import { describe, expect, test } from "bun:test";
 import { useBattleServer } from "./support/battle-suite";
-import { sleep } from "./support/client";
+import { waitUntil } from "./support/client";
 
 const battle = useBattleServer();
-const { joinTogether, meetInTavern } = battle;
+const { joinTogether } = battle;
 
-describe("rematches", () => {
-  test("after a duel the eliminated player is out; the winner stays and fights the next player", async () => {
+describe("after a duel", () => {
+  test("the loser is out and everyone is told who killed whom; the winner at once fights the player who was waiting, with the hit points they have left", async () => {
     const [a, b, c] = await joinTogether(["rema", "remb", "remc"]);
-    await a.walkInto("tavern");
-    await b.walkInto("tavern");
+    const home = a.building!;
+    await b.travelTo(home);
+    const first = await a.waitFor("BATTLE_STARTED");
+    // C sets off for the same building and arrives while the duel is being played: it waits inside.
+    await c.travelTo(home);
+    expect(c.all("BATTLE_STARTED")).toHaveLength(0);
+    expect(a.all("BATTLE_ENDED")).toHaveLength(0);
+
     const end = await a.waitFor("BATTLE_ENDED", undefined, 30_000);
     const winner = end.loserId === "rema" ? b : a;
     const loser = winner === a ? b : a;
 
-    // The loser is out of the match (no spectating); the winner and the newcomer are the two left.
+    // The loser is out of the match (no spectating) ...
     const out = await loser.waitFor("ELIMINATED");
     expect(out).toMatchObject({ place: 3, playersTotal: 3 });
     expect(winner.all("ELIMINATED")).toHaveLength(0);
-    expect(c.all("PLAYER_LEFT").map((m) => m.playerId)).toEqual([loser.userId]);
-
-    // Past the 3s post-duel immunity the winner fights whoever walks in next.
-    await sleep(3_200);
-    await c.walkInto("tavern");
-    const started = await c.waitFor("BATTLE_STARTED");
-    expect([started.battle.player1Id, started.battle.player2Id].sort()).toEqual([winner.userId, "remc"].sort());
+    // ... everyone hears who killed whom, by name only ...
+    for (const client of [a, b, c]) {
+      const kill = await client.waitFor("PLAYER_KILLED");
+      expect(kill).toEqual({
+        type: "PLAYER_KILLED",
+        winnerName: winner.userId[0].toUpperCase() + winner.userId.slice(1),
+        loserName: loser.userId[0].toUpperCase() + loser.userId.slice(1),
+      });
+    }
+    // ... and the winner fights C straight away, with no pause and no healing.
+    const second = await c.waitFor("BATTLE_STARTED", undefined, 5_000);
+    await winner.waitFor("BATTLE_STARTED", (m) => m.battle.id === second.battle.id);
+    expect([second.battle.player1Id, second.battle.player2Id].sort()).toEqual([winner.userId, "remc"].sort());
+    const winnerFighter = second.battle.fighters.find((f) => f.id === winner.userId)!;
+    const lastHit = first.battle.fighters.find((f) => f.id === winner.userId)!;
+    expect(winnerFighter.startHpHalf).toBeLessThanOrEqual(lastHit.startHpHalf);
+    expect(winnerFighter.startHpHalf).toBe(winner.all("ROUND_RESOLVED").at(-1)!.hpHalf[winner.userId]);
+    expect(second.battle.fighters.find((f) => f.id === "remc")!.startHpHalf).toBe(
+      second.battle.fighters.find((f) => f.id === "remc")!.maxHpHalf,
+    );
     await c.waitFor("GAME_OVER", undefined, 60_000);
   }, 120_000);
 
-  test("a player who flees is not eliminated and can be fought again after leaving and re-entering the building", async () => {
-    const { a, b } = await meetInTavern("fleea", "fleeb");
+  test("a player waiting in a building with nobody to fight is free to leave", async () => {
+    const [a, b, c] = await joinTogether(["alice3", "bob3", "cara3"]);
+    const away = c.building!;
+    await a.travelTo(away); // fights C at once
     await a.waitFor("BATTLE_STARTED");
-    a.chooseAction("FLEE");
-    await a.waitFor("BATTLE_ENDED", undefined, 10_000);
-    await sleep(3_300); // past the post-duel immunity
-    // A duel starts when someone enters a building, so one of them steps out and in again.
-    await b.walkInto("bank");
-    await b.walkInto("tavern");
-    await a.waitFor("BATTLE_STARTED", undefined, 10_000, a.all("BATTLE_STARTED").length);
-    expect(a.all("BATTLE_STARTED")).toHaveLength(2);
-    expect(a.all("ELIMINATED")).toHaveLength(0);
-    expect(b.all("ELIMINATED")).toHaveLength(0);
+    // B is alone in their building: nothing holds them there.
+    const mark = b.mark();
+    await b.travelTo(11);
+    expect(b.all("TRIP_STARTED", mark).map((m) => m.trip.playerId)).toEqual(["bob3"]);
+    await waitUntil(() => b.building === 11, 5_000, "B to arrive");
   }, 60_000);
 });

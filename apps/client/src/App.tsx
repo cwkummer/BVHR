@@ -5,27 +5,32 @@
  *  2. Session persistence in `localStorage`. An expired session is noticed by the first request that gets a 401.
  *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
  *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
- *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), the duel screen (BattleModal) and the
+ *  4. WebSocket room connection (useGameRoom), the building map (BuildingMap), the duel screen (BattleModal) and the
  *     lobby, elimination and results screens.
  */
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useGameRoom } from "./hooks/useGameRoom";
-import { useLobbyPoll } from "./hooks/useLobbyPoll";
-
-// Loaded on demand so the sign-in screen does not download PixiJS until a player is in a room.
-const GameCanvas = lazy(() => import("./components/GameCanvas").then((m) => ({ default: m.GameCanvas })));
-
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { buildingLabel, buildingMapOfSize } from "shared/building-map";
 import type { CoreStats } from "shared/duel-config";
 import { createApiClient, type JoinSuccess, publicApiClient, readApiError } from "./api/client";
 import { BattleModal } from "./components/BattleModal";
 import { BattleResultModal } from "./components/BattleResultModal";
+import { BuildingMap } from "./components/BuildingMap";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { JoinErrorScreen } from "./components/JoinErrorScreen";
 import { LobbyScreen } from "./components/LobbyScreen";
 import { MatchEndScreen } from "./components/MatchEndScreen";
+import { PlaceLine } from "./components/PlaceLine";
 import { SignOutConfirm } from "./components/SignOutConfirm";
 import { StatChoiceScreen } from "./components/StatChoiceScreen";
-import { connectionStatusText, matchStatusText, QUEUE_DROPPED_NOTICE, wasDroppedFromQueue } from "./screen-text";
+import { useGameRoom } from "./hooks/useGameRoom";
+import { useLobbyPoll } from "./hooks/useLobbyPoll";
+import {
+  connectionStatusText,
+  hpText,
+  matchStatusText,
+  QUEUE_DROPPED_NOTICE,
+  wasDroppedFromQueue,
+} from "./screen-text";
 import { loadSavedSession, SESSION_STORAGE_KEY, sessionTokenSubject } from "./session-token";
 
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
@@ -505,8 +510,9 @@ export default function App() {
     superseded,
     clockOffsetMs,
     latencyMs,
-    positionsRef,
-    roster,
+    self,
+    trips,
+    announcements,
     battle,
     battleResult,
     matchInfo,
@@ -514,7 +520,7 @@ export default function App() {
     gameOver,
     dismissBattleResult,
     sendDuelAction,
-    sendWASD,
+    sendTravel,
     reconnectNow,
   } = useGameRoom(
     session?.roomId ?? null,
@@ -526,13 +532,19 @@ export default function App() {
   // The player id the canvas is drawn for. `selfId` is cleared whenever the socket drops, but the canvas
   // must stay mounted across a reconnect (rebuilding the whole Pixi scene causes a blank flash), so keep
   // the last known id until the user signs out.
-  const [canvasPlayerId, setCanvasPlayerId] = useState<string | null>(null);
+  const [lastSelfId, setLastSelfId] = useState<string | null>(null);
   useEffect(() => {
-    if (selfId) setCanvasPlayerId(selfId);
+    if (selfId) setLastSelfId(selfId);
   }, [selfId]);
   useEffect(() => {
-    if (!auth) setCanvasPlayerId(null);
+    if (!auth) setLastSelfId(null);
   }, [auth]);
+
+  // The map follows from how many buildings the match has; the player can travel only from a building, while
+  // connected and not in a duel.
+  const buildingCount = matchInfo?.buildingCount ?? null;
+  const map = useMemo(() => (buildingCount === null ? null : buildingMapOfSize(buildingCount)), [buildingCount]);
+  const canTravel = connected && synced && !battle && !battleResult && self?.buildingId != null;
 
   // Error screen: with a session the player can try again or sign out; without one it only dismisses the notice.
   if (joinError) {
@@ -579,10 +591,10 @@ export default function App() {
 
   // The player's game is over: the match ended (from the socket, or found on join after a reload) ...
   const finalResults = gameOver ?? (joined?.status === "results" ? joined.results : null);
-  if ((finalResults || eliminated) && (myUserId ?? canvasPlayerId)) {
+  if ((finalResults || eliminated) && (myUserId ?? lastSelfId)) {
     return (
       <MatchEndScreen
-        myId={(myUserId ?? canvasPlayerId)!}
+        myId={(myUserId ?? lastSelfId)!}
         results={finalResults}
         eliminated={eliminated}
         onBack={leaveMatch}
@@ -625,42 +637,45 @@ export default function App() {
   }
 
   return (
-    <main className="relative w-full h-screen bg-slate-950 select-none">
-      {/* Top-left HUD overlay showing socket connection status, active player label, shard ID, and session actions */}
-      <div className="absolute top-4 left-4 z-10 bg-slate-900/80 text-white px-3 py-2 rounded-lg text-xs border border-slate-700">
+    <main className="w-full min-h-screen bg-slate-950 text-white select-none p-4 flex flex-col items-center gap-4">
+      {/* Where the player is, their hit points, the match, recent kills and session actions */}
+      <div className="w-full max-w-3xl bg-slate-900/80 px-3 py-2 rounded-lg text-xs border border-slate-700">
         <div>Status: {connectionStatusText(connected, superseded)}</div>
-        {(() => {
-          const liveSelf = connected && synced && selfId ? roster[selfId] : undefined;
-          const activeUsername = liveSelf?.username ?? (synced ? (selfId ?? "Player") : "Syncing...");
-          return (
-            <>
-              <div>You: {activeUsername}</div>
-              <div className="text-sky-300">{matchStatusText(matchInfo)}</div>
-              <div className="text-slate-400 mt-1">
-                Walk into a yellow building with another player to duel. Lose a duel and you are out; flee to leave it
-                alive.
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                {superseded && (
-                  <button
-                    type="button"
-                    onClick={reconnectNow}
-                    className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer"
-                  >
-                    Play in this tab
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setConfirmingSignOut(true)}
-                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
-                >
-                  Sign out
-                </button>
-              </div>
-            </>
-          );
-        })()}
+        <div>You: {self?.username ?? (synced ? "Player" : "Syncing...")}</div>
+        <div className="text-sky-300">{matchStatusText(matchInfo)}</div>
+        <div className="text-amber-300" data-testid="place-line">
+          <PlaceLine self={self} map={map} clockOffsetMs={clockOffsetMs} />
+          {self ? ` · ${hpText(self)}` : ""}
+        </div>
+        <div className="text-slate-400 mt-1">
+          You are inside a building and nobody can see which. Travel to another building: if another player is there,
+          you fight. Lose a duel and you are out; flee and you run to a building next door.
+        </div>
+        {announcements.length > 0 && (
+          <ul className="mt-1 text-rose-300" aria-live="polite" aria-label="Recent kills">
+            {announcements.map((a) => (
+              <li key={a.id}>{a.text}</li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-2 flex items-center gap-2">
+          {superseded && (
+            <button
+              type="button"
+              onClick={reconnectNow}
+              className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold cursor-pointer"
+            >
+              Play in this tab
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfirmingSignOut(true)}
+            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
+          >
+            Sign out
+          </button>
+        </div>
       </div>
 
       {/* Signing out in a match forfeits it, so ask first */}
@@ -674,28 +689,28 @@ export default function App() {
         />
       )}
 
-      {/* Interactive PixiJS 2D overworld canvas; movement input locks while disconnected, unsynced, or in combat */}
-      {canvasPlayerId && (
-        <ErrorBoundary
-          title="The game view could not load"
-          message="This usually happens after the game has been updated while it was open. Reload the page to get the new version."
-        >
-          <Suspense fallback={<div className="w-full h-screen" />}>
-            <GameCanvas
-              myId={canvasPlayerId}
-              positionsRef={positionsRef}
-              movementLocked={!connected || !synced || Boolean(battle) || Boolean(battleResult)}
-              sendWASD={sendWASD}
-            />
-          </Suspense>
+      {/* The map: travel is possible from a building, when connected and not in a duel */}
+      {map && (
+        <ErrorBoundary title="The map could not be drawn" message="Reload the page to try again.">
+          <BuildingMap
+            map={map}
+            selfId={selfId ?? lastSelfId}
+            here={self?.buildingId ?? null}
+            ownTrip={self?.trip ?? null}
+            trips={Object.values(trips)}
+            clockOffsetMs={clockOffsetMs}
+            canTravel={canTravel}
+            onTravel={sendTravel}
+          />
         </ErrorBoundary>
       )}
 
       {/* Duel screen shown whenever the player is in an active duel */}
-      {battle && selfId && (
+      {battle && selfId && map && (
         <BattleModal
           myId={selfId}
           battle={battle}
+          where={buildingLabel(map, battle.buildingId)}
           clockOffsetMs={clockOffsetMs}
           latencyMs={latencyMs}
           onAction={sendDuelAction}
@@ -703,8 +718,8 @@ export default function App() {
       )}
 
       {/* Outcome of the last duel (victory, defeat or fled, and the final log line), shown until dismissed */}
-      {!battle && battleResult && canvasPlayerId && (
-        <BattleResultModal myId={canvasPlayerId} result={battleResult} roster={roster} onClose={dismissBattleResult} />
+      {!battle && battleResult && lastSelfId && (
+        <BattleResultModal myId={lastSelfId} result={battleResult} onClose={dismissBattleResult} />
       )}
     </main>
   );

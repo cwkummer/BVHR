@@ -31,9 +31,15 @@ export function isActionOnTime(now: number, roundEndsAt: number, config: Pick<Du
   return now < roundResolveAt(roundEndsAt, config);
 }
 
-export type Duelist = { id: string; username: string; stats: DuelStats };
+/** A player about to duel: their stats and the hit points (half-points) they bring, which carry over from earlier duels. */
+export type Duelist = { id: string; username: string; stats: DuelStats; hpHalf: number };
 
-/** The two fighters of a new duel as sent to the players (and stored), both at full health. */
+/** A player's maximum hit points (half-points) for the stats they chose: what they start the match with. */
+export function maxHpHalfFor(stats: DuelStats, config: DuelConfig = DUEL_CONFIG): number {
+  return createFighter("max-hp", stats, config).maxHpHalf;
+}
+
+/** The two fighters of a new duel as sent to the players (and stored), each with the hit points they bring. */
 export function createDuelFighters(
   first: Duelist,
   second: Duelist,
@@ -50,6 +56,7 @@ export function createDuelFighters(
       weaponBonus: f.stats.weaponBonus,
       armorBonus: f.stats.armorBonus,
       maxHpHalf: f.maxHpHalf,
+      startHpHalf: d.hpHalf,
       drHalf: f.drHalf,
     };
   };

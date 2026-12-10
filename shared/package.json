@@ -4,7 +4,7 @@
   "type": "module",
   "exports": {
     "./protocol": "./protocol.ts",
-    "./map-zones": "./map-zones.ts",
+    "./building-map": "./building-map.ts",
     "./shard-config": "./shard-config.ts",
     "./duel-config": "./duel-config.ts",
     "./duel-playback": "./duel-playback.ts",
@@ -13,6 +13,6 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
-  "_comment_overview": "Shared workspace package containing cross-runtime protocol message types, world map layout definitions, and deterministic movement/collision physics.",
-  "_comment_exports": "Import as `shared/protocol`, `shared/map-zones` or `shared/shard-config`; consumers declare `shared` as a `workspace:*` dependency."
+  "_comment_overview": "Shared workspace package containing cross-runtime protocol message types, the building map and trip rules.",
+  "_comment_exports": "Import as `shared/protocol`, `shared/building-map` or `shared/shard-config`; consumers declare `shared` as a `workspace:*` dependency."
 }

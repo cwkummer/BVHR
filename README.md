@@ -1,11 +1,11 @@
 # BHVR Edge RPG
 
 A multiplayer 2D RPG that runs entirely on Cloudflare's edge. Players sign in with Google and wait in a
-regional lobby until enough players have queued. They are then put into a match with a fixed roster, walk around a
-shared map in real time and fight automatic duels when two of them meet inside a building. Whoever loses a duel is
+regional lobby until enough players have queued. They are then put into a match with a fixed roster, travel
+between the buildings of a shared map and fight automatic duels when two of them are inside the same building. Whoever loses a duel is
 out (there is no spectating), and the last player standing wins.
 
-- **Client:** React 19, PixiJS 8 and Tailwind CSS 4, bundled with Vite
+- **Client:** React 19 and Tailwind CSS 4, bundled with Vite
 - **Server:** a Cloudflare Worker (Hono) and one `Lobby` Durable Object per region and one `GameRoom` Durable Object per match
 - **Data:** D1 for accounts and match results, plus each room's own Durable Object SQLite, both through Drizzle
 - **Tooling:** Bun workspaces, TypeScript project references, `bun test`, Biome (lint and format), Wrangler and GitHub Actions
@@ -15,7 +15,7 @@ out (there is no spectating), and the last player standing wins.
 ## Architecture
 
 ```
-Browser ── React UI + Pixi canvas (Vite bundle, served by the Worker as static assets)
+Browser ── React UI (building map) (Vite bundle, served by the Worker as static assets)
    │
    │  HTTPS  /api/*   (typed Hono RPC client)
    │  WSS    /ws/:matchId
@@ -70,14 +70,22 @@ that fails; because the server remembers the match, signing back in leads straig
 
 The room is the authoritative game server for one match. It is created by the lobby for a fixed roster and exists only for that game.
 
-- **Real time.** It uses hibernatable WebSockets. Movement runs a 50 ms loop only while someone is moving. Walls
-  and map geometry live in `shared/map-zones.ts`, so the client predicts movement with the same code the server
-  uses.
+- **Real time.** It uses hibernatable WebSockets. There is no game loop: everything is driven by the room alarm
+  (trip arrivals, duel rounds, forfeits).
+- **The map.** There are 4 buildings per player in the match, on a square-ish grid (`shared/building-map.ts`);
+  labels are a row letter and a column number (A1, B3, …). Each player starts in a random, different building. A
+  player in a building (not in a duel or on a trip) sends `TRAVEL {to}` to go to any other building. A trip takes
+  5 seconds per step, where a step is one cell in any of the 8 directions (`MATCH_TRAVEL_STEP_MS` shortens it for
+  tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
+  departure and arrival time); players inside buildings are invisible, and each client only knows its own building,
+  trip and HP. A reconnecting client gets only the trips in progress.
 - **Stats.** Every time a player joins a lobby they pick a build (5/4/3 assigned to Attack, Defense and
   Stamina in any order, or 4/4/4). The choice is sent with `/api/join`, kept in the lobby queue and then on the
   match roster, and applies to **that game only**; the next lobby asks again. Weapon and armor bonuses are gear on the
   account (all 0 for now).
-- **Duels.** Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
+- **Duels.** Players waiting in a building (not in a duel) are ordered by arrival (ties: departure time, then id)
+  and paired two by two at once; when a duel ends, the winner immediately fights the next waiting player. A waiting
+  player who is not paired can leave at any time. Two unengaged players inside the same building start a duel (rules in `apps/server/src/duel/`,
   numbers in `shared/duel-config.ts`). A duel runs in **rounds of 2.75 seconds** (`ROUND_MS`; `DUEL_ROUND_MS`
   overrides it). In each round both players choose **Attack** or **Flee**; the client shows a bar that empties over
   the round. A choice made just before the bar empties needs time to reach the server, so the room accepts choices for
@@ -89,14 +97,19 @@ The room is the authoritative game server for one match. It is created by the lo
     still takes the opponent's attack, if it comes before they flee;
   - a defeated player loses the duel and is eliminated; if nobody is defeated and someone chose Flee, **the duel
     ends at the end of the round** and the fleer leaves alive (both can flee); otherwise the next round starts.
-    A duel decides no reward: there are no XP, gold or other prizes. After a duel both players get 3 seconds of immunity.
+    A duel decides no reward: there are no XP, gold or other prizes, and there is no immunity after a duel.
+    **HP carries over** between duels and never regenerates; it is shown in the player's own HUD and in the duel
+    screen. When a fleer survives the round, the duel ends and the fleer takes a 1-step trip to a random adjacent
+    building (if both flee they go to different ones); the stayer then fights the next waiting player.
 - **Elimination.** The loser of a duel is eliminated: they place as many players as were still alive, leave the
   world and see an elimination screen (there is no spectating). When one player is left they win, everyone
   receives the final standings (`GAME_OVER`) and the match ends. A match also ends after `maxMinutes` (20); then
-  the survivors share first place. A player who flees is not eliminated.
+  the survivors share first place. A player who flees is not eliminated. Everyone is told "X killed Y"
+  (`PLAYER_KILLED`, names only).
 - **Disconnects.** A player who drops during a duel stays in it until it is over; the room plays their rounds with
-  the default Attack. Afterwards a player with no connection is removed from the world, but **stays on the roster
-  and is not eliminated**; they can reconnect to the same match at any time and get the running duel back.
+  the default Attack. A player who disconnects is **not removed from the map**: they stay in their building (or
+  finish their trip), can be fought (default Attack), and can reconnect to the same match at any time. The forfeit
+  clock below still applies.
 - **The end of a match.** The room writes the result to D1 (`matches`) and then wipes its own storage. A D1
   outage delays this but never loses a result.
 - **Durability.** Live state is mirrored to the room's SQLite and rebuilt after a restart or hibernation
@@ -106,8 +119,7 @@ The room is the authoritative game server for one match. It is created by the lo
   player places last among those alive, and the match ends when one is left. A player in a duel is not forfeited
   until the duel is over. Coming back before the limit cancels it.
 - **Connection checks.** The client pings every 5 seconds and reconnects if no `pong` comes back within 5 seconds.
-  The room answers pings by itself and closes a socket that has been silent for 15 seconds, removing its player from
-  the map unless they are in a duel (a dropped player in a duel keeps fighting with the default Attack).
+  The room answers pings by itself and closes a socket that has been silent for 15 seconds; that only marks the player absent (they stay on the map).
 - **Abuse limits.** Each socket is limited to 30 messages per second.
 
 ### Data
@@ -117,7 +129,7 @@ The room is the authoritative game server for one match. It is created by the lo
 | D1 (global)                | `users`                                       | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id`        |
 | D1 (global)                | `matches`                                     | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results                                     |
 | Lobby storage (per region) | queue, countdown, a match being started       | The players waiting in the lobby                                                                                            |
-| Room SQLite (per match)    | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
+| Room SQLite (per match)    | `match_state`, `roster`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
 **Writes are kept to what changes.**
 
@@ -126,9 +138,8 @@ The room is the authoritative game server for one match. It is created by the lo
   and polling the lobby write nothing there.
 - **The lobby** saves its queue only when the members, their stats, the countdown or a pending start change. When each
   player last polled is kept in memory, and the alarm is set again only if the one already set is not early enough.
-- **A room** saves a moving player's position once a second, as one row in `players`, in a single transaction. The
-  roster's copy of the position (where a returning player reappears) is written when a player disconnects, and when
-  recovery after a restart removes a player. An alarm that is already set early enough is kept: one that goes off
+- **A room** writes a player's row (building, trip, HP, duel) only when it changes: when a trip starts or ends and
+  when a duel round is resolved. Nothing is written for a player standing still. An alarm that is already set early enough is kept: one that goes off
   early only finds nothing due and sets the next.
 
 ### Player names
@@ -181,9 +192,8 @@ at most 8192 characters) and 1 KB for everything else. A larger body gets a 413 
 **Security headers.** API responses carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. The static
 client gets its headers from `apps/client/public/_headers`: a Content-Security-Policy (scripts only from this site and
 Google sign-in, no inline scripts or `eval`, no framing), `nosniff`, a referrer policy, a permissions policy and
-`Cross-Origin-Opener-Policy: same-origin-allow-popups` (Google's sign-in needs popups). PixiJS normally compiles
-shaders with `new Function`, so `GameSceneController` imports `pixi.js/unsafe-eval`; without it the canvas fails under
-this policy. If you add a new external script, image host or connection, add it to the policy or the browser will block it.
+`Cross-Origin-Opener-Policy: same-origin-allow-popups` (Google's sign-in needs popups). The client has no canvas or
+`eval`, so the policy needs no exceptions. If you add a new external script, image host or connection, add it to the policy or the browser will block it.
 
 The server exports its Hono `AppType`, and the client calls these routes through Hono's typed RPC client, so a
 breaking API change fails `bun run typecheck`. The WebSocket protocol is typed in `shared/protocol.ts`.
@@ -194,17 +204,17 @@ breaking API change fails `bun run typecheck`. The WebSocket protocol is typed i
 
 ```
 apps/
-  client/                    React + Pixi frontend (Vite)
+  client/                    React frontend (Vite)
     src/App.tsx              sign-in, silent re-auth, join and lobby polling, screens
     src/api/client.ts        typed Hono RPC client
     src/hooks/useGameRoom.ts WebSocket connection, reconnect, message handling
-    src/components/          GameCanvas + GameSceneController (Pixi), duel (round timer, Attack/Flee), lobby, stat-choice and results screens, error boundaries
+    src/components/          building map, duel (round timer, Attack/Flee), lobby, stat-choice and results screens, error boundaries
   server/                    Cloudflare Worker + Durable Object
     src/index.ts             Hono routes, auth, join, WebSocket routing
     src/lobby.ts             Lobby Durable Object (queue, countdown, starting matches)
     src/match-config.ts      match size, start rule and time limit (with env overrides)
     src/game-room.ts         GameRoom Durable Object (one match; orchestrator)
-    src/room/                room logic: movement, duel rounds, recovery, sockets, alarms
+    src/room/                room logic: pairing, travel, duel rounds, recovery, sockets, alarms
     src/auth.ts              Google ID token verification, session JWTs, WS tickets
     src/user-provisioning.ts first-sign-in user creation, username allocation and renaming
     src/db/                  Drizzle schemas: d1-schema.ts (global), do-schema.ts (per room)
@@ -218,7 +228,7 @@ apps/
     wrangler.jsonc           Worker, D1, Durable Object, rate-limit and asset config
 shared/
   protocol.ts                WebSocket message types
-  map-zones.ts               map, buildings, walls, movement physics
+  building-map.ts            the building grid, labels, trip timing and positions
   shard-config.ts            regions and match ids
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
   duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
@@ -406,11 +416,9 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 - **Not yet tested:** a real Cloudflare deployment (continent routing and Durable Object location hints have only
   run locally), real Google sign-in, and a real D1 outage. These are covered by mocks and local simulations only.
 - **Gameplay:** there are no rewards, and gear doesn't change yet (gear bonuses are stored, all 0). Any two players in a building
-  battle automatically, without a consent step. Players first appear at (120, 120); a player who drops and
-  returns reappears where they last stood (not armed for a fight, so returning never starts a duel by itself). While
-  away (up to the forfeit limit) their character is off the map and cannot be fought.
-- **Client tests:** unit and render tests cover the screens, the duel screen, the room hook, the API client and the PixiJS
-  scene controller. The `App` shell itself (sign-in, session handling, and the wiring of the screens) has no automated
+  battle automatically, without a consent step. Players start in random buildings. While a player is away (up to the
+  forfeit limit) their character stays on the map and can be fought.
+- **Client tests:** unit and render tests cover the screens, the duel screen, the room hook, the API client and the building map. The `App` shell itself (sign-in, session handling, and the wiring of the screens) has no automated
   test, though its decisions live in tested pieces (`screen-text.ts`, `useLobbyPoll`, `JoinErrorScreen`, `SignOutConfirm`); it is
   covered only by manual and Playwright smoke runs.
 - **Lobby polling:** players in the lobby poll `/api/join` every second (the server forgets a player after 3
@@ -419,7 +427,7 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
   may be dropped from the queue. The lobby screen warns about this, and the build screen explains it when it happens.
   A longer timeout for hidden tabs was rejected on purpose: matches have fixed rosters, so a slot held by someone who
   has walked away costs the other players a no-show.
-- **Stalled matches:** a player who is connected but never goes near another player cannot be forced into a duel,
+- **Stalled matches:** a player who stays in a building nobody else visits cannot be forced into a duel,
   so a match like that runs to its time limit (20 minutes) and the survivors share first place.
 - **One lobby per region:** a single lobby Durable Object serializes all queueing for a continent; that is plenty
   for hundreds of players, but a very large region would need several lobbies.

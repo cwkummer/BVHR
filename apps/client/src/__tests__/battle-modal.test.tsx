@@ -16,13 +16,14 @@ const fighter = (id: string, username: string, over: Partial<DuelFighter> = {}):
   weaponBonus: 0,
   armorBonus: 0,
   maxHpHalf: 20,
+  startHpHalf: 20,
   drHalf: 0,
   ...over,
 });
 
 const battle = (over: Partial<BattleState> = {}, now = Date.now()): BattleState => ({
   id: "b1",
-  zoneId: "arena",
+  buildingId: 3,
   player1Id: "me",
   player2Id: "bob",
   fighters: [fighter("me", "Me"), fighter("bob", "Bob")],
@@ -41,6 +42,7 @@ const render = (b: BattleState, opts: { offset?: number; latency?: number } = {}
     <BattleModal
       myId="me"
       battle={b}
+      where="D1"
       clockOffsetMs={opts.offset ?? 0}
       latencyMs={opts.latency ?? 0}
       onAction={() => {}}
@@ -79,9 +81,9 @@ const attackRound: DuelRound = {
 };
 
 describe("BattleModal", () => {
-  test("shows both fighters, the round and the zone", () => {
+  test("shows both fighters, the round and the building", () => {
     const html = render(battle());
-    expect(html).toContain("Duel in ARENA");
+    expect(html).toContain("Duel in building D1");
     expect(html).toContain("Round 1");
     expect(html).toContain("Me (you)");
     expect(html).toContain("Bob");
@@ -93,6 +95,13 @@ describe("BattleModal", () => {
     expect(html).toContain("HP 8.5 / 10");
     expect(html).toContain("HP 10 / 10");
     expect(html).toContain("Bob health");
+  });
+
+  test("health starts from the hit points a fighter brought, not their maximum", () => {
+    const html = render(battle({ fighters: [fighter("me", "Me", { startHpHalf: 7 }), fighter("bob", "Bob")] }));
+    expect(html).toContain("HP 3.5 / 10");
+    expect(html).toContain("HP 10 / 10");
+    expect(html).toContain('aria-valuenow="35"');
   });
 
   test("the log words hits, blocked attacks and flees", () => {

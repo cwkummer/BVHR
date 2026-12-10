@@ -445,6 +445,7 @@ describe("duel playback helpers", () => {
       weaponBonus: 0,
       armorBonus: 0,
       maxHpHalf: 18,
+      startHpHalf: 18,
       drHalf: 2,
     },
     {
@@ -456,6 +457,7 @@ describe("duel playback helpers", () => {
       weaponBonus: 0,
       armorBonus: 0,
       maxHpHalf: 24,
+      startHpHalf: 24,
       drHalf: 2,
     },
   ];
@@ -492,7 +494,9 @@ describe("duel playback helpers", () => {
     },
   ];
 
-  test("hpAfterRounds starts at full health and follows the attacks", () => {
+  test("hpAfterRounds starts from the hit points each fighter brought and follows the attacks", () => {
+    const hurt = [{ ...fighters[0], startHpHalf: 7 }, fighters[1]];
+    expect(hpAfterRounds(hurt, [])).toEqual({ a: 7, b: 24 });
     expect(hpAfterRounds(fighters, [])).toEqual({ a: 18, b: 24 });
     expect(hpAfterRounds(fighters, rounds)).toEqual({ a: 12, b: 20 });
   });

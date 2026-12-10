@@ -1,27 +1,12 @@
 /**
  * Pure projections of room state into the compact values sent to clients.
  */
-import type { BattleState, BattleStatus, DuelAction, DuelFighter, DuelRound, PlayerSnapshot } from "shared/protocol";
-import type { LivePlayer } from "./live-player";
-
-/**
- * Lean overworld snapshot of a player for roster sync messages (no stats).
- */
-export function toPlayerSnapshot(p: LivePlayer): PlayerSnapshot {
-  return {
-    id: p.id,
-    username: p.username,
-    x: p.x,
-    y: p.y,
-    currentZoneId: p.currentZoneId,
-    battleId: p.battleId,
-  };
-}
+import type { BattleState, BattleStatus, DuelAction, DuelFighter, DuelRound, SelfState, Trip } from "shared/protocol";
 
 /** The columns of a `battles` row that clients are shown. */
 export type BattleSource = {
   id: string;
-  zoneId: string;
+  buildingId: number;
   player1Id: string;
   player2Id: string;
   fightersJson: string;
@@ -44,7 +29,7 @@ export function toBattleState(row: BattleSource, forPlayerId: string): BattleSta
   const mine = forPlayerId === row.player1Id ? row.action1 : forPlayerId === row.player2Id ? row.action2 : null;
   return {
     id: row.id,
-    zoneId: row.zoneId,
+    buildingId: row.buildingId,
     player1Id: row.player1Id,
     player2Id: row.player2Id,
     fighters: JSON.parse(row.fightersJson) as [DuelFighter, DuelFighter],
@@ -56,4 +41,34 @@ export function toBattleState(row: BattleSource, forPlayerId: string): BattleSta
     status: row.status,
     myAction: asAction(mine),
   };
+}
+
+/** What a roster entry says about where a player is. */
+export type PlacedPlayer = {
+  playerId: string;
+  username: string;
+  buildingId: number;
+  travelTo: number | null;
+  departedAt: number;
+  arrivesAt: number;
+  hpHalf: number;
+};
+
+/** The public trip of a player who is travelling, or null when they are inside a building. */
+export function toTrip(p: PlacedPlayer): Trip | null {
+  if (p.travelTo === null) return null;
+  return {
+    playerId: p.playerId,
+    username: p.username,
+    from: p.buildingId,
+    to: p.travelTo,
+    departedAt: p.departedAt,
+    arrivesAt: p.arrivesAt,
+  };
+}
+
+/** What a player is told about themselves: where they are and their hit points. */
+export function toSelfState(p: PlacedPlayer, maxHpHalf: number): SelfState {
+  const trip = toTrip(p);
+  return { username: p.username, buildingId: trip ? null : p.buildingId, trip, hpHalf: p.hpHalf, maxHpHalf };
 }

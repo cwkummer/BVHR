@@ -1,12 +1,12 @@
 /**
  * Drizzle SQLite schema for each `GameRoom` Durable Object instance.
  * Holds the match's runtime state so a room can survive hibernation or restarts:
- *  - `match_state` and `roster`: the one match this room hosts and its fixed list of players.
- *  - `players`: currently active or in-duel players in this shard and their last persisted coordinates.
+ *  - `match_state` and `roster`: the one match this room hosts and its fixed list of players, each with where they are
+ *    (a building, or a trip between two), their hit points and their duel.
  *  - `battles`: active duels, played round by round: each row holds the fighters, the rounds resolved so far, the
  *    current round's deadline and what each player has chosen for it.
  */
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { BATTLE_STATUSES } from "shared/protocol";
 import { MATCH_STATUSES } from "./d1-schema";
 
@@ -45,28 +45,26 @@ export const roster = sqliteTable("roster", {
   absentSince: integer("absent_since"),
   // Whether the player has ever connected to this match (a no-show forfeits sooner than a player who dropped).
   hasConnected: integer("has_connected", { mode: "boolean" }).notNull().default(false),
-  // Where the player last stood on the map (null until they first spawn), so a player who drops out and comes
-  // back returns to the same spot instead of the spawn point.
-  x: real("x"),
-  y: real("y"),
-});
-
-export const players = sqliteTable("players", {
-  id: text("id").primaryKey(),
-  username: text("username").notNull(),
-  x: real("x").notNull().default(120),
-  y: real("y").notNull().default(120),
-  currentZoneId: text("current_zone_id"),
+  // Where the player is: the building they are in (or the one their current trip left from), and when they entered it
+  // (epoch ms; the start of the match for a starting building), which orders the players waiting there.
+  buildingId: integer("building_id").notNull().default(0),
+  arrivedAt: integer("arrived_at").notNull().default(0),
+  // The current trip: its destination (null while the player is inside a building). The departure and arrival times
+  // stay as the last trip's, which breaks ties between players who arrive together.
+  travelTo: integer("travel_to"),
+  departedAt: integer("departed_at").notNull().default(0),
+  arrivesAt: integer("arrives_at").notNull().default(0),
+  // Hit points in half-points: they start at the maximum and carry from duel to duel (they never regenerate).
+  hpHalf: integer("hp_half").notNull().default(0),
+  // The duel the player is in, if any.
   battleId: text("battle_id"),
-  // Post-battle encounter immunity deadline (epoch ms), persisted atomically with battle settlement.
-  battleCooldownUntil: integer("battle_cooldown_until").notNull().default(0),
 });
 
 export const battles = sqliteTable(
   "battles",
   {
     id: text("id").primaryKey(),
-    zoneId: text("zone_id").notNull(),
+    buildingId: integer("building_id").notNull(),
     player1Id: text("player1_id").notNull(),
     player2Id: text("player2_id").notNull(),
     // The duel's two fighters (`DuelFighter[]` in shared/protocol.ts) and the rounds resolved so far (`DuelRound[]`).
@@ -89,5 +87,4 @@ export const battles = sqliteTable(
 
 export type MatchStateRow = typeof matchState.$inferSelect;
 export type RosterRow = typeof roster.$inferSelect;
-export type PlayerRow = typeof players.$inferSelect;
 export type BattleRow = typeof battles.$inferSelect;

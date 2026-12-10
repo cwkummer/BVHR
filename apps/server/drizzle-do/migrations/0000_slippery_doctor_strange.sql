@@ -1,6 +1,6 @@
 CREATE TABLE `battles` (
 	`id` text PRIMARY KEY NOT NULL,
-	`zone_id` text NOT NULL,
+	`building_id` integer NOT NULL,
 	`player1_id` text NOT NULL,
 	`player2_id` text NOT NULL,
 	`fighters_json` text NOT NULL,
@@ -25,16 +25,6 @@ CREATE TABLE `match_state` (
 	`results_json` text
 );
 --> statement-breakpoint
-CREATE TABLE `players` (
-	`id` text PRIMARY KEY NOT NULL,
-	`username` text NOT NULL,
-	`x` real DEFAULT 120 NOT NULL,
-	`y` real DEFAULT 120 NOT NULL,
-	`current_zone_id` text,
-	`battle_id` text,
-	`battle_cooldown_until` integer DEFAULT 0 NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE `roster` (
 	`player_id` text PRIMARY KEY NOT NULL,
 	`username` text NOT NULL,
@@ -47,6 +37,11 @@ CREATE TABLE `roster` (
 	`eliminated_at` integer,
 	`absent_since` integer,
 	`has_connected` integer DEFAULT false NOT NULL,
-	`x` real,
-	`y` real
+	`building_id` integer DEFAULT 0 NOT NULL,
+	`arrived_at` integer DEFAULT 0 NOT NULL,
+	`travel_to` integer,
+	`departed_at` integer DEFAULT 0 NOT NULL,
+	`arrives_at` integer DEFAULT 0 NOT NULL,
+	`hp_half` integer DEFAULT 0 NOT NULL,
+	`battle_id` text
 );

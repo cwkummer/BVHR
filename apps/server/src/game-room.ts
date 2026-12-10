@@ -1,29 +1,35 @@
 /**
  * Match Durable Object (`GameRoom`): one instance is one match. The lobby creates it for a fixed roster
- * (`initMatch`); it runs real-time movement, zone encounters, live round-by-round duels and elimination on the
+ * (`initMatch`); it runs trips between buildings, the duels that start when players meet, and elimination on the
  * Durable Object runtime (sockets, SQLite, alarms); and when the match is over and its result is safely in D1 it
  * wipes its own storage, so the room exists only for one game.
  * The logic that does not need the runtime lives in `./room/*` so it can be unit tested on its own:
- *   movement.ts, duels.ts, rate-limit.ts, snapshots.ts  - pure game rules
- *   encounters.ts                                       - who fights whom
+ *   duels.ts, rate-limit.ts, snapshots.ts               - pure game rules
+ *   pairing.ts, travel.ts                               - who fights whom, where players start and flee to
  *   keyed-queue.ts                                      - per-battle serialization
  *   recovery.ts                                         - SQLite persistence
  *   socket-hub.ts, alarm-schedule.ts                    - runtime wrappers
  *
  * Concurrency & durability guarantees:
- *  - `ctx.blockConcurrencyWhile(...)` runs DO SQLite migrations, recovers active players/battles,
- *    prunes orphaned rows, and arms the next alarm.
- *  - Movement runs on a 50ms on-demand loop while players hold non-zero WASD vectors and flushes
- *    dirty coordinates to DO SQLite at most once per second or when movement stops.
+ *  - `ctx.blockConcurrencyWhile(...)` runs DO SQLite migrations, repairs dangling duel references and arms the next
+ *    alarm.
+ *  - Players live inside buildings and travel between them. A trip is two timestamps on the roster row; the alarm
+ *    completes it at its arrival time. Nothing ticks while players stand still, so the room writes only when
+ *    something happens (a trip starts or ends, a duel round resolves).
+ *  - In each building the players who are not in a duel pair up in order of arrival (`room/pairing.ts`), the moment
+ *    someone arrives or a duel ends. A player who is not connected can still be fought: their rounds are played
+ *    with the default Attack. Hit points carry from duel to duel.
  *  - A duel runs in rounds of `ROUND_MS`. Each player chooses Attack or Flee (`DUEL_ACTION`; no choice means
  *    Attack); the alarm resolves the round at its deadline, stores it in the round log and starts the next one,
- *    until someone is defeated or flees. A per-battle queue makes sure each round is resolved exactly once.
+ *    until someone is defeated or flees (a survivor who fled then takes a one-step trip to a neighbouring building).
+ *    A per-battle queue makes sure each round is resolved exactly once.
  *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
-import { and, count, eq, isNull, lte, min } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, lte, min } from "drizzle-orm";
 import { type DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
+import { type BuildingMap, buildingMapFor, FLEE_STEPS, isBuildingId, stepsBetween } from "shared/building-map";
 import {
   type BattleOutcome,
   CLOSE_ELIMINATED,
@@ -34,39 +40,37 @@ import {
   type DuelRound,
   type MatchInfo,
   type MatchResults,
+  type SelfState,
   type ServerMessage,
+  type Trip,
 } from "shared/protocol";
 import migrations from "../drizzle-do/migrations/migrations";
 import { d1Run, storageDeleteAlarm, storageDeleteAll } from "./cf-async";
-import { POST_BATTLE_IMMUNITY_MS } from "./combat";
-import { battles, type MatchStateRow, matchState, type PlayerRow, players, roster } from "./db/do-schema";
+import { battles, type MatchStateRow, matchState, type RosterRow, roster } from "./db/do-schema";
 import { cryptoRandom, type RandomSource } from "./duel/random";
-import { pickEncounterPairs } from "./encounters";
 import type { Env } from "./index";
 import { matchConfigFromEnv } from "./match-config";
-import { type PlayerIdentity, parsePlayerIdHeader } from "./player-identity";
-import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
+import { parsePlayerIdHeader } from "./player-identity";
+import { AlarmScheduler, earliestTime } from "./room/alarm-schedule";
 import {
   createDuelFighters,
   type Duelist,
   duelConfigFromEnv,
   isActionOnTime,
+  maxHpHalfFor,
   resolveDuelRound,
   roundResolveAt,
 } from "./room/duels";
 import { dueForfeits, type ForfeitTimes, nextForfeitDeadline } from "./room/forfeit";
 import { KeyedSerialQueue } from "./room/keyed-queue";
-import { createLivePlayer, type LivePlayer } from "./room/live-player";
 import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
-import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
-import { isFreeStop, MAX_MESSAGE_CHARS, tryConsumeMessageToken } from "./room/rate-limit";
-import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
-import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
+import { type Occupant, pairWaitingPlayers } from "./room/pairing";
+import { MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, type TokenBucket, tryConsumeMessageToken } from "./room/rate-limit";
+import { recoverRoomState } from "./room/recovery";
+import { toBattleState, toSelfState, toTrip } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
-import { spawnFor } from "./room/spawn";
+import { fleeDestinations, startingBuildings } from "./room/travel";
 
-const MOVEMENT_TICK_MS = 50;
-const POSITION_FLUSH_MS = 1_000;
 /** How long to wait before retrying the final D1 write of a finished match. */
 const FINALIZE_RETRY_MS = 5_000;
 
@@ -89,19 +93,18 @@ export type MatchSpec = {
 
 export class GameRoom extends DurableObject<Env> {
   db: DrizzleSqliteDODatabase;
-  private state = new Map<string, LivePlayer>();
   private readonly hub: SocketHub;
   private readonly alarms: AlarmScheduler;
   private readonly battleQueue = new KeyedSerialQueue();
-  private loop: ReturnType<typeof setTimeout> | null = null;
-  private loopTickActive = false;
-  private lastTickAt = 0;
-  private lastPositionFlushAt = 0;
+  // Per-player message rate limit (in memory only).
+  private readonly buckets = new Map<string, TokenBucket>();
+  // The map of this match; its size is fixed by the roster, so it is worked out once.
+  private cachedMap: BuildingMap | null = null;
   // Earliest time the final D1 write of a finished match may be retried; null when not backing off.
   private finalizeRetryAt: number | null = null;
   // Set once the room has wiped its storage after the match; it then refuses everything.
   private wiped = false;
-  // Where duel dice and initiative come from. Real randomness; only a test would replace it.
+  // Where duel dice, initiative, starting buildings and flee destinations come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -115,10 +118,8 @@ export class GameRoom extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
       const now = Date.now();
-      this.lastTickAt = now;
-      this.lastPositionFlushAt = now;
       this.alarms.reset();
-      this.state = recoverRoomState(this.db, ctx.storage, this.hub.openPlayerIds(), now);
+      recoverRoomState(this.db, ctx.storage);
       // After a restart, anyone on the roster without a connection starts their forfeit clock now.
       const connected = this.hub.openPlayerIds();
       for (const entry of this.db.select().from(roster).where(isNull(roster.place)).all()) {
@@ -133,12 +134,16 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Called by the lobby (over RPC) to turn this room into a match with a fixed roster. Repeating the call for a
-   * match that already exists changes nothing, so the lobby can safely retry.
+   * Called by the lobby (over RPC) to turn this room into a match with a fixed roster. Every player starts in a
+   * building of their own, picked at random. Repeating the call for a match that already exists changes nothing,
+   * so the lobby can safely retry.
    */
   async initMatch(spec: MatchSpec): Promise<void> {
     if (this.getMatch()) return;
     const now = Date.now();
+    const map = buildingMapFor(spec.players.length);
+    this.cachedMap = map;
+    const starts = startingBuildings(map, spec.players.length, this.rng, matchConfigFromEnv(this.env).orderedStart);
     this.ctx.storage.transactionSync(() => {
       this.db
         .insert(matchState)
@@ -150,22 +155,28 @@ export class GameRoom extends DurableObject<Env> {
           status: "ACTIVE",
         })
         .run();
-      for (const p of spec.players) {
+      spec.players.forEach((p, i) => {
+        const stats = {
+          attack: p.attack,
+          defense: p.defense,
+          stamina: p.stamina,
+          weaponBonus: p.weaponBonus,
+          armorBonus: p.armorBonus,
+        };
         this.db
           .insert(roster)
           .values({
             playerId: p.id,
             username: p.username,
-            attack: p.attack,
-            defense: p.defense,
-            stamina: p.stamina,
-            weaponBonus: p.weaponBonus,
-            armorBonus: p.armorBonus,
+            ...stats,
+            buildingId: starts[i],
+            arrivedAt: now,
+            hpHalf: maxHpHalfFor(stats),
             // Nobody has connected yet: the forfeit clock for a no-show starts with the match.
             absentSince: now,
           })
           .run();
-      }
+      });
     });
     await this.syncNextAlarm();
   }
@@ -178,7 +189,7 @@ export class GameRoom extends DurableObject<Env> {
     if (this.wiped) return true;
     const match = this.getMatch();
     if (!match || match.status === "FINISHED") return true;
-    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    const entry = this.rosterRow(playerId);
     return !entry || entry.place !== null;
   }
 
@@ -199,19 +210,18 @@ export class GameRoom extends DurableObject<Env> {
     }
     const match = this.getMatch();
     if (!match) return Response.json({ error: "No such match" }, { status: 404 });
-    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    const entry = this.rosterRow(playerId);
     if (!entry) return Response.json({ error: "You are not in this match" }, { status: 403 });
     const gone = this.refusalFor(playerId);
     if (gone) return gone;
-    const profile: PlayerIdentity = { id: playerId, username: entry.username };
 
     const [client, server] = Object.values(new WebSocketPair());
-    this.hub.accept(server, profile.id);
-    this.hub.closeSuperseded(profile.id, server);
-    this.db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, profile.id)).run();
+    this.hub.accept(server, playerId);
+    this.hub.closeSuperseded(playerId, server);
+    this.db.update(roster).set({ absentSince: null, hasConnected: true }).where(eq(roster.playerId, playerId)).run();
+    this.buckets.delete(playerId);
 
-    const { player, isNewJoin } = this.hydrateOrCreatePlayer(profile, entry);
-    this.sendInitialSync(server, profile.id, player, isNewJoin);
+    this.sendInitialSync(server, entry);
     // Start the periodic check for silent sockets now that someone is connected.
     await this.syncNextAlarm();
 
@@ -226,15 +236,36 @@ export class GameRoom extends DurableObject<Env> {
     return this.db.select().from(matchState).get();
   }
 
+  private rosterRow(playerId: string): RosterRow | undefined {
+    return this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+  }
+
   private rosterCounts(): { alive: number; total: number } {
     const all = this.db.select({ n: count() }).from(roster).get()?.n ?? 0;
     const alive = this.db.select({ n: count() }).from(roster).where(isNull(roster.place)).get()?.n ?? 0;
     return { alive, total: all };
   }
 
+  /** The match's map: four buildings per rostered player. */
+  private map(): BuildingMap {
+    this.cachedMap ??= buildingMapFor(this.rosterCounts().total);
+    return this.cachedMap;
+  }
+
   private matchInfo(match: MatchStateRow): MatchInfo {
     const { alive, total } = this.rosterCounts();
-    return { playersAlive: alive, playersTotal: total, endsAt: match.endsAt };
+    return { playersAlive: alive, playersTotal: total, endsAt: match.endsAt, buildingCount: this.map().count };
+  }
+
+  /** What a player is told about themselves. */
+  private selfState(entry: RosterRow): SelfState {
+    return toSelfState(entry, maxHpHalfFor(entry));
+  }
+
+  private sendSelf(playerId: string): void {
+    const entry = this.rosterRow(playerId);
+    if (entry && entry.place === null)
+      this.hub.sendToPlayers([playerId], { type: "SELF_UPDATE", self: this.selfState(entry) });
   }
 
   /**
@@ -245,7 +276,7 @@ export class GameRoom extends DurableObject<Env> {
   private refusalFor(playerId: string): Response | null {
     const match = this.getMatch();
     if (!match) return null;
-    const entry = this.db.select().from(roster).where(eq(roster.playerId, playerId)).get();
+    const entry = this.rosterRow(playerId);
     let message: ServerMessage;
     let code: number;
     if (match.status === "FINISHED" && match.resultsJson) {
@@ -264,89 +295,36 @@ export class GameRoom extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /**
-   * Re-syncs an existing `LivePlayer` on reconnect (resetting movement/dirty state and refreshing
-   * the username from the roster when outside combat) or inserts and registers a brand-new player row.
-   */
-  private hydrateOrCreatePlayer(
-    profile: PlayerIdentity,
-    entry: { x: number | null; y: number | null },
-  ): { player: LivePlayer; isNewJoin: boolean } {
-    const existing = this.state.get(profile.id);
-
-    if (existing) {
-      // Reset stale movement vectors and dirty flag when a socket reconnects.
-      existing.dx = 0;
-      existing.dy = 0;
-      existing.dirty = false;
-
-      // Sync the username from the roster when reconnecting outside of an active battle.
-      if (!existing.battleId) {
-        existing.username = profile.username;
-        this.db.update(players).set({ username: existing.username }).where(eq(players.id, existing.id)).run();
-      }
-      return { player: existing, isNewJoin: false };
-    }
-
-    // A player coming back (or a first-time player) appears where they last stood, or at the spawn point.
-    const spawn = spawnFor(entry);
-    const row: PlayerRow = {
-      id: profile.id,
-      username: profile.username,
-      x: spawn.x,
-      y: spawn.y,
-      currentZoneId: spawn.currentZoneId,
-      battleId: null,
-      battleCooldownUntil: 0,
-    };
-    this.db.insert(players).values(row).run();
-    const player = createLivePlayer(row, Date.now());
-    this.state.set(profile.id, player);
-    return { player, isNewJoin: true };
+  /** Everyone who is travelling right now: the only thing about other players that is public. */
+  private currentTrips(): Trip[] {
+    const rows = this.db
+      .select()
+      .from(roster)
+      .where(and(isNull(roster.place), isNotNull(roster.travelTo)))
+      .all();
+    return rows.map(toTrip).filter((t): t is Trip => t !== null);
   }
 
   /**
-   * Sends the initial `SYNC_STATE` snapshot (including the active duel and its full round log if the
-   * player reconnects mid-duel, so their client can pick the duel up at the right round) to the newly
-   * connected socket and broadcasts `PLAYER_JOINED` to other players on fresh joins.
+   * Sends the initial `SYNC_STATE` to the newly connected socket: the player's own building and hit points, the
+   * trips in progress (public), and the active duel with its full round log if they reconnect mid-duel, so their
+   * client can pick it up at the right round. Players standing in buildings are not listed.
    */
-  private sendInitialSync(server: WebSocket, selfId: string, player: LivePlayer, isNewJoin: boolean): void {
-    const rawBattle = player.battleId
-      ? (this.db.select().from(battles).where(eq(battles.id, player.battleId)).get() ?? null)
+  private sendInitialSync(server: WebSocket, entry: RosterRow): void {
+    const rawBattle = entry.battleId
+      ? (this.db.select().from(battles).where(eq(battles.id, entry.battleId)).get() ?? null)
       : null;
 
     const syncMsg: ServerMessage = {
       type: "SYNC_STATE",
       serverNow: Date.now(),
-      selfId,
-      players: Array.from(this.state.values(), toPlayerSnapshot),
-      battle: rawBattle ? toBattleState(rawBattle, selfId) : null,
+      selfId: entry.playerId,
+      self: this.selfState(entry),
+      trips: this.currentTrips(),
+      battle: rawBattle ? toBattleState(rawBattle, entry.playerId) : null,
       match: this.matchInfo(this.getMatch()!),
     };
     server.send(JSON.stringify(syncMsg));
-
-    if (isNewJoin) {
-      this.hub.broadcast({ type: "PLAYER_JOINED", player: toPlayerSnapshot(player) }, server);
-    }
-  }
-
-  /**
-   * Removes a player who has no open socket and is not in a duel (a player in a duel stays until it is
-   * settled), notifying the room via `PLAYER_LEFT`. Always stops their movement.
-   */
-  private removeIfDisconnected(playerId: string): void {
-    this.markAbsent(playerId, Date.now());
-    const p = this.state.get(playerId);
-    if (!p) return;
-    // Remember where they stood so they return to the same spot.
-    this.db.update(roster).set({ x: p.x, y: p.y }).where(eq(roster.playerId, playerId)).run();
-    p.dx = 0;
-    p.dy = 0;
-    if (!p.battleId) {
-      this.state.delete(playerId);
-      this.db.delete(players).where(eq(players.id, playerId)).run();
-      this.hub.broadcast({ type: "PLAYER_LEFT", playerId });
-    }
   }
 
   /** Starts the forfeit clock for a player with no connection (keeps the earlier time if it is already running). */
@@ -363,14 +341,20 @@ export class GameRoom extends DurableObject<Env> {
     return { noShowMs: config.noShowSeconds * 1000, absentMs: config.absentSeconds * 1000 };
   }
 
+  /** The ids of players in a duel right now. */
+  private duelistIds(rows: RosterRow[]): Set<string> {
+    return new Set(rows.filter((r) => r.battleId !== null).map((r) => r.playerId));
+  }
+
   /**
    * Eliminates players who have been away too long (see `room/forfeit.ts`), longest-away first, exactly as if
    * they had lost a duel: they place last among those alive, and the match ends when one player is left.
    */
   private forfeitAbsentPlayers(now: number): void {
     const times = this.forfeitTimes();
-    const inDuel = (id: string) => Boolean(this.state.get(id)?.battleId);
-    const due = dueForfeits(this.db.select().from(roster).all(), inDuel, now, times);
+    const rows = this.db.select().from(roster).all();
+    const inDuel = this.duelistIds(rows);
+    const due = dueForfeits(rows, (id) => inDuel.has(id), now, times);
     for (const id of due) {
       if (this.getMatch()?.status !== "ACTIVE") return;
       let elimination: ReturnType<GameRoom["eliminateInTx"]>;
@@ -383,7 +367,8 @@ export class GameRoom extends DurableObject<Env> {
 
   /**
    * Closes every socket that has not pinged for `SOCKET_SILENCE_MS` (its player's connection died without a close
-   * frame) and removes its player from the world unless they are in a duel, exactly as if the socket had closed.
+   * frame) and starts that player's forfeit clock, exactly as if the socket had closed. The player stays on the
+   * map: they can still be fought.
    */
   private dropSilentSockets(now: number): void {
     for (const { ws, playerId, heardAt } of this.hub.openSockets()) {
@@ -393,23 +378,13 @@ export class GameRoom extends DurableObject<Env> {
       } catch {
         // Already closing.
       }
-      if (!this.hub.hasOpenSocket(playerId, ws)) this.removeIfDisconnected(playerId);
+      if (!this.hub.hasOpenSocket(playerId, ws)) this.markAbsent(playerId, now);
     }
   }
 
   /**
-   * Removes each listed player that no longer has an open socket and is not in an active battle.
-   */
-  private pruneDisconnectedPlayers(playerIds: string[]) {
-    for (const playerId of playerIds) {
-      if (this.hub.hasOpenSocket(playerId)) continue;
-      this.removeIfDisconnected(playerId);
-    }
-  }
-
-  /**
-   * Handles WebSocket close frames: closes the socket with a valid code and prunes the player
-   * if they have no other open sockets and are not in an active battle.
+   * Handles WebSocket close frames: closes the socket with a valid code and, if the player has no other open
+   * socket, starts their forfeit clock. They stay on the map.
    */
   async webSocketClose(ws: WebSocket, code: number) {
     const playerId = SocketHub.playerIdOf(ws);
@@ -421,7 +396,7 @@ export class GameRoom extends DurableObject<Env> {
     }
 
     if (playerId && !this.hub.hasOpenSocket(playerId, ws)) {
-      this.removeIfDisconnected(playerId);
+      this.markAbsent(playerId, Date.now());
       // The player's forfeit clock has started: make sure the alarm will be there when it runs out.
       await this.syncNextAlarm();
     }
@@ -439,17 +414,27 @@ export class GameRoom extends DurableObject<Env> {
   // Client messages
   // ---------------------------------------------------------------------------------------------
 
+  /** The player's message-rate bucket (a full one the first time). */
+  private bucketFor(playerId: string, now: number): TokenBucket {
+    let bucket = this.buckets.get(playerId);
+    if (!bucket) {
+      bucket = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: now };
+      this.buckets.set(playerId, bucket);
+    }
+    return bucket;
+  }
+
   /**
-   * Processes incoming client WebSocket frames (`WASD` movement vectors and `DUEL_ACTION` round choices),
-   * enforcing per-player token-bucket rate limiting (allowing stop `{ dx: 0, dy: 0 }` inputs through).
+   * Processes incoming client WebSocket frames (`TRAVEL` requests and `DUEL_ACTION` round choices), enforcing
+   * per-player token-bucket rate limiting.
    */
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (typeof raw !== "string") return;
     const playerId = SocketHub.playerIdOf(ws);
     if (!playerId) return;
-    const p = this.state.get(playerId);
-    if (!p) return;
     if (raw.length > MAX_MESSAGE_CHARS) return;
+    const entry = this.rosterRow(playerId);
+    if (!entry || entry.place !== null) return;
 
     let msg: ClientMessage;
     try {
@@ -460,156 +445,124 @@ export class GameRoom extends DurableObject<Env> {
     // Valid JSON can still be `null`, a number or a string: only an object is a message.
     if (typeof msg !== "object" || msg === null) return;
 
-    if (!tryConsumeMessageToken(p, Date.now(), isFreeStop(msg, p.dx !== 0 || p.dy !== 0))) return;
+    const now = Date.now();
+    if (!tryConsumeMessageToken(this.bucketFor(playerId, now), now)) return;
 
     if (msg.type === "DUEL_ACTION") {
-      this.recordDuelAction(p, msg);
-      return;
-    }
-
-    if (msg.type === "WASD" && !p.battleId) {
-      p.dx = toDirection(msg.dx);
-      p.dy = toDirection(msg.dy);
-      if (p.dx !== 0 || p.dy !== 0) {
-        this.ensureLoopRunning();
-      }
+      this.recordDuelAction(entry, msg);
+    } else if (msg.type === "TRAVEL") {
+      await this.requestTravel(entry, msg.to, now);
     }
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Movement loop
+  // Trips
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Advances movement for active non-battle players, starts any due encounters, flushes dirty positions
-   * periodically, and broadcasts position `SNAPSHOT` updates.
+   * A player asks to go to building `to`. It is allowed only from a building (not during a duel or another trip),
+   * to a different building that exists, while the match is running. Everyone is told that a trip started.
    */
-  private async runMovementTick(): Promise<void> {
-    const now = Date.now();
-    const dt = tickDeltaSeconds(now, this.lastTickAt);
-    this.lastTickAt = now;
+  private async requestTravel(entry: RosterRow, to: unknown, now: number): Promise<void> {
+    if (this.getMatch()?.status !== "ACTIVE") return;
+    if (entry.battleId !== null || entry.travelTo !== null) return;
+    const map = this.map();
+    if (!isBuildingId(map, to) || to === entry.buildingId) return;
+    const stepMs = matchConfigFromEnv(this.env).travelStepMs;
+    const trip = this.startTripInTx(entry, to, stepsBetween(map, entry.buildingId, to) * stepMs, now);
+    this.hub.broadcast({ type: "TRIP_STARTED", trip });
+    this.sendSelf(entry.playerId);
+    await this.syncNextAlarm();
+  }
 
-    const { anyoneMoving, moved } = advanceMovement(this.state.values(), dt, now);
+  /** Writes the start of a trip (call inside `transactionSync` when it must commit with other writes). */
+  private startTripInTx(entry: RosterRow, to: number, durationMs: number, now: number): Trip {
+    const arrivesAt = now + durationMs;
+    this.db
+      .update(roster)
+      .set({ travelTo: to, departedAt: now, arrivesAt })
+      .where(eq(roster.playerId, entry.playerId))
+      .run();
+    return {
+      playerId: entry.playerId,
+      username: entry.username,
+      from: entry.buildingId,
+      to,
+      departedAt: now,
+      arrivesAt,
+    };
+  }
 
-    // Synchronous: the roster is read from this room's own SQLite, so a due duel starts before the broadcast below.
-    this.startDueEncounters(now);
-
-    const flushNow = Date.now();
-    if (!anyoneMoving || flushNow - this.lastPositionFlushAt >= POSITION_FLUSH_MS) {
-      this.flushDirtyPositions();
-      this.lastPositionFlushAt = flushNow;
+  /**
+   * Completes every trip that has reached its destination, in order of arrival: the traveller is now inside the
+   * building (and queued there by arrival time), and any duel that arrival makes possible starts at once.
+   */
+  private completeArrivals(now: number): void {
+    const due = this.db
+      .select()
+      .from(roster)
+      .where(and(isNull(roster.place), isNotNull(roster.travelTo), lte(roster.arrivesAt, now)))
+      .orderBy(asc(roster.arrivesAt), asc(roster.playerId))
+      .all();
+    for (const p of due) {
+      this.db
+        .update(roster)
+        .set({ buildingId: p.travelTo!, travelTo: null, arrivedAt: p.arrivesAt })
+        .where(eq(roster.playerId, p.playerId))
+        .run();
+      this.sendSelf(p.playerId);
+      this.startDueDuels(now);
     }
-
-    if (moved.length > 0) {
-      this.hub.broadcast({ type: "SNAPSHOT", players: moved });
-    }
-  }
-
-  /**
-   * Schedules the next movement loop tick if no timer is already pending.
-   */
-  private scheduleNextTick() {
-    if (this.loop) return;
-    this.loop = setTimeout(() => {
-      this.loop = null;
-      this.loopTickActive = true;
-      void this.runMovementTick()
-        .catch((err) => {
-          console.error("Movement tick error:", err);
-        })
-        .finally(() => {
-          this.loopTickActive = false;
-          if (anyPlayerMoving(this.state.values())) {
-            this.scheduleNextTick();
-          }
-        });
-    }, MOVEMENT_TICK_MS);
-  }
-
-  /**
-   * Starts the movement loop if idle and not currently mid-tick.
-   */
-  private ensureLoopRunning() {
-    if (this.loop || this.loopTickActive) return;
-    this.lastTickAt = Date.now();
-    this.scheduleNextTick();
-  }
-
-  /**
-   * Persists coordinates and `currentZoneId` for all players flagged `dirty` in a single DO transaction. One row per
-   * moving player: the roster's copy of the position is written only when a player leaves (disconnect or recovery).
-   */
-  private flushDirtyPositions() {
-    const dirtyPlayers = Array.from(this.state.values()).filter((p) => p.dirty);
-    if (dirtyPlayers.length === 0) return;
-
-    this.ctx.storage.transactionSync(() => {
-      for (const p of dirtyPlayers) {
-        this.db
-          .update(players)
-          .set({ x: p.x, y: p.y, currentZoneId: p.currentZoneId })
-          .where(eq(players.id, p.id))
-          .run();
-        p.dirty = false;
-      }
-    });
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Encounters and duels
+  // Duels
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Begins every currently due zone encounter (see `pickEncounterPairs`). The players' stats for this game are
-   * on the roster, so a duel starts at once.
+   * Starts every duel that is now possible: in each building the players who are not in a duel pair up in order of
+   * arrival (see `room/pairing.ts`). A player who is not connected can be fought too.
    */
-  private startDueEncounters(now: number): void {
+  private startDueDuels(now: number): void {
     // No new duel once the time limit has passed: each one would hold the match open past its limit (it only ends
     // when no duel is running), and could knock players out after time is up.
     const match = this.getMatch();
     if (match?.status !== "ACTIVE" || now >= match.endsAt) return;
-    const candidates = Array.from(this.state.values());
-    let started = false;
-    for (const { zoneId, first, second } of pickEncounterPairs(candidates, now)) {
-      const a = this.duelist(first);
-      const b = this.duelist(second);
-      if (!a || !b) continue;
-      first.dx = first.dy = second.dx = second.dy = 0;
-      this.startBattle(a, b, zoneId, now);
-      started = true;
+    const occupants: Occupant[] = this.db
+      .select()
+      .from(roster)
+      .where(and(isNull(roster.place), isNull(roster.travelTo)))
+      .all()
+      .map((r) => ({
+        id: r.playerId,
+        buildingId: r.buildingId,
+        arrivedAt: r.arrivedAt,
+        departedAt: r.departedAt,
+        inDuel: r.battleId !== null,
+      }));
+    for (const { buildingId, first, second } of pairWaitingPlayers(occupants)) {
+      const a = this.duelist(first.id);
+      const b = this.duelist(second.id);
+      if (a && b) this.startBattle(a, b, buildingId, now);
     }
-    // The first round of a new duel needs an alarm at its deadline.
-    if (started) this.syncNextAlarm().catch((err) => console.error("Could not schedule the duel's alarm:", err));
   }
 
-  /** A player as a duelist: their username and the stats they chose for this game, from the roster. */
-  private duelist(p: LivePlayer): Duelist | null {
-    const entry = this.db.select().from(roster).where(eq(roster.playerId, p.id)).get();
-    if (!entry) return null;
-    return {
-      id: p.id,
-      username: p.username,
-      stats: {
-        attack: entry.attack,
-        defense: entry.defense,
-        stamina: entry.stamina,
-        weaponBonus: entry.weaponBonus,
-        armorBonus: entry.armorBonus,
-      },
-    };
+  /** A player as a duelist: their username, the stats they chose for this game and the hit points they have left. */
+  private duelist(playerId: string): Duelist | null {
+    const entry = this.rosterRow(playerId);
+    return entry ? { id: entry.playerId, username: entry.username, stats: entry, hpHalf: entry.hpHalf } : null;
   }
 
   /**
    * Stores a new duel (round 1 starts now) and marks both participants as in it, then sends each of them
    * `BATTLE_STARTED`. The alarm resolves each round at its deadline.
    */
-  private startBattle(p1: Duelist, p2: Duelist, zoneId: string, now: number) {
-    this.flushDirtyPositions();
+  private startBattle(p1: Duelist, p2: Duelist, buildingId: number, now: number) {
     const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
     const fighters = createDuelFighters(p1, p2, config);
     const battle = {
       id: crypto.randomUUID(),
-      zoneId,
+      buildingId,
       player1Id: p1.id,
       player2Id: p2.id,
       fightersJson: JSON.stringify(fighters),
@@ -617,8 +570,8 @@ export class GameRoom extends DurableObject<Env> {
       round: 1,
       roundStartedAt: now,
       roundEndsAt: now + config.ROUND_MS,
-      hp1Half: fighters[0].maxHpHalf,
-      hp2Half: fighters[1].maxHpHalf,
+      hp1Half: p1.hpHalf,
+      hp2Half: p2.hpHalf,
       action1: null,
       action2: null,
       status: "ACTIVE" as const,
@@ -627,9 +580,7 @@ export class GameRoom extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.db.insert(battles).values(battle).run();
       for (const id of [p1.id, p2.id]) {
-        const p = this.state.get(id);
-        if (p) p.battleId = battle.id;
-        this.db.update(players).set({ battleId: battle.id }).where(eq(players.id, id)).run();
+        this.db.update(roster).set({ battleId: battle.id }).where(eq(roster.playerId, id)).run();
       }
     });
 
@@ -642,7 +593,7 @@ export class GameRoom extends DurableObject<Env> {
    * Records a player's choice for the current round of their duel. Choices for another duel or a round that has
    * already ended are ignored; within a round the last choice counts.
    */
-  private recordDuelAction(p: LivePlayer, msg: Extract<ClientMessage, { type: "DUEL_ACTION" }>): void {
+  private recordDuelAction(p: RosterRow, msg: Extract<ClientMessage, { type: "DUEL_ACTION" }>): void {
     if (!p.battleId || msg.battleId !== p.battleId) return;
     if (msg.action !== "ATTACK" && msg.action !== "FLEE") return;
     const battle = this.db.select().from(battles).where(eq(battles.id, p.battleId)).get();
@@ -652,15 +603,15 @@ export class GameRoom extends DurableObject<Env> {
     if (msg.round !== battle.round || !isActionOnTime(Date.now(), battle.roundEndsAt, config)) return;
     this.db
       .update(battles)
-      .set(battle.player1Id === p.id ? { action1: msg.action } : { action2: msg.action })
+      .set(battle.player1Id === p.playerId ? { action1: msg.action } : { action2: msg.action })
       .where(eq(battles.id, battle.id))
       .run();
   }
 
   /**
    * Resolves the current round of a duel whose deadline has passed, inside the battle queue so it happens exactly
-   * once. A player who chose nothing attacks. If someone is defeated or flees the duel ends; otherwise the next
-   * round starts at once.
+   * once. A player who chose nothing attacks (including one who is not connected). If someone is defeated or
+   * flees the duel ends; otherwise the next round starts at once.
    */
   private async advanceDuelLocked(battleId: string) {
     const battle = this.db.select().from(battles).where(eq(battles.id, battleId)).get();
@@ -670,25 +621,6 @@ export class GameRoom extends DurableObject<Env> {
     if (battle?.status !== "ACTIVE" || resolveAt > now) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
-    const present = participantIds.map((id) => this.state.get(id)).filter((p): p is LivePlayer => p !== undefined);
-    if (present.length < 2) {
-      // A participant vanished from the room (this should not happen while a duel is running): end the duel.
-      this.ctx.storage.transactionSync(() => {
-        this.db.delete(battles).where(eq(battles.id, battle.id)).run();
-        resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
-      });
-      this.hub.sendToPlayers(participantIds, {
-        type: "BATTLE_ENDED",
-        outcome: "fled",
-        loserId: null,
-        fledIds: [],
-        participantIds,
-        log: "Opponent was unavailable; the duel ended.",
-      });
-      this.pruneDisconnectedPlayers(participantIds);
-      return;
-    }
-
     const fighters = JSON.parse(battle.fightersJson) as [DuelFighter, DuelFighter];
     const rounds = JSON.parse(battle.roundsJson) as DuelRound[];
     const chosen: Record<string, DuelAction> = {};
@@ -735,14 +667,26 @@ export class GameRoom extends DurableObject<Env> {
       return;
     }
 
-    // The duel is over: remove it, free the players with their immunity and, if someone was defeated,
-    // eliminate them (which ends the match if one player is left), all in one transaction.
+    // The duel is over: remove it, write each fighter's remaining hit points, send a fighter who fled to a
+    // neighbouring building and, if someone was defeated, eliminate them (which ends the match if one player is
+    // left), all in one transaction.
     const outcomeKind: BattleOutcome = resolved.defeatedId ? "defeat" : "fled";
-    const outcome: { elimination?: { place: number; results: MatchResults | null } } = {};
+    const outcome: { elimination?: { place: number; results: MatchResults | null }; trips: Trip[] } = { trips: [] };
     this.ctx.storage.transactionSync(() => {
       this.db.delete(battles).where(eq(battles.id, battle.id)).run();
-      resetParticipantsAfterBattle(this.db, present, now + POST_BATTLE_IMMUNITY_MS);
+      participantIds.forEach((id, i) => {
+        this.db.update(roster).set({ battleId: null, hpHalf: resolved.hpHalf[i] }).where(eq(roster.playerId, id)).run();
+      });
       if (resolved.defeatedId) outcome.elimination = this.eliminateInTx(resolved.defeatedId, now);
+      const map = this.map();
+      const destinations = fleeDestinations(map, battle.buildingId, resolved.fledIds.length, this.rng);
+      const stepMs = matchConfigFromEnv(this.env).travelStepMs;
+      resolved.fledIds.forEach((id, i) => {
+        const entry = this.rosterRow(id);
+        if (entry?.place === null) {
+          outcome.trips.push(this.startTripInTx(entry, destinations[i], FLEE_STEPS * stepMs, now));
+        }
+      });
     });
 
     const name = (id: string) => fighters.find((f) => f.id === id)?.username ?? "A fighter";
@@ -769,8 +713,12 @@ export class GameRoom extends DurableObject<Env> {
       participantIds,
       log,
     });
-    if (resolved.defeatedId) this.announceElimination(resolved.defeatedId, outcome.elimination);
-    this.pruneDisconnectedPlayers(participantIds);
+    for (const trip of outcome.trips) this.hub.broadcast({ type: "TRIP_STARTED", trip });
+    for (const id of participantIds) this.sendSelf(id);
+    if (resolved.defeatedId) {
+      this.hub.broadcast({ type: "PLAYER_KILLED", winnerName: winnerName!, loserName: name(resolved.defeatedId) });
+      this.announceElimination(resolved.defeatedId, outcome.elimination);
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -778,28 +726,30 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Eliminates `loserId` (call inside `transactionSync`): they place as many players as were alive, leave the
-   * world, and if only one player is left the match finishes with that player as the winner. Returns the place
-   * and the results when the match finished, or null if the player was already out.
+   * Eliminates `loserId` (call inside `transactionSync`): they place as many players as were alive, and if only one
+   * player is left the match finishes with that player as the winner. Returns the place and the results when the
+   * match finished, or undefined if the player was already out.
    */
   private eliminateInTx(loserId: string, now: number): { place: number; results: MatchResults | null } | undefined {
-    const entry = this.db.select().from(roster).where(eq(roster.playerId, loserId)).get();
+    const entry = this.rosterRow(loserId);
     if (!entry || entry.place !== null) return undefined;
     const { alive } = this.rosterCounts();
-    this.db.update(roster).set({ place: alive, eliminatedAt: now }).where(eq(roster.playerId, loserId)).run();
-    this.state.delete(loserId);
-    this.db.delete(players).where(eq(players.id, loserId)).run();
+    this.db
+      .update(roster)
+      .set({ place: alive, eliminatedAt: now, battleId: null, travelTo: null })
+      .where(eq(roster.playerId, loserId))
+      .run();
     const results = alive - 1 <= 1 ? this.finishMatchInTx("last_standing", now) : null;
     return { place: alive, results };
   }
 
   /**
-   * Ends the match (call inside `transactionSync`): survivors take first place (all of them, if time ran out),
-   * the results are stored, and everyone leaves the world. Returns the results.
+   * Ends the match (call inside `transactionSync`): survivors take first place (all of them, if time ran out) and
+   * the results are stored. Returns the results.
    */
   private finishMatchInTx(endedBy: MatchResults["endedBy"], now: number): MatchResults {
     const match = this.getMatch()!;
-    this.db.update(roster).set({ place: 1, eliminatedAt: now }).where(isNull(roster.place)).run();
+    this.db.update(roster).set({ place: 1, eliminatedAt: now, travelTo: null }).where(isNull(roster.place)).run();
     const rows = this.db.select().from(roster).all();
     const placements = rows
       .map((r) => ({ playerId: r.playerId, username: r.username, place: r.place ?? 1 }))
@@ -816,14 +766,12 @@ export class GameRoom extends DurableObject<Env> {
       .set({ status: "FINISHED", resultsJson: JSON.stringify(results) })
       .where(eq(matchState.id, match.id))
       .run();
-    this.db.delete(players).run();
-    this.state.clear();
     return results;
   }
 
   /**
    * Tells everyone what an elimination did (after the transaction committed): the loser is told their place and
-   * disconnected, the others see them leave, and if the match is over everyone gets the results.
+   * disconnected, everyone sees the new count, and if the match is over everyone gets the results.
    */
   private announceElimination(
     loserId: string,
@@ -838,7 +786,6 @@ export class GameRoom extends DurableObject<Env> {
     const { total, alive } = this.rosterCounts();
     this.hub.sendToPlayers([loserId], { type: "ELIMINATED", place: elimination.place, playersTotal: total });
     this.hub.closePlayer(loserId, CLOSE_ELIMINATED, "Eliminated");
-    this.hub.broadcast({ type: "PLAYER_LEFT", playerId: loserId });
     this.hub.broadcast({ type: "MATCH_UPDATE", playersAlive: alive });
   }
 
@@ -891,9 +838,9 @@ export class GameRoom extends DurableObject<Env> {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Arms (or clears) the alarm for the earliest of: the end of an active duel's current round, the match's time
-   * limit (once no duel is running), a finished match's final D1 write, a standing player's post-battle
-   * immunity expiry, or the next check for silent sockets while anyone is connected.
+   * Arms (or clears) the alarm for the earliest of: the end of an active duel's current round, the next trip's
+   * arrival, the match's time limit (once no duel is running), a finished match's final D1 write, the next forfeit,
+   * or the next check for silent sockets while anyone is connected.
    */
   private async syncNextAlarm() {
     const battleRow = this.db
@@ -901,28 +848,30 @@ export class GameRoom extends DurableObject<Env> {
       .from(battles)
       .where(eq(battles.status, "ACTIVE"))
       .get();
+    const arrivalRow = this.db
+      .select({ next: min(roster.arrivesAt) })
+      .from(roster)
+      .where(and(isNull(roster.place), isNotNull(roster.travelTo)))
+      .get();
 
     const match = this.getMatch();
     const finished = match?.status === "FINISHED";
+    const rows = finished ? [] : this.db.select().from(roster).all();
+    const inDuel = this.duelistIds(rows);
     await this.alarms.schedule(
       earliestTime([
         // A duel's round is resolved once its grace for late choices has passed.
         battleRow?.nextEnd == null
           ? undefined
           : roundResolveAt(battleRow.nextEnd, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
+        // The next traveller to arrive.
+        finished ? undefined : (arrivalRow?.next ?? undefined),
         // A running match ends at its time limit, but not while a duel is still being played.
         match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
         // A finished match waits only for its result to reach D1 before it wipes itself.
         finished ? (this.finalizeRetryAt ?? Date.now()) : undefined,
-        finished ? undefined : earliestCooldownExpiry(this.state.values(), Date.now()),
         // The next player due to forfeit for being away too long.
-        finished
-          ? undefined
-          : nextForfeitDeadline(
-              this.db.select().from(roster).all(),
-              (id) => Boolean(this.state.get(id)?.battleId),
-              this.forfeitTimes(),
-            ),
+        finished ? undefined : nextForfeitDeadline(rows, (id) => inDuel.has(id), this.forfeitTimes()),
         // While anyone is connected, look for sockets that have gone silent.
         finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS,
       ]),
@@ -930,9 +879,10 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Durable Object alarm handler: drops sockets that stopped pinging, resolves the rounds of duels whose deadline has passed, prunes disconnected
-   * players, ends the match at its time limit, starts any encounter that became possible, writes a finished
-   * match's result, and schedules the next alarm.
+   * Durable Object alarm handler: drops sockets that stopped pinging, resolves the rounds of duels whose deadline
+   * has passed, forfeits players who stayed away too long, completes the trips that have arrived, ends the match at
+   * its time limit, starts any duel that became possible, writes a finished match's result, and schedules the next
+   * alarm.
    */
   async alarm() {
     this.alarms.reset();
@@ -952,12 +902,13 @@ export class GameRoom extends DurableObject<Env> {
     await Promise.allSettled(dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id))));
 
     this.forfeitAbsentPlayers(Date.now());
+    if (this.getMatch()?.status === "ACTIVE") this.completeArrivals(Date.now());
     this.finishIfTimeUp(Date.now());
     if (this.getMatch()?.status === "FINISHED") {
       await this.finalizeMatch(Date.now());
       if (this.wiped) return;
     } else {
-      this.startDueEncounters(Date.now());
+      this.startDueDuels(Date.now());
     }
     await this.syncNextAlarm();
   }

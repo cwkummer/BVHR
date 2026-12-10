@@ -1,42 +1,44 @@
 /**
- * The projections of room state sent to clients: a lean player snapshot and a duel as one player should see it
+ * The projections of room state sent to clients: what a player is told about their own place and trip, and a duel as one player should see it
  * (including that a player never sees the other's pending choice).
  */
 import { describe, expect, test } from "bun:test";
-import { createLivePlayer } from "../room/live-player";
-import { type BattleSource, toBattleState, toPlayerSnapshot } from "../room/snapshots";
+import { type BattleSource, type PlacedPlayer, toBattleState, toSelfState, toTrip } from "../room/snapshots";
 
-describe("toPlayerSnapshot", () => {
-  test("keeps only what clients may see", () => {
-    const live = createLivePlayer(
-      {
-        id: "p1",
-        username: "Ann",
-        x: 5,
-        y: 6,
-        currentZoneId: "arena",
-        battleId: "b1",
-        attack: 5,
-        defense: 4,
-        stamina: 3,
-      } as never,
-      0,
+describe("trips and self state", () => {
+  const base: PlacedPlayer = {
+    playerId: "p1",
+    username: "Ann",
+    buildingId: 3,
+    travelTo: null,
+    departedAt: 100,
+    arrivesAt: 200,
+    hpHalf: 30,
+  };
+
+  test("a player inside a building has no public trip and knows their building", () => {
+    expect(toTrip(base)).toBeNull();
+    expect(toSelfState(base, 38)).toEqual({ username: "Ann", buildingId: 3, trip: null, hpHalf: 30, maxHpHalf: 38 });
+  });
+
+  test("a travelling player has a public trip and no building", () => {
+    const moving = { ...base, travelTo: 9 };
+    const trip = { playerId: "p1", username: "Ann", from: 3, to: 9, departedAt: 100, arrivesAt: 200 };
+    expect(toTrip(moving)).toEqual(trip);
+    expect(toSelfState(moving, 38)).toEqual({ username: "Ann", buildingId: null, trip, hpHalf: 30, maxHpHalf: 38 });
+  });
+
+  test("a trip carries no hit points or other private numbers", () => {
+    expect(Object.keys(toTrip({ ...base, travelTo: 9 })!).sort()).toEqual(
+      ["arrivesAt", "departedAt", "from", "playerId", "to", "username"].sort(),
     );
-    expect(toPlayerSnapshot(live)).toEqual({
-      id: "p1",
-      username: "Ann",
-      x: 5,
-      y: 6,
-      currentZoneId: "arena",
-      battleId: "b1",
-    });
   });
 });
 
 describe("toBattleState", () => {
   const row: BattleSource = {
     id: "b1",
-    zoneId: "arena",
+    buildingId: 12,
     player1Id: "p1",
     player2Id: "p2",
     fightersJson: JSON.stringify([{ id: "p1" }, { id: "p2" }]),
@@ -55,7 +57,7 @@ describe("toBattleState", () => {
     expect(s.rounds).toEqual([{ round: 1 } as never]);
     expect(s).toMatchObject({
       id: "b1",
-      zoneId: "arena",
+      buildingId: 12,
       round: 2,
       roundStartedAt: 1000,
       roundEndsAt: 3750,

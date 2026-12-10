@@ -16,6 +16,8 @@ const SECRET = "integration-test-secret-0123456789abcdef"; // must satisfy the 3
 const DB_NAME = "rpg-global-db-dev";
 /** Duel round length used by the test server (production default: 3 seconds). */
 export const ROUND_MS = 300;
+/** How long one step of a trip takes on the test server (production: 5 seconds). */
+export const STEP_MS = 300;
 
 export type SeedUser = {
   id: string;
@@ -98,11 +100,16 @@ export async function startServer(
       `JWT_SECRET:${SECRET}`,
       "--var",
       "GOOGLE_CLIENT_ID:integration-test",
-      // A match starts one second after two players have queued (production: 15 seconds), and duel rounds are
-      // short (production: 3 seconds); a test can override either.
-      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", DUEL_ROUND_MS: String(ROUND_MS), ...options.vars }).flatMap(
-        ([k, v]) => ["--var", `${k}:${v}`],
-      ),
+      // A match starts one second after two players have queued (production: 15 seconds), duel rounds are
+      // short (production: 3 seconds), a trip step takes 0.3 s (production: 5) and players start in the buildings
+      // 0, 1, 2… in roster order (production: random ones); a test can override any of them.
+      ...Object.entries({
+        MATCH_START_WAIT_SECONDS: "1",
+        DUEL_ROUND_MS: String(ROUND_MS),
+        MATCH_TRAVEL_STEP_MS: String(STEP_MS),
+        MATCH_ORDERED_START: "1",
+        ...options.vars,
+      }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
       "--show-interactive-dev-session=false",
     ],
     { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } },

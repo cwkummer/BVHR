@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4754b609-274f-441a-b125-30e096db2b8c",
+  "id": "e65df473-f00f-41e5-84e9-6f1745aed50d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "battles": {
@@ -14,9 +14,9 @@
           "notNull": true,
           "autoincrement": false
         },
-        "zone_id": {
-          "name": "zone_id",
-          "type": "text",
+        "building_id": {
+          "name": "building_id",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
@@ -174,68 +174,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "players": {
-      "name": "players",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "username": {
-          "name": "username",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "x": {
-          "name": "x",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 120
-        },
-        "y": {
-          "name": "y",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 120
-        },
-        "current_zone_id": {
-          "name": "current_zone_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "battle_id": {
-          "name": "battle_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "battle_cooldown_until": {
-          "name": "battle_cooldown_until",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "roster": {
       "name": "roster",
       "columns": {
@@ -322,16 +260,56 @@
           "autoincrement": false,
           "default": false
         },
-        "x": {
-          "name": "x",
-          "type": "real",
+        "building_id": {
+          "name": "building_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "arrived_at": {
+          "name": "arrived_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "travel_to": {
+          "name": "travel_to",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "y": {
-          "name": "y",
-          "type": "real",
+        "departed_at": {
+          "name": "departed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "arrives_at": {
+          "name": "arrives_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "hp_half": {
+          "name": "hp_half",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "battle_id": {
+          "name": "battle_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

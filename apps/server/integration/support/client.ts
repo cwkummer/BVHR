@@ -1,8 +1,7 @@
 /**
  * A scripted game client over the real HTTP API and WebSocket protocol, plus small polling helpers.
  */
-import { BUILDINGS } from "shared/map-zones";
-import type { BattleState, ClientMessage, DuelAction, ServerMessage } from "shared/protocol";
+import type { BattleState, ClientMessage, DuelAction, SelfState, ServerMessage } from "shared/protocol";
 import type { TestServer } from "./server";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -76,9 +75,8 @@ export async function waitForMatch(
 export class GameClient {
   readonly messages: ServerMessage[] = [];
   selfId = "";
-  x = 0;
-  y = 0;
-  zone: string | null = null;
+  /** What the room last told this player about themselves: their building or trip, and their hit points. */
+  self: SelfState | null = null;
   battle: BattleState | null = null;
   closeCode: number | null = null;
   /** How many "pong" replies to our "ping" frames have arrived. */
@@ -174,15 +172,12 @@ export class GameClient {
       case "SYNC_STATE": {
         this.selfId = m.selfId;
         this.battle = m.battle;
-        const me = m.players.find((p) => p.id === m.selfId);
-        if (me) [this.x, this.y, this.zone] = [me.x, me.y, me.currentZoneId];
+        this.self = m.self;
         break;
       }
-      case "SNAPSHOT": {
-        const me = m.players.find((p) => p.id === this.selfId);
-        if (me) [this.x, this.y, this.zone] = [me.x, me.y, me.currentZoneId];
+      case "SELF_UPDATE":
+        this.self = m.self;
         break;
-      }
       case "BATTLE_STARTED":
         this.battle = m.battle;
         break;
@@ -247,35 +242,18 @@ export class GameClient {
     return find()!;
   }
 
+  /** The building the player is in (null while travelling). */
+  get building(): number | null {
+    return this.self?.buildingId ?? null;
+  }
+
   /**
-   * Walks into a building zone: horizontally to the zone's centre line, then vertically until the server
-   * reports the player inside. It stops as soon as the player is inside, because entering can immediately
-   * start a battle, which freezes movement.
+   * Asks to travel to building `to` and waits until the room says the player has arrived. The arrival is
+   * reported before any duel it starts.
    */
-  async walkInto(zoneId: string): Promise<void> {
-    const b = BUILDINGS.find((z) => z.id === zoneId);
-    if (!b) throw new Error(`Unknown zone ${zoneId}`);
-    const tx = b.x + b.w / 2;
-
-    if (Math.abs(this.x - tx) > 8) {
-      const sign = this.x < tx ? 1 : -1;
-      this.send({ type: "WASD", dx: sign, dy: 0 });
-      await waitUntil(
-        () => (sign === 1 ? this.x >= tx : this.x <= tx),
-        15_000,
-        `${this.userId} to line up with ${zoneId}`,
-        20,
-      );
-      this.send({ type: "WASD", dx: 0, dy: 0 });
-      await sleep(80);
-    }
-
-    if (this.zone !== zoneId) {
-      const sign = this.y < b.y ? 1 : -1;
-      this.send({ type: "WASD", dx: 0, dy: sign });
-      await waitUntil(() => this.zone === zoneId, 15_000, `${this.userId} to enter ${zoneId}`, 20);
-      this.send({ type: "WASD", dx: 0, dy: 0 });
-    }
+  async travelTo(to: number, timeoutMs = 15_000): Promise<void> {
+    this.send({ type: "TRAVEL", to });
+    await waitUntil(() => this.self?.buildingId === to, timeoutMs, `${this.userId} to arrive in building ${to}`, 20);
   }
 
   /** Whether the socket is currently open. */

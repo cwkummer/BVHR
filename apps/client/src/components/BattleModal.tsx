@@ -14,6 +14,8 @@ import type { BattleState, DuelAction, DuelAttack } from "shared/protocol";
 type Props = {
   myId: string;
   battle: BattleState;
+  /** The duel's building, as the map names it (like "C4"). */
+  where: string;
   clockOffsetMs: number;
   /** Estimated one-way delay to the server in ms. */
   latencyMs: number;
@@ -22,7 +24,7 @@ type Props = {
 
 const half = (n: number) => (n % 2 === 0 ? String(n / 2) : (n / 2).toFixed(1));
 
-export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }: Props) {
+export function BattleModal({ myId, battle, where, clockOffsetMs, latencyMs, onAction }: Props) {
   const { fighters, rounds, round, roundStartedAt, roundEndsAt } = battle;
   // The bar runs to the last moment a choice can still count; the clock is the server's, as seen one trip late.
   const barEnd = effectiveRoundEnd(roundEndsAt, latencyMs, DUEL_CONFIG.ACTION_GRACE_MS);
@@ -82,7 +84,7 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
       >
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 id="battle-title" className="text-xl font-bold text-amber-400">
-            Duel in {battle.zoneId.toUpperCase()}
+            Duel in building {where}
           </h2>
           <span className="px-2.5 py-1 rounded text-xs font-mono font-bold border bg-slate-800 text-amber-300 border-amber-400/40">
             Round {round}
@@ -104,7 +106,7 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
 
         <div className="grid grid-cols-2 gap-4 mb-4">
           {fighters.map((f) => {
-            const hpHalf = Math.max(0, hp[f.id] ?? f.maxHpHalf);
+            const hpHalf = Math.max(0, hp[f.id] ?? f.startHpHalf);
             const pct = Math.round((hpHalf / f.maxHpHalf) * 100);
             return (
               <div key={f.id} className="bg-slate-800 p-3 rounded-lg">

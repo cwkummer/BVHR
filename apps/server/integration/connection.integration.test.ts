@@ -78,64 +78,53 @@ describe("the WebSocket upgrade", () => {
     const client = track(new GameClient(server, a));
     await client.connect(res.roomId, res.wsTicket, { "X-Player-Id": b, "X-Player-Data": `{"id":"${b}"}` });
     expect(client.selfId).toBe(a);
-    const me = client.all("SYNC_STATE")[0].players.find((p) => p.id === a);
-    expect(me?.username).toBe(a.toUpperCase());
+    expect(client.all("SYNC_STATE")[0].self.username).toBe(a.toUpperCase());
     expect(other.selfId).toBe(b);
   });
 });
 
 describe("a match's roster", () => {
-  test("players are told about each other, and nothing sensitive is in the roster", async () => {
+  test("a player is told about themselves and about trips, and nothing about anyone standing in a building", async () => {
     const ids = fresh(3);
     const clients3 = await joinTogether(ids);
-    const joinedSeen = clients3.map((c) => [
-      ...c.all("SYNC_STATE")[0].players.map((p) => p.id),
-      ...c.all("PLAYER_JOINED").map((m) => m.player.id),
-    ]);
-    // Whoever connected first hears of the later ones; every client ends up knowing all three.
-    await waitUntil(
-      () =>
-        clients3.every(
-          (c) =>
-            new Set([
-              ...c.all("SYNC_STATE")[0].players.map((p) => p.id),
-              ...c.all("PLAYER_JOINED").map((m) => m.player.id),
-            ]).size === 3,
-        ),
-      5_000,
-      "every player to know the whole roster",
-    );
-    expect(joinedSeen.length).toBe(3);
-    const joined = clients3.flatMap((c) => c.all("PLAYER_JOINED"))[0];
-    expect(joined.player).toMatchObject({ x: 120, y: 120, currentZoneId: null, battleId: null });
-    expect(Object.keys(joined.player).sort()).toEqual(["battleId", "currentZoneId", "id", "username", "x", "y"]);
-    expect(clients3[0].all("SYNC_STATE")[0].match).toMatchObject({ playersAlive: 3, playersTotal: 3 });
+    const starts = new Set<number | null>();
+    for (const c of clients3) {
+      const sync = c.all("SYNC_STATE")[0];
+      expect(sync.selfId).toBe(c.userId);
+      expect(sync.self).toEqual({
+        username: c.userId.toUpperCase(),
+        buildingId: expect.any(Number),
+        trip: null,
+        hpHalf: 38,
+        maxHpHalf: 38,
+      });
+      expect(sync.trips).toEqual([]); // nobody has set off yet
+      expect(sync.match).toMatchObject({ playersAlive: 3, playersTotal: 3, buildingCount: 12 });
+      expect(Object.keys(sync.match).sort()).toEqual(["buildingCount", "endsAt", "playersAlive", "playersTotal"]);
+      starts.add(sync.self.buildingId);
+      // No name or id of anybody else appears in anything this player has been sent.
+      const everything = JSON.stringify(c.messages);
+      for (const other of ids.filter((id) => id !== c.userId)) expect(everything.toLowerCase()).not.toContain(other);
+    }
+    expect(starts.size).toBe(3); // every player starts in a building of their own
   });
 
-  test("a player who disconnects leaves the world, stays on the roster, and comes back to the same match", async () => {
+  test("a player who disconnects stays in their building and on the roster, and comes back to the same match", async () => {
     const [a, b] = fresh(2);
     const [first, second] = await joinTogether([a, b]);
-    await waitUntil(
-      () => first.all("PLAYER_JOINED").length + second.all("PLAYER_JOINED").length > 0,
-      5_000,
-      "both to be present",
-    );
     const room = second.roomId;
+    const building = second.building;
     await second.close();
-    const left = await first.waitFor("PLAYER_LEFT");
-    expect(left.playerId).toBe(b);
+    await sleep(300);
+    // Nobody is told: the player has not left the map, they just are not connected.
+    expect(first.messages.map((m) => m.type)).toEqual(["SYNC_STATE"]);
 
     // Joining again gives a ticket for the SAME match, never the lobby or another match.
     const again = await post(server, "/api/join", b);
     expect(again.json).toMatchObject({ status: "match", roomId: room });
     const back = track(new GameClient(server, b));
     await back.connect(again.json.roomId, again.json.wsTicket);
-    expect(
-      back
-        .all("SYNC_STATE")[0]
-        .players.map((p) => p.id)
-        .sort(),
-    ).toEqual([a, b].sort());
+    expect(back.all("SYNC_STATE")[0].self).toMatchObject({ buildingId: building, trip: null, hpHalf: 38 });
     expect(back.all("SYNC_STATE")[0].match).toMatchObject({ playersAlive: 2, playersTotal: 2 });
   });
 
@@ -151,7 +140,8 @@ describe("a match's roster", () => {
     // never while the room stays awake for its liveness checks. Chromium reports code 4001 after about 2 s.
     expect(second.closeCode).toBeNull();
     // The player is still in the room exactly once.
-    expect(second.all("SYNC_STATE")[0].players.filter((p) => p.id === a)).toHaveLength(1);
+    expect(second.all("SYNC_STATE")).toHaveLength(1);
+    expect(second.self?.username).toBe(a.toUpperCase());
   });
 });
 

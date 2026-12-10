@@ -1,7 +1,8 @@
 /**
  * Shared WebSocket client-to-server and server-to-client message protocol for BHVR Edge RPG.
- * Overworld `PlayerSnapshot` broadcasts carry only identity and position; combat numbers are sent only to the
- * two players in a duel.
+ * Players are inside buildings and nobody can see where: the only public information is a trip in progress (who is
+ * travelling, from where to where, and when they leave and arrive). A player is told only about their own building,
+ * their own hit points and their own duel; combat numbers go only to the two players in a duel.
  *
  * A duel is played in rounds of `roundMs` (2.75 seconds). During a round each fighter picks `ATTACK` or `FLEE`
  * (`DUEL_ACTION`); a fighter who has not picked when the round ends attacks. The server accepts choices for a
@@ -16,17 +17,9 @@
 export const BATTLE_STATUSES = ["ACTIVE"] as const;
 export type BattleStatus = (typeof BATTLE_STATUSES)[number];
 
-/**
- * Lightweight overworld presence and identity snapshot sent for players in a shard room.
- */
-export type PlayerSnapshot = {
-  id: string;
-  username: string;
-  x: number;
-  y: number;
-  currentZoneId: string | null;
-  battleId: string | null;
-};
+import type { Trip } from "./building-map";
+
+export type { Trip };
 
 /** One duelist, as shown on the duel screen. HP, damage and damage reduction are in half-points (HP × 2). */
 export type DuelFighter = {
@@ -38,6 +31,8 @@ export type DuelFighter = {
   weaponBonus: number;
   armorBonus: number;
   maxHpHalf: number;
+  /** Hit points the fighter brought into this duel: hit points carry over from one duel to the next. */
+  startHpHalf: number;
   drHalf: number;
 };
 
@@ -79,7 +74,8 @@ export type DuelRound = {
  */
 export type BattleState = {
   id: string;
-  zoneId: string;
+  /** The building the duel is in (known only to the two fighters). */
+  buildingId: number;
   player1Id: string;
   player2Id: string;
   fighters: [DuelFighter, DuelFighter];
@@ -108,7 +104,19 @@ export type MatchResults = {
 };
 
 /** Live match numbers for the HUD, sent with `SYNC_STATE` and kept up to date by `MATCH_UPDATE`. */
-export type MatchInfo = { playersAlive: number; playersTotal: number; endsAt: number };
+export type MatchInfo = { playersAlive: number; playersTotal: number; endsAt: number; buildingCount: number };
+
+/**
+ * What a player knows about themselves: their name, the building they are in (null while travelling), their trip if they are
+ * on one, and their hit points (half-points), which carry over between duels and never regenerate.
+ */
+export type SelfState = {
+  username: string;
+  buildingId: number | null;
+  trip: Trip | null;
+  hpHalf: number;
+  maxHpHalf: number;
+};
 
 /** Where the regional lobby stands for a player waiting in it. `startsAt` is null until enough have queued. */
 export type LobbyStatus = {
@@ -127,7 +135,8 @@ export const CLOSE_MATCH_OVER = 4003;
  * Messages sent by connected clients over the room WebSocket.
  */
 export type ClientMessage =
-  | { type: "WASD"; dx: -1 | 0 | 1; dy: -1 | 0 | 1 }
+  // Start a trip to another building. Allowed only from a building, not during a duel or another trip.
+  | { type: "TRAVEL"; to: number }
   // The player's choice for the current round of their duel; the last choice before the round ends counts.
   | { type: "DUEL_ACTION"; battleId: string; round: number; action: DuelAction };
 
@@ -139,7 +148,9 @@ export type ServerMessage =
       type: "SYNC_STATE";
       serverNow: number;
       selfId: string;
-      players: PlayerSnapshot[];
+      self: SelfState;
+      /** Everyone who is travelling right now (public). Players inside buildings are not listed. */
+      trips: Trip[];
       battle: BattleState | null;
       match: MatchInfo;
     }
@@ -149,9 +160,12 @@ export type ServerMessage =
   | { type: "ELIMINATED"; place: number; playersTotal: number }
   // The match is over; sent to everyone still connected, then the room closes their sockets (`CLOSE_MATCH_OVER`).
   | { type: "GAME_OVER"; results: MatchResults }
-  | { type: "SNAPSHOT"; players: Array<{ id: string; x: number; y: number; currentZoneId: string | null }> }
-  | { type: "PLAYER_JOINED"; player: PlayerSnapshot }
-  | { type: "PLAYER_LEFT"; playerId: string }
+  // Someone (anyone) set off on a trip; the same message tells the traveller about their own trip.
+  | { type: "TRIP_STARTED"; trip: Trip }
+  // The receiving player's own state changed (arrived in a building, hit points after a duel).
+  | { type: "SELF_UPDATE"; self: SelfState }
+  // A duel ended in a death. Sent to everyone, by name only: nothing about where it happened.
+  | { type: "PLAYER_KILLED"; winnerName: string; loserName: string }
   | { type: "BATTLE_STARTED"; serverNow: number; battle: BattleState }
   // A round was resolved. `next` is the following round's deadline, or null when this round ended the duel.
   | {

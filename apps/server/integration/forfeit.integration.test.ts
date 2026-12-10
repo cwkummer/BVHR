@@ -1,7 +1,7 @@
 /**
  * The forfeit rule against a real Worker and room: a player who never connects, or who drops and stays away, is
- * eliminated, so the match ends instead of waiting for them; a player who comes back in time is not, and returns
- * to the spot where they dropped. The test
+ * eliminated, so the match ends instead of waiting for them; a player who comes back in time is not, and is still
+ * in the building they were in. A connection that goes silent is treated as dropped. The test
  * server shortens the limits to 4 s (no-show) and 6 s (dropped).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -13,7 +13,7 @@ const clients: GameClient[] = [];
 
 beforeAll(async () => {
   server = await startServer(
-    ["f1", "f2", "f3", "f4", "f5", "f6", "f8", "f9"].map((id) => ({ id, username: id.toUpperCase() })),
+    ["f1", "f2", "f3", "f4", "f5", "f6", "f8", "f9", "f10", "f11"].map((id) => ({ id, username: id.toUpperCase() })),
     { vars: { MATCH_NO_SHOW_SECONDS: "4", MATCH_ABSENT_SECONDS: "6", MATCH_MAX_PLAYERS: "2" } },
   );
 }, 120_000);
@@ -63,18 +63,27 @@ describe("forfeiting", () => {
     expect((await post(server, "/api/join", "f6")).json.status).toBe("match");
   }, 60_000);
 
-  test("a player who drops and returns reappears where they stood, not at the spawn point", async () => {
+  test("a player who drops and returns is still in the building they were in", async () => {
     const [a, b] = await GameClient.joinMatch(server, ["f8", "f9"]);
     clients.push(a, b);
-    await a.walkInto("tavern");
-    const [x, y] = [a.x, a.y];
-    expect(a.zone).toBe("tavern");
-    expect(Math.hypot(x - 120, y - 120)).toBeGreaterThan(50); // really somewhere else than the spawn point
+    const elsewhere = [0, 1, 2, 3, 4, 5, 6, 7].find((n) => n !== a.building && n !== b.building)!;
+    await a.travelTo(elsewhere);
+    expect(a.building).toBe(elsewhere);
 
     await a.close();
     await sleep(1_500);
     await a.reconnect();
-    expect(Math.hypot(a.x - x, a.y - y)).toBeLessThan(1);
-    expect(a.zone).toBe("tavern");
+    expect(a.building).toBe(elsewhere);
+    expect(a.self?.trip).toBeNull();
+  }, 60_000);
+
+  test("a connection that goes silent is dropped after about 15 seconds, and its player then forfeits like any other who left", async () => {
+    const [a, b] = await GameClient.joinMatch(server, ["f10", "f11"]);
+    clients.push(a, b);
+    a.stopPinging();
+    const over = await b.waitFor("GAME_OVER", undefined, 45_000);
+    expect(over.results).toMatchObject({ winnerId: "f11", endedBy: "last_standing" });
+    // The player who kept pinging was untouched until the match ended.
+    expect(b.all("ELIMINATED")).toHaveLength(0);
   }, 60_000);
 });

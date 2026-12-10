@@ -3,112 +3,33 @@
  * rate limiting, per-battle queueing, alarm scheduling and live duel rounds.
  */
 import { describe, expect, test } from "bun:test";
-import { BUILDINGS, findZoneId } from "shared/map-zones";
 import { DUEL_CONFIG } from "../duel/config";
 import { seededRandom } from "../duel/random";
-import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
-import { createDuelFighters, duelConfigFromEnv, isActionOnTime, resolveDuelRound, roundResolveAt } from "../room/duels";
+import { AlarmScheduler, earliestTime } from "../room/alarm-schedule";
+import {
+  createDuelFighters,
+  duelConfigFromEnv,
+  isActionOnTime,
+  maxHpHalfFor,
+  resolveDuelRound,
+  roundResolveAt,
+} from "../room/duels";
 import { KeyedSerialQueue } from "../room/keyed-queue";
-import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
-import { isFreeStop, MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
+import { MAX_MESSAGE_CHARS, MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
 import { toBattleState } from "../room/snapshots";
-
-describe("zones", () => {
-  test("findZoneId matches building bounds inclusively and returns null outside", () => {
-    const t = BUILDINGS.find((b) => b.id === "tavern")!;
-    expect(findZoneId(t.x, t.y)).toBe("tavern");
-    expect(findZoneId(t.x + t.w, t.y + t.h)).toBe("tavern");
-    expect(findZoneId(t.x - 1, t.y)).toBeNull();
-    expect(findZoneId(0, 0)).toBeNull();
-  });
-});
-
-describe("movement", () => {
-  const mk = (over: Record<string, unknown> = {}) => ({
-    id: "p",
-    x: 100,
-    y: 100,
-    dx: 0,
-    dy: 0,
-    dirty: false,
-    battleId: null as string | null,
-    currentZoneId: null as string | null,
-    zoneArmed: false,
-    zoneEnteredAt: 0,
-    ...over,
-  });
-
-  test("toDirection clamps and rejects garbage", () => {
-    expect(toDirection(5)).toBe(1);
-    expect(toDirection(-0.2)).toBe(-1);
-    expect(toDirection("1")).toBe(1);
-    expect(toDirection(Number.NaN)).toBe(0);
-    expect(toDirection(undefined)).toBe(0);
-    expect(toDirection(Infinity)).toBe(0);
-  });
-
-  test("tickDeltaSeconds is clamped to [0.01, 0.1]", () => {
-    expect(tickDeltaSeconds(1000, 1000)).toBe(0.01);
-    expect(tickDeltaSeconds(1050, 1000)).toBeCloseTo(0.05);
-    expect(tickDeltaSeconds(9000, 1000)).toBe(0.1);
-  });
-
-  test("a moving player advances, becomes dirty and is reported", () => {
-    const p = mk({ dx: 1 });
-    const { anyoneMoving, moved } = advanceMovement([p], 0.1, 5000);
-    expect(anyoneMoving).toBe(true);
-    expect(p.x).toBeGreaterThan(100);
-    expect(p.dirty).toBe(true);
-    expect(moved).toEqual([{ id: "p", x: p.x, y: p.y, currentZoneId: null }]);
-  });
-
-  test("idle and in-battle players do not move", () => {
-    const players = [mk({ id: "idle" }), mk({ id: "b", dx: 1, battleId: "x" })];
-    const { anyoneMoving, moved } = advanceMovement(players, 0.1, 0);
-    expect(anyoneMoving).toBe(false);
-    expect(moved).toHaveLength(0);
-    expect(players.every((p) => p.x === 100 && !p.dirty)).toBe(true);
-  });
-
-  test("entering a building arms the player; leaving disarms", () => {
-    const t = BUILDINGS.find((b) => b.id === "tavern")!;
-    const p = mk({ x: t.x - 1, y: t.y + 10, dx: 1 });
-    advanceMovement([p], 0.1, 5000);
-    expect(p.currentZoneId).toBe("tavern");
-    expect(p.zoneArmed).toBe(true);
-    expect(p.zoneEnteredAt).toBe(5000);
-
-    p.dx = -1;
-    p.x = t.x + 1;
-    advanceMovement([p], 1, 6000);
-    expect(p.currentZoneId).toBeNull();
-    expect(p.zoneArmed).toBe(false);
-  });
-
-  test("staying in the same zone does not re-arm", () => {
-    const t = BUILDINGS.find((b) => b.id === "tavern")!;
-    const p = mk({ x: t.x + 50, y: t.y + 50, dx: 0, dy: 1, currentZoneId: "tavern", zoneArmed: false });
-    advanceMovement([p], 0.05, 7000);
-    expect(p.zoneArmed).toBe(false);
-  });
-
-  test("anyPlayerMoving ignores players in battle", () => {
-    expect(anyPlayerMoving([{ battleId: null, dx: 0, dy: 0 }])).toBe(false);
-    expect(anyPlayerMoving([{ battleId: "b", dx: 1, dy: 0 }])).toBe(false);
-    expect(anyPlayerMoving([{ battleId: null, dx: 0, dy: -1 }])).toBe(true);
-  });
-});
 
 describe("duels for the room", () => {
   const first = {
     id: "a",
     username: "Alice",
     stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 },
+    hpHalf: 38,
   };
   const second = {
     id: "b",
     username: "Bob",
     stats: { attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5 },
+    hpHalf: 50,
   };
   const fighters = createDuelFighters(first, second);
   const full: [number, number] = [fighters[0].maxHpHalf, fighters[1].maxHpHalf];
@@ -117,6 +38,18 @@ describe("duels for the room", () => {
     expect(fighters.map((f) => f.id)).toEqual(["a", "b"]);
     expect(fighters[0]).toMatchObject({ maxHpHalf: 38, drHalf: 1 });
     expect(fighters[1]).toMatchObject({ maxHpHalf: 50, drHalf: 3, weaponBonus: 7, armorBonus: 5 });
+  });
+
+  test("a fighter brings the hit points they have left, not their maximum", () => {
+    const hurt = createDuelFighters({ ...first, hpHalf: 11 }, second);
+    expect(hurt[0]).toMatchObject({ maxHpHalf: 38, startHpHalf: 11 });
+    expect(hurt[1]).toMatchObject({ maxHpHalf: 50, startHpHalf: 50 });
+    expect(fighters.map((f) => f.startHpHalf)).toEqual([38, 50]);
+  });
+
+  test("maxHpHalfFor is the starting hit points for the chosen stats", () => {
+    expect(maxHpHalfFor(first.stats)).toBe(38);
+    expect(maxHpHalfFor(second.stats)).toBe(50);
   });
 
   test("with no choices both attack, and the same seed gives the same round", () => {
@@ -180,7 +113,7 @@ describe("duels for the room", () => {
   test("toBattleState sends the stored duel and only the viewer's own choice", () => {
     const row = {
       id: "battle-1",
-      zoneId: "tavern",
+      buildingId: 7,
       player1Id: "a",
       player2Id: "b",
       fightersJson: JSON.stringify(fighters),
@@ -193,7 +126,7 @@ describe("duels for the room", () => {
       status: "ACTIVE" as const,
     };
     const forA = toBattleState(row, "a");
-    expect(forA).toMatchObject({ id: "battle-1", zoneId: "tavern", roundMs: 400, round: 1, myAction: "FLEE" });
+    expect(forA).toMatchObject({ id: "battle-1", buildingId: 7, roundMs: 400, round: 1, myAction: "FLEE" });
     expect(forA.fighters).toEqual(fighters);
     expect(toBattleState(row, "b").myAction).toBeNull();
   });
@@ -202,44 +135,9 @@ describe("duels for the room", () => {
 describe("rate limiting", () => {
   test("allows a full bucket of messages, then blocks until time passes", () => {
     const b = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: 0 };
-    for (let i = 0; i < MAX_MSGS_PER_SEC; i++) expect(tryConsumeMessageToken(b, 0, false)).toBe(true);
-    expect(tryConsumeMessageToken(b, 0, false)).toBe(false);
-    expect(tryConsumeMessageToken(b, 100, false)).toBe(true); // 0.1s refills 3 tokens
-  });
-
-  test("free messages always pass and cost nothing", () => {
-    const b = { msgTokens: 0, lastTokenRefill: 0 };
-    expect(tryConsumeMessageToken(b, 0, true)).toBe(true);
-    expect(b.msgTokens).toBe(0);
-  });
-
-  test("a stop is free only when it stops a moving player", () => {
-    expect(isFreeStop({ type: "WASD", dx: 0, dy: 0 }, true)).toBe(true);
-    expect(isFreeStop({ type: "WASD", dx: "0", dy: 0 }, true)).toBe(true); // text that reads as 0 is still a stop
-    expect(isFreeStop({ type: "WASD", dx: 0, dy: 0 }, false)).toBe(false); // already still: nothing to stop
-    expect(isFreeStop({ type: "WASD", dx: 1, dy: 0 }, true)).toBe(false); // a move is never free
-    expect(isFreeStop({ type: "WASD", dx: 0, dy: -1 }, true)).toBe(false);
-    expect(isFreeStop({ type: "DUEL_ACTION", dx: 0, dy: 0 }, true)).toBe(false);
-    expect(isFreeStop({}, true)).toBe(false);
-  });
-
-  test("a flood of stops sent to a player who is not moving runs out of tokens like any other message", () => {
-    const bucket = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: 0 };
-    const stop = { type: "WASD", dx: 0, dy: 0 };
-    let accepted = 0;
-    for (let i = 0; i < 1000; i++) if (tryConsumeMessageToken(bucket, 0, isFreeStop(stop, false))) accepted++;
-    expect(accepted).toBe(MAX_MSGS_PER_SEC);
-  });
-
-  test("each stop that really stops a walking player is free, but the move before it cost a token", () => {
-    const bucket = { msgTokens: MAX_MSGS_PER_SEC, lastTokenRefill: 0 };
-    let accepted = 0;
-    for (let i = 0; i < 1000; i++) {
-      // Move, then stop, as fast as possible: the stops are free, the moves are not.
-      if (tryConsumeMessageToken(bucket, 0, isFreeStop({ type: "WASD", dx: 1, dy: 0 }, false))) accepted++;
-      expect(tryConsumeMessageToken(bucket, 0, isFreeStop({ type: "WASD", dx: 0, dy: 0 }, true))).toBe(true);
-    }
-    expect(accepted).toBe(MAX_MSGS_PER_SEC);
+    for (let i = 0; i < MAX_MSGS_PER_SEC; i++) expect(tryConsumeMessageToken(b, 0)).toBe(true);
+    expect(tryConsumeMessageToken(b, 0)).toBe(false);
+    expect(tryConsumeMessageToken(b, 100)).toBe(true); // 0.1s refills 3 tokens
   });
 
   test("the largest real message is far below the size cap", () => {
@@ -252,10 +150,10 @@ describe("rate limiting", () => {
     expect(duelAction.length).toBeLessThan(MAX_MESSAGE_CHARS / 3);
   });
 
-  test("the bucket never refills past its maximum", () => {
+  test("the bucket never refills past its maximum (one token is then spent)", () => {
     const b = { msgTokens: 0, lastTokenRefill: 0 };
-    tryConsumeMessageToken(b, 3_600_000, true);
-    expect(b.msgTokens).toBe(MAX_MSGS_PER_SEC);
+    tryConsumeMessageToken(b, 3_600_000);
+    expect(b.msgTokens).toBe(MAX_MSGS_PER_SEC - 1);
   });
 });
 
@@ -307,19 +205,6 @@ describe("alarm scheduling", () => {
     expect(earliestTime([])).toBeNull();
     expect(earliestTime([undefined, null])).toBeNull();
     expect(earliestTime([50, undefined, 20, null, 30])).toBe(20);
-  });
-
-  test("earliestCooldownExpiry only counts standing, non-battle players with a future expiry", () => {
-    const now = 1000;
-    const players = [
-      { currentZoneId: "tavern", battleId: null, battleCooldownUntil: 1500 },
-      { currentZoneId: "tavern", battleId: null, battleCooldownUntil: 1200 },
-      { currentZoneId: null, battleId: null, battleCooldownUntil: 1100 },
-      { currentZoneId: "bank", battleId: "x", battleCooldownUntil: 1050 },
-      { currentZoneId: "bank", battleId: null, battleCooldownUntil: 900 },
-    ];
-    expect(earliestCooldownExpiry(players, now)).toBe(1200);
-    expect(earliestCooldownExpiry([], now)).toBeUndefined();
   });
 
   test("AlarmScheduler skips redundant storage calls and clears only when set", async () => {

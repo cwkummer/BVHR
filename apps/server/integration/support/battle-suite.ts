@@ -1,6 +1,6 @@
 /**
  * Shared setup for the duel suites (`battle-*.integration.test.ts`): one test server per file, a roster of users
- * for every test, and helpers to put two players in a match and walk them into the tavern. Registers the Bun
+ * for every test, and helpers to put two players in a match and have one travel to the other's building. Registers the Bun
  * lifecycle hooks, so call `useBattleServer()` once at the top of a test file.
  */
 import { afterAll, afterEach, beforeAll, expect } from "bun:test";
@@ -56,11 +56,10 @@ export function useBattleServer() {
     return joined;
   }
 
-  /** Joins two players and walks the first, then the second, into the tavern. */
-  async function meetInTavern(first: string, second: string, stats: Stats = {}) {
+  /** Joins two players and has the second travel to the first's building, where a duel starts at once. */
+  async function meet(first: string, second: string, stats: Stats = {}) {
     const [a, b] = await joinTogether([first, second], stats);
-    await a.walkInto("tavern");
-    await b.walkInto("tavern");
+    await b.travelTo(a.building!);
     return { a, b };
   }
 
@@ -69,14 +68,14 @@ export function useBattleServer() {
       return server;
     },
     joinTogether,
-    meetInTavern,
+    meet,
   };
 }
 
 /** Checks that a duel's rounds add up: damage, remaining HP, the +1 armor bonus and that nothing follows the end. */
 export function expectConsistentRounds(battle: Pick<BattleState, "fighters">, rounds: DuelRound[]) {
   const byId = new Map(battle.fighters.map((f) => [f.id, f]));
-  const hp = new Map(battle.fighters.map((f) => [f.id, f.maxHpHalf]));
+  const hp = new Map(battle.fighters.map((f) => [f.id, f.startHpHalf]));
   rounds.forEach((round, i) => {
     expect(round.round).toBe(i + 1);
     for (const atk of round.attacks) {

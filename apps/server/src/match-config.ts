@@ -1,3 +1,5 @@
+import { TRAVEL_STEP_MS } from "shared/building-map";
+
 /**
  * Tunable numbers of a match, in one place. Defaults can be overridden per deployment with the optional
  * `MATCH_*` variables (see `matchConfigFromEnv`); anything missing or invalid falls back to the default.
@@ -15,6 +17,10 @@ export type MatchConfig = {
   noShowSeconds: number;
   /** Seconds a player who dropped may stay away before they forfeit. */
   absentSeconds: number;
+  /** Milliseconds one step of a trip takes (5 seconds in a real game; tests shorten it). */
+  travelStepMs: number;
+  /** Test knob: players start in the buildings 0, 1, 2… in roster order, not in random ones. */
+  orderedStart: boolean;
 };
 
 export const MATCH_CONFIG: MatchConfig = {
@@ -24,6 +30,8 @@ export const MATCH_CONFIG: MatchConfig = {
   maxMinutes: 20,
   noShowSeconds: 30,
   absentSeconds: 60,
+  travelStepMs: TRAVEL_STEP_MS,
+  orderedStart: false,
 };
 
 export type MatchConfigEnv = {
@@ -33,6 +41,8 @@ export type MatchConfigEnv = {
   MATCH_MAX_MINUTES?: string;
   MATCH_NO_SHOW_SECONDS?: string;
   MATCH_ABSENT_SECONDS?: string;
+  MATCH_TRAVEL_STEP_MS?: string;
+  MATCH_ORDERED_START?: string;
 };
 
 function intOr(raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -55,5 +65,7 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     maxMinutes: intOr(env.MATCH_MAX_MINUTES, base.maxMinutes, 1, 24 * 60),
     noShowSeconds: intOr(env.MATCH_NO_SHOW_SECONDS, base.noShowSeconds, 1, 3600),
     absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600),
+    travelStepMs: intOr(env.MATCH_TRAVEL_STEP_MS, base.travelStepMs, 10, 60_000),
+    orderedStart: env.MATCH_ORDERED_START === undefined ? base.orderedStart : env.MATCH_ORDERED_START.trim() === "1",
   };
 }

@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { BattleState, DuelRound, PlayerSnapshot, ServerMessage } from "shared/protocol";
+import type { BattleState, DuelRound, SelfState, ServerMessage, Trip } from "shared/protocol";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER } from "shared/protocol";
 import { useGameRoom } from "../hooks/useGameRoom";
 
@@ -87,12 +87,28 @@ beforeEach(() => {
 });
 afterEach(() => Object.assign(globalThis, real));
 
-const player = (id: string, over: Partial<PlayerSnapshot> = {}): PlayerSnapshot =>
-  ({ id, username: id.toUpperCase(), x: 10, y: 20, currentZoneId: null, ...over }) as PlayerSnapshot;
+const selfState = (over: Partial<SelfState> = {}): SelfState => ({
+  username: "Me",
+  buildingId: 4,
+  trip: null,
+  hpHalf: 30,
+  maxHpHalf: 38,
+  ...over,
+});
+
+const trip = (playerId: string, over: Partial<Trip> = {}): Trip => ({
+  playerId,
+  username: playerId.toUpperCase(),
+  from: 1,
+  to: 2,
+  departedAt: 1_000,
+  arrivesAt: 6_000,
+  ...over,
+});
 
 const battleState = (over: Partial<BattleState> = {}): BattleState => ({
   id: "b1",
-  zoneId: "arena",
+  buildingId: 3,
   player1Id: "me",
   player2Id: "bob",
   fighters: [] as never,
@@ -111,9 +127,10 @@ const syncMsg = (over: Record<string, unknown> = {}): ServerMessage =>
     type: "SYNC_STATE",
     selfId: "me",
     serverNow: Date.now() + 5000,
-    players: [player("me"), player("bob")],
+    self: selfState(),
+    trips: [trip("bob")],
     battle: null,
-    match: { playersAlive: 2, playersTotal: 2, endsAt: 99 },
+    match: { playersAlive: 2, playersTotal: 2, endsAt: 99, buildingCount: 8 },
     ...over,
   }) as unknown as ServerMessage;
 
@@ -147,29 +164,65 @@ describe("useGameRoom", () => {
     await run(() => s.ws().message(syncMsg()));
     expect(s.hook().synced).toBe(true);
     expect(s.hook().selfId).toBe("me");
-    expect(Object.keys(s.hook().roster).sort()).toEqual(["bob", "me"]);
-    expect(s.hook().positionsRef.current.get("bob")).toMatchObject({ x: 10, y: 20, targetX: 10 });
+    expect(s.hook().self).toEqual(selfState());
+    expect(Object.keys(s.hook().trips)).toEqual(["bob"]);
     expect(s.hook().matchInfo?.playersAlive).toBe(2);
     expect(Math.abs(s.hook().clockOffsetMs - 5000)).toBeLessThan(500);
     await unmount(s);
   });
 
-  test("snapshots move targets; joins and leaves update roster and positions", async () => {
+  test("trips, the player's own updates and the match count are kept as they arrive", async () => {
     const s = await mount();
     await run(() => s.ws().open());
     await run(() => s.ws().message(syncMsg()));
+    await run(() => s.ws().message({ type: "TRIP_STARTED", trip: trip("cat", { to: 7 }) } as unknown as ServerMessage));
+    expect(Object.keys(s.hook().trips).sort()).toEqual(["bob", "cat"]);
+    expect(s.hook().trips.cat.to).toBe(7);
+    // A later trip by the same player replaces the earlier one.
+    await run(() => s.ws().message({ type: "TRIP_STARTED", trip: trip("cat", { to: 5 }) } as unknown as ServerMessage));
+    expect(s.hook().trips.cat.to).toBe(5);
     await run(() =>
-      s.ws().message({ type: "SNAPSHOT", players: [player("bob", { x: 50, y: 60 })] } as unknown as ServerMessage),
+      s
+        .ws()
+        .message({ type: "SELF_UPDATE", self: selfState({ buildingId: 6, hpHalf: 11 }) } as unknown as ServerMessage),
     );
-    expect(s.hook().positionsRef.current.get("bob")).toMatchObject({ x: 10, targetX: 50, targetY: 60 });
-    await run(() => s.ws().message({ type: "PLAYER_JOINED", player: player("cat") } as unknown as ServerMessage));
-    expect(s.hook().roster.cat?.username).toBe("CAT");
-    await run(() => s.ws().message({ type: "PLAYER_LEFT", playerId: "bob" } as unknown as ServerMessage));
-    expect(s.hook().roster.bob).toBeUndefined();
-    expect(s.hook().positionsRef.current.has("bob")).toBe(false);
+    expect(s.hook().self).toMatchObject({ buildingId: 6, hpHalf: 11 });
     await run(() => s.ws().message({ type: "MATCH_UPDATE", playersAlive: 1 } as unknown as ServerMessage));
     expect(s.hook().matchInfo?.playersAlive).toBe(1);
     await unmount(s);
+  });
+
+  test("a new sync replaces the trips and the player's state", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().message(syncMsg()));
+    await run(() => s.ws().message(syncMsg({ self: selfState({ buildingId: 9 }), trips: [] })));
+    expect(s.hook().self?.buildingId).toBe(9);
+    expect(s.hook().trips).toEqual({});
+    await unmount(s);
+  });
+
+  test("a kill is announced by name, at most four are kept, and each goes away after a while", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    await run(() => s.ws().message(syncMsg()));
+    const kill = (w: string, l: string) =>
+      run(() => s.ws().message({ type: "PLAYER_KILLED", winnerName: w, loserName: l } as unknown as ServerMessage));
+    await kill("Ann", "Bob");
+    expect(s.hook().announcements.map((a) => a.text)).toEqual(["Ann killed Bob"]);
+    for (const n of ["C", "D", "E", "F"]) await kill("Ann", n);
+    expect(s.hook().announcements.map((a) => a.text)).toEqual([
+      "Ann killed C",
+      "Ann killed D",
+      "Ann killed E",
+      "Ann killed F",
+    ]);
+    const expiries = timers.filter((t) => t.live && t.ms === 12_000);
+    expect(expiries.length).toBe(5);
+    await run(() => expiries[4].fn());
+    expect(s.hook().announcements.map((a) => a.text)).toEqual(["Ann killed C", "Ann killed D", "Ann killed E"]);
+    await unmount(s);
+    expect(timers.filter((t) => t.live && t.ms === 12_000)).toHaveLength(0); // cleared with the connection
   });
 
   test("ignores malformed frames", async () => {
@@ -257,9 +310,31 @@ describe("useGameRoom", () => {
       } as unknown as ServerMessage),
     );
     expect(s.hook().battle).toBeNull();
-    expect(s.hook().battleResult).toMatchObject({ outcome: "fled", fledIds: ["me"] });
+    expect(s.hook().battleResult).toMatchObject({ outcome: "fled", fledIds: ["me"], opponentName: null });
     await run(() => s.hook().dismissBattleResult());
     expect(s.hook().battleResult).toBeNull();
+    await unmount(s);
+  });
+
+  test("the result of a duel remembers the opponent's name from the duel screen", async () => {
+    const s = await mount();
+    await run(() => s.ws().open());
+    const fighters = [
+      { id: "me", username: "Me" },
+      { id: "bob", username: "Bob" },
+    ] as never;
+    await run(() => s.ws().message(syncMsg({ battle: battleState({ fighters }) })));
+    await run(() =>
+      s.ws().message({
+        type: "BATTLE_ENDED",
+        outcome: "defeat",
+        loserId: "bob",
+        fledIds: [],
+        participantIds: ["me", "bob"],
+        log: "x",
+      } as unknown as ServerMessage),
+    );
+    expect(s.hook().battleResult?.opponentName).toBe("Bob");
     await unmount(s);
   });
 
@@ -268,8 +343,8 @@ describe("useGameRoom", () => {
     await run(() => s.ws().open());
     await run(() => s.hook().sendDuelAction("ATTACK"));
     expect(s.ws().sent).toEqual(["ping"]);
-    await run(() => s.hook().sendWASD(1, 0));
-    expect(JSON.parse(s.ws().sent[1])).toEqual({ type: "WASD", dx: 1, dy: 0 });
+    await run(() => s.hook().sendTravel(5));
+    expect(JSON.parse(s.ws().sent[1])).toEqual({ type: "TRAVEL", to: 5 });
     await unmount(s);
   });
 

@@ -1,7 +1,7 @@
 /**
  * The edges of the HTTP API and of the room's WebSocket protocol, against a real Worker: input that a normal
  * client never sends (bad bodies, unknown users, junk frames) must be refused or ignored without hurting the
- * connection, and movement must obey the map. The happy paths are covered by the other suites.
+ * connection, and travel requests must obey the map. The happy paths are covered by the other suites.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { GameClient, post, sleep, waitUntil } from "./support/client";
@@ -157,95 +157,65 @@ describe("what a connected player can send", () => {
     clients.push(ca, cb);
     return { ca, cb };
   }
+  /** A building that is neither player's own (a 2-player match has 8 buildings). */
+  const elsewhere = (ca: GameClient, cb: GameClient, skip = 0) =>
+    [0, 1, 2, 3, 4, 5, 6, 7].filter((n) => n !== ca.building && n !== cb.building)[skip];
 
   test("junk frames are ignored and the connection keeps working", async () => {
-    const { ca } = await pair();
+    const { ca, cb } = await pair();
     ca.sendRaw("{not json");
     ca.sendRaw("null");
     ca.sendRaw("42");
-    ca.sendRaw('"WASD"');
+    ca.sendRaw('"TRAVEL"');
     ca.sendRaw(JSON.stringify({ type: "FLY_AWAY" }));
+    ca.sendRaw(JSON.stringify({ type: "WASD", dx: 1, dy: 0 })); // the old walking message no longer exists
     ca.sendRaw(JSON.stringify({ type: "DUEL_ACTION" }));
+    ca.sendRaw(JSON.stringify({ type: "TRAVEL" }));
     ca.sendRaw(new Uint8Array([1, 2, 3]));
     await sleep(200);
     expect(ca.isOpen).toBe(true);
     expect(server.logs()).not.toContain("Uncaught");
+    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
     // Still answers a real command.
-    const x0 = ca.x;
-    ca.send({ type: "WASD", dx: 1, dy: 0 });
-    await waitUntil(() => ca.x > x0 + 5, 5_000, "the player to move after the junk");
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
+    await ca.travelTo(elsewhere(ca, cb));
   });
 
   test("a message over the size cap is ignored, however valid it looks, and a normal one still works", async () => {
-    const { ca } = await pair();
-    const x0 = ca.x;
-    ca.sendRaw(JSON.stringify({ type: "WASD", dx: 1, dy: 0, padding: "x".repeat(2_000) }));
+    const { ca, cb } = await pair();
+    const start = ca.building;
+    ca.sendRaw(JSON.stringify({ type: "TRAVEL", to: elsewhere(ca, cb), padding: "x".repeat(2_000) }));
     await sleep(500);
-    expect(ca.x).toBe(x0);
+    expect(ca.building).toBe(start);
+    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
     expect(ca.isOpen).toBe(true);
-    ca.send({ type: "WASD", dx: 1, dy: 0 });
-    await waitUntil(() => ca.x > x0 + 5, 5_000, "the player to move after the oversized message");
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
+    await ca.travelTo(elsewhere(ca, cb));
   });
 
-  test("movement follows the input, and a stop halts it", async () => {
-    const { ca } = await pair();
-    const x0 = ca.x;
-    ca.send({ type: "WASD", dx: 1, dy: 0 });
-    await waitUntil(() => ca.x > x0 + 20, 5_000, "the player to walk right");
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
-    await sleep(300);
-    const stopped = ca.x;
-    await sleep(300);
-    expect(ca.x).toBe(stopped);
-  });
-
-  test("directions are reduced to -1, 0 or 1, so a huge value is no faster and text means no movement", async () => {
-    const { ca } = await pair();
-    ca.send({ type: "WASD", dx: "abc" as never, dy: "x" as never });
-    await sleep(300);
-    const still = ca.x;
-    await sleep(300);
-    expect(ca.x).toBe(still);
-
-    ca.sendRaw(JSON.stringify({ type: "WASD", dx: 1, dy: 0 }));
-    const a0 = Date.now();
-    const x0 = ca.x;
-    await waitUntil(() => ca.x > x0 + 90, 5_000, "the player to walk right");
-    const normalSpeed = (ca.x - x0) / ((Date.now() - a0) / 1000);
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
-    await sleep(200);
-
-    const x1 = ca.x;
-    ca.sendRaw(JSON.stringify({ type: "WASD", dx: 1000, dy: 0 }));
-    const b0 = Date.now();
-    await waitUntil(() => ca.x > x1 + 90, 5_000, "the player to walk right again");
-    const hugeSpeed = (ca.x - x1) / ((Date.now() - b0) / 1000);
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
-    // Allow for timing noise, but a 1000x speed would be far outside it.
-    expect(hugeSpeed).toBeLessThan(normalSpeed * 2.5);
-  });
-
-  test("a player cannot walk off the map", async () => {
-    const { ca } = await pair();
-    ca.send({ type: "WASD", dx: -1, dy: -1 });
-    await waitUntil(() => ca.x <= 14.5 && ca.y <= 14.5, 8_000, "the player to reach the corner");
-    await sleep(400);
-    expect(ca.x).toBeGreaterThanOrEqual(14);
-    expect(ca.y).toBeGreaterThanOrEqual(14);
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
-  });
-
-  test("a flood of messages does not break the connection, and a stop still gets through", async () => {
-    const { ca } = await pair();
-    for (let i = 0; i < 300; i++) ca.send({ type: "WASD", dx: i % 2 === 0 ? 1 : -1, dy: 0 });
-    ca.send({ type: "WASD", dx: 0, dy: 0 });
+  test("a trip needs a building that exists and is not the one the player is in; anything else is ignored", async () => {
+    const { ca, cb } = await pair();
+    const here = ca.building!;
+    for (const to of [8, 999, -1, 1.5, "3", null, true, [3], { n: 3 }, Number.NaN, here]) {
+      ca.sendRaw(JSON.stringify({ type: "TRAVEL", to }));
+    }
+    ca.send({ type: "TRAVEL", to: undefined as never });
     await sleep(500);
+    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
+    expect(cb.all("TRIP_STARTED")).toHaveLength(0);
+    expect(ca.building).toBe(here);
     expect(ca.isOpen).toBe(true);
-    const stopped = ca.x;
-    await sleep(400);
-    expect(ca.x).toBe(stopped);
+  });
+
+  test("a trip in progress cannot be redirected, and a flood of requests starts one trip", async () => {
+    const { ca, cb } = await pair();
+    const first = elsewhere(ca, cb, 0);
+    const second = elsewhere(ca, cb, 1);
+    for (let i = 0; i < 300; i++) ca.send({ type: "TRAVEL", to: i % 2 === 0 ? first : second });
+    await sleep(600);
+    expect(ca.isOpen).toBe(true);
+    const trips = cb.all("TRIP_STARTED").filter((m) => m.trip.playerId === ca.selfId);
+    expect(trips).toHaveLength(1);
+    expect(trips[0].trip.to).toBe(first);
+    await waitUntil(() => ca.building === first, 5_000, "the trip to finish where it was headed");
   });
 
   test("a ping frame is answered with a pong", async () => {
@@ -255,30 +225,17 @@ describe("what a connected player can send", () => {
     await waitUntil(() => ca.pongs > before, 3_000, "a pong");
   });
 
-  test("movement input is ignored while in a duel", async () => {
+  test("a player in a duel cannot set off", async () => {
     const { ca, cb } = await pair();
-    await ca.walkInto("tavern");
-    await cb.walkInto("tavern");
+    await cb.travelTo(ca.building!);
     await ca.waitFor("BATTLE_STARTED");
     const mark = ca.mark();
-    ca.send({ type: "WASD", dx: 1, dy: 0 });
-    cb.send({ type: "WASD", dx: 0, dy: 1 });
+    const markB = cb.mark();
+    ca.send({ type: "TRAVEL", to: elsewhere(ca, cb) });
+    cb.send({ type: "TRAVEL", to: elsewhere(ca, cb, 1) });
     await sleep(500);
-    // Nobody in a duel moves, so the room has no position changes to broadcast.
-    expect(ca.all("SNAPSHOT", mark)).toHaveLength(0);
+    // Nobody in a duel goes anywhere, so there is no trip to announce.
+    expect(ca.all("TRIP_STARTED", mark)).toHaveLength(0);
+    expect(cb.all("TRIP_STARTED", markB)).toHaveLength(0);
   });
-});
-
-describe("a connection that goes silent", () => {
-  test("the room drops its player from the world after about 15 seconds without a ping", async () => {
-    const [a, b] = fresh(2);
-    const [ca, cb] = await GameClient.joinMatch(server, [a, b]);
-    clients.push(ca, cb);
-    const mark = cb.mark();
-    ca.stopPinging();
-    const left = await cb.waitFor("PLAYER_LEFT", (m) => m.playerId === a, 30_000, mark);
-    expect(left.playerId).toBe(a);
-    // The other player, who kept pinging, is untouched.
-    expect(cb.isOpen).toBe(true);
-  }, 60_000);
 });

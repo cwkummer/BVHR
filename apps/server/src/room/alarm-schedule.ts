@@ -17,23 +17,6 @@ export function earliestTime(candidates: ReadonlyArray<number | null | undefined
 }
 
 /**
- * Earliest future post-battle immunity expiry among players standing in a zone outside battle, i.e.
- * the moment a waiting encounter may become possible. Undefined if there is none.
- */
-export function earliestCooldownExpiry(
-  players: Iterable<{ currentZoneId: string | null; battleId: string | null; battleCooldownUntil: number }>,
-  now: number,
-): number | undefined {
-  let next: number | undefined;
-  for (const p of players) {
-    if (p.currentZoneId && !p.battleId && p.battleCooldownUntil > now) {
-      next = next === undefined ? p.battleCooldownUntil : Math.min(next, p.battleCooldownUntil);
-    }
-  }
-  return next;
-}
-
-/**
  * Sets or clears the single Durable Object alarm, skipping the storage call when it already holds the
  * requested value, or one that is still to come and no later than it. An alarm that goes off early only
  * recomputes what is due and sets the next one, so a later time needs no new write.

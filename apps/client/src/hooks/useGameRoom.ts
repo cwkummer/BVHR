@@ -9,8 +9,8 @@
  *    closed by the server in both cases and is not reopened.
  *  - Session supersession handling (close code 4001) when another tab opens the same player session.
  *  - Server clock offset estimation (`clockOffsetMs`) and the connection's one-way delay (`latencyMs`, from the
- *    ping round trip), synced `roster` state, active `battle` state,
- *    and mutable `positionsRef` read directly by `GameSceneController` each animation frame.
+ *    ping round trip), the player's own place and hit points (`self`), the trips in progress (`trips`, the only
+ *    thing known about other players), the active `battle` and the latest kill announcements.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { smoothRtt } from "shared/duel-playback";
@@ -23,23 +23,17 @@ import {
   type DuelAction,
   type MatchInfo,
   type MatchResults,
-  type PlayerSnapshot,
+  type SelfState,
   type ServerMessage,
+  type Trip,
 } from "shared/protocol";
 
-/**
- * Mutable client-side entity position record updated on `SYNC_STATE`, `SNAPSHOT`, and `PLAYER_JOINED`
- * and consumed directly inside the PixiJS render ticker without triggering React re-renders.
- */
-export type EntityPos = {
-  id: string;
-  username: string;
-  x: number;
-  y: number;
-  targetX: number;
-  targetY: number;
-  currentZoneId: string | null;
-};
+/** One line of the kill feed: who killed whom. */
+export type Announcement = { id: number; text: string };
+
+/** How many kill announcements are kept, and for how long each stays. */
+const MAX_ANNOUNCEMENTS = 4;
+const ANNOUNCEMENT_MS = 12_000;
 
 // Reconnection backoff, shard failover threshold, and application heartbeat timing constants.
 const BASE_RECONNECT_MS = 1_000;
@@ -59,6 +53,8 @@ export type BattleResult = {
   loserId: string | null;
   fledIds: string[];
   participantIds: [string, string];
+  /** The other fighter's name, as it was on the duel screen. */
+  opponentName: string | null;
   log: string;
 };
 
@@ -69,7 +65,6 @@ export function useGameRoom(
   onShardUnavailable?: () => void,
 ) {
   const wsRef = useRef<WebSocket | null>(null);
-  const positionsRef = useRef<Map<string, EntityPos>>(new Map());
   const onShardUnavailableRef = useRef(onShardUnavailable);
   onShardUnavailableRef.current = onShardUnavailable;
 
@@ -81,7 +76,10 @@ export function useGameRoom(
   // Estimated one-way delay to the server (half the smoothed ping round trip), in ms; 0 until measured.
   const [latencyMs, setLatencyMs] = useState(0);
   const [reconnectNonce, setReconnectNonce] = useState(0);
-  const [roster, setRoster] = useState<Record<string, PlayerSnapshot>>({});
+  const [self, setSelf] = useState<SelfState | null>(null);
+  const [trips, setTrips] = useState<Record<string, Trip>>({});
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const nextAnnouncementId = useRef(1);
   const [battle, setBattle] = useState<BattleState | null>(null);
   const [battleResult, setBattleResult] = useState<BattleResult | null>(null);
   const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
@@ -90,6 +88,10 @@ export function useGameRoom(
   // The active duel, readable from callbacks that must not change identity when it advances.
   const battleRef = useRef<BattleState | null>(null);
   battleRef.current = battle;
+  const selfIdRef = useRef<string | null>(null);
+  selfIdRef.current = selfId;
+  // Timers that remove kill announcements; cleared with the connection.
+  const announcementTimers = useRef(new Set<ReturnType<typeof setTimeout>>()).current;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reconnectNonce is not read inside; bumping it forces a fresh connection
   useEffect(() => {
@@ -206,69 +208,36 @@ export function useGameRoom(
           // Ignore malformed JSON frames.
           return;
         }
-        const posMap = positionsRef.current;
 
         switch (msg.type) {
           case "SYNC_STATE": {
             // Estimate clock offset so the round timer lines up with the server's schedule.
             setClockOffsetMs(msg.serverNow - Date.now());
             setSelfId(msg.selfId);
-            posMap.clear();
-            const nextRoster: Record<string, PlayerSnapshot> = {};
-            for (const p of msg.players) {
-              posMap.set(p.id, {
-                id: p.id,
-                username: p.username,
-                x: p.x,
-                y: p.y,
-                targetX: p.x,
-                targetY: p.y,
-                currentZoneId: p.currentZoneId,
-              });
-              nextRoster[p.id] = p;
-            }
-            setRoster(nextRoster);
+            setSelf(msg.self);
+            setTrips(Object.fromEntries(msg.trips.map((t) => [t.playerId, t])));
             setBattle(msg.battle);
             setMatchInfo(msg.match);
             setSynced(true);
             break;
           }
 
-          case "SNAPSHOT": {
-            // Update target coordinates for interpolation; newly joined players arrive via PLAYER_JOINED.
-            for (const p of msg.players) {
-              const entry = posMap.get(p.id);
-              if (entry) {
-                entry.targetX = p.x;
-                entry.targetY = p.y;
-                entry.currentZoneId = p.currentZoneId;
-              }
-            }
+          case "SELF_UPDATE":
+            setSelf(msg.self);
             break;
-          }
 
-          case "PLAYER_JOINED": {
-            const p = msg.player;
-            posMap.set(p.id, {
-              id: p.id,
-              username: p.username,
-              x: p.x,
-              y: p.y,
-              targetX: p.x,
-              targetY: p.y,
-              currentZoneId: p.currentZoneId,
-            });
-            setRoster((prev) => ({ ...prev, [p.id]: p }));
+          case "TRIP_STARTED":
+            setTrips((prev) => ({ ...prev, [msg.trip.playerId]: msg.trip }));
             break;
-          }
 
-          case "PLAYER_LEFT": {
-            posMap.delete(msg.playerId);
-            setRoster((prev) => {
-              const copy = { ...prev };
-              delete copy[msg.playerId];
-              return copy;
-            });
+          case "PLAYER_KILLED": {
+            const id = nextAnnouncementId.current++;
+            setAnnouncements((prev) =>
+              [...prev, { id, text: `${msg.winnerName} killed ${msg.loserName}` }].slice(-MAX_ANNOUNCEMENTS),
+            );
+            announcementTimers.add(
+              setTimeout(() => setAnnouncements((prev) => prev.filter((a) => a.id !== id)), ANNOUNCEMENT_MS),
+            );
             break;
           }
 
@@ -320,6 +289,10 @@ export function useGameRoom(
               loserId: msg.loserId,
               fledIds: msg.fledIds,
               participantIds: msg.participantIds,
+              opponentName:
+                battleRef.current?.fighters.find(
+                  (f) => f.id === msg.participantIds.find((id) => id !== selfIdRef.current),
+                )?.username ?? null,
               log: msg.log,
             });
             break;
@@ -374,8 +347,11 @@ export function useGameRoom(
       clearTimeout(pongTimeout);
       if (onVisible) document.removeEventListener("visibilitychange", onVisible);
       wsRef.current?.close();
-      positionsRef.current.clear();
-      setRoster({});
+      for (const t of announcementTimers) clearTimeout(t);
+      announcementTimers.clear();
+      setSelf(null);
+      setTrips({});
+      setAnnouncements([]);
       setBattle(null);
       setBattleResult(null);
       setMatchInfo(null);
@@ -384,7 +360,7 @@ export function useGameRoom(
       setSynced(false);
       setSelfId(null);
     };
-  }, [roomId, initialWsTicket, fetchWsTicket, reconnectNonce]);
+  }, [roomId, initialWsTicket, fetchWsTicket, reconnectNonce, announcementTimers]);
 
   /**
    * Dismisses the battle result screen.
@@ -422,13 +398,8 @@ export function useGameRoom(
     [sendMessage],
   );
 
-  /**
-   * Emits a movement direction update (`dx`, `dy` in `{-1, 0, 1}`).
-   */
-  const sendWASD = useCallback(
-    (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => sendMessage({ type: "WASD", dx, dy }),
-    [sendMessage],
-  );
+  /** Asks the room to start a trip to building `to`. The room decides whether it is allowed. */
+  const sendTravel = useCallback((to: number) => sendMessage({ type: "TRAVEL", to }), [sendMessage]);
 
   return {
     connected,
@@ -437,8 +408,9 @@ export function useGameRoom(
     superseded,
     clockOffsetMs,
     latencyMs,
-    positionsRef,
-    roster,
+    self,
+    trips,
+    announcements,
     battle,
     battleResult,
     matchInfo,
@@ -446,7 +418,7 @@ export function useGameRoom(
     gameOver,
     dismissBattleResult,
     sendDuelAction,
-    sendWASD,
+    sendTravel,
     reconnectNow,
   };
 }
