@@ -13,7 +13,7 @@ type Props = {
   onBack: () => Promise<void>;
 };
 
-const ordinal = (n: number) => {
+export const ordinal = (n: number) => {
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
   return `${n}${["th", "st", "nd", "rd"][n % 10 > 3 ? 0 : n % 10] ?? "th"}`;

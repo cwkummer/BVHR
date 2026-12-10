@@ -3,6 +3,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["bun"] },
   "references": [{ "path": "../server" }],
-  "include": ["./src/**/__tests__/**/*.ts"],
+  "include": ["./src/**/__tests__/**/*.ts", "./src/**/__tests__/**/*.tsx"],
   "exclude": []
 }
