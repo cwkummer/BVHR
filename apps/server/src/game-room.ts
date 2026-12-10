@@ -147,6 +147,7 @@ export class GameRoom extends DurableObject<Env> {
   // be away (everyone has connected and stayed) that question is not asked. It is true after a restart, when
   // players are marked away, and while the last look found someone.
   private mayHaveAbsent = true;
+  private lastLivenessCheck = 0;
   // Where duel dice, initiative, starting buildings and flee destinations come from. Real randomness; only a test would replace it.
   private readonly rng: RandomSource = cryptoRandom;
 
@@ -442,6 +443,7 @@ export class GameRoom extends DurableObject<Env> {
    * socket, starts their forfeit clock. They stay on the map.
    */
   async webSocketClose(ws: WebSocket, code: number) {
+    this.hub.invalidate(); // this socket is gone: the next broadcast looks the sockets up again
     const playerId = SocketHub.playerIdOf(ws);
     const safeCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
     try {
@@ -938,7 +940,11 @@ export class GameRoom extends DurableObject<Env> {
   async alarm() {
     this.alarms.reset();
     const now = Date.now();
-    this.dropSilentSockets(now);
+    // Silent sockets only need looking for every `LIVENESS_CHECK_MS`, not at each of the many alarms a match has.
+    if (now - this.lastLivenessCheck >= LIVENESS_CHECK_MS) {
+      this.lastLivenessCheck = now;
+      this.dropSilentSockets(now);
+    }
     const dueBattles = dueBattleIds(this.sql, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS);
 
     await Promise.allSettled(dueBattles.map((id) => this.battleQueue.run(id, () => this.advanceDuelLocked(id))));

@@ -650,6 +650,35 @@ async function recordingFromOutside(stub: DurableObjectStub<GameRoom>, body: () 
   return rec.stop();
 }
 
+describe("looking for silent sockets", () => {
+  test("it happens at most every 5 seconds, however many alarms fire in between", async () => {
+    const { stub } = await parkedMatch(120);
+    await runInDurableObject(stub, (room) => {
+      const r = room as unknown as { dropSilentSockets(now: number): void; lookedAt: number[] };
+      const real = r.dropSilentSockets.bind(room);
+      r.lookedAt = [];
+      r.dropSilentSockets = (now) => {
+        r.lookedAt.push(now);
+        real(now);
+      };
+    });
+    const fire = async (advanceMs: number) => {
+      clock.advance(advanceMs);
+      await runDurableObjectAlarm(stub);
+    };
+    await fire(0); // the first alarm looks
+    await fire(1_000);
+    await fire(1_000);
+    await fire(2_900); // 4.9 s since the look
+    const early = await runInDurableObject(stub, (room) => (room as unknown as { lookedAt: number[] }).lookedAt.length);
+    expect(early).toBe(1);
+    await fire(100); // 5 s
+    await fire(1_000);
+    const later = await runInDurableObject(stub, (room) => (room as unknown as { lookedAt: number[] }).lookedAt.length);
+    expect(later).toBe(2);
+  });
+});
+
 describe("fewer statements", () => {
   const readsPlayerRow = (q: string) => /FROM roster WHERE player_id = \?/.test(q);
   const readsAbsent = (q: string) => /absent_since IS NOT NULL/.test(q);
