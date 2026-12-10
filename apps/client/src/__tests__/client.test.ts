@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { describeBattleResult } from "../components/BattleResultModal";
-import { readApiError } from "../api/client";
+import { createApiClient, readApiError } from "../api/client";
 
 describe("describeBattleResult", () => {
   test("loser sees Defeat, winner sees Victory!", () => {
@@ -41,5 +41,30 @@ describe("readApiError", () => {
   test("ignores a JSON body without a usable error string", async () => {
     const body = JSON.stringify({ error: "  " });
     expect(await readApiError(res(body), "fallback")).toBe(body);
+  });
+});
+
+describe("createApiClient", () => {
+  const realFetch = globalThis.fetch;
+  const capture = async (client: ReturnType<typeof createApiClient>) => {
+    let headers: Headers | undefined;
+    globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
+      headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    try {
+      await client.api.me.$get();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    return headers!;
+  };
+
+  test("sends the session token as a Bearer header", async () => {
+    expect((await capture(createApiClient("tok123"))).get("Authorization")).toBe("Bearer tok123");
+  });
+
+  test("sends no Authorization header without a token", async () => {
+    expect((await capture(createApiClient())).get("Authorization")).toBeNull();
   });
 });

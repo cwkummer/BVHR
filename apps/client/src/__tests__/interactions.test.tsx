@@ -8,18 +8,24 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { PlayerSnapshot } from "shared/protocol";
+import type { BattleState, PlayerSnapshot } from "shared/protocol";
 import { BattleResultModal } from "../components/BattleResultModal";
 import { LobbyScreen } from "../components/LobbyScreen";
+import { BattleModal } from "../components/BattleModal";
 import { MatchEndScreen } from "../components/MatchEndScreen";
 import { StatChoiceScreen } from "../components/StatChoiceScreen";
 
-const GLOBALS = ["window", "document", "KeyboardEvent", "IS_REACT_ACT_ENVIRONMENT"];
+const GLOBALS = ["window", "document", "KeyboardEvent", "IS_REACT_ACT_ENVIRONMENT", "requestAnimationFrame", "cancelAnimationFrame"];
+// Animation frames are queued here and run by hand.
+let frames: (() => void)[] = [];
 const saved: Record<string, unknown> = {};
 beforeAll(() => {
   const win = new Window({ url: "https://game.test/" });
   for (const k of GLOBALS) saved[k] = (globalThis as Record<string, unknown>)[k];
-  Object.assign(globalThis, { window: win, document: win.document, KeyboardEvent: win.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { window: win, document: win.document, KeyboardEvent: win.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: (cb: () => void) => frames.push(cb),
+    cancelAnimationFrame: () => {}
+  });
 });
 afterAll(() => {
   for (const k of GLOBALS) {
@@ -32,6 +38,7 @@ let roots: Root[] = [];
 afterEach(async () => {
   for (const r of roots) await act(async () => r.unmount());
   roots = [];
+  frames = [];
   document.body.innerHTML = "";
 });
 
@@ -216,5 +223,64 @@ describe("MatchEndScreen", () => {
     const host = await mount(<MatchEndScreen myId="me" results={null} eliminated={null} onBack={() => Promise.reject("boom")} />);
     await click(button(host, "Back to lobby"));
     expect(alertText(host)).toBe("Could not leave the match");
+  });
+});
+
+describe("BattleModal countdown", () => {
+  const realNow = Date.now;
+  afterEach(() => {
+    Date.now = realNow;
+  });
+
+  const fighters = [
+    { id: "me", username: "Me", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 },
+    { id: "bob", username: "Bob", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 }
+  ];
+  const battle = (t0: number, over: Partial<BattleState> = {}): BattleState => ({
+    id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: fighters as never, rounds: [],
+    round: 1, roundStartedAt: t0, roundEndsAt: t0 + 2750, roundMs: 2750, status: "ACTIVE", myAction: null, ...over
+  });
+
+  test("the bar drains frame by frame and the buttons lock when it reaches zero", async () => {
+    let t = 1_000_000;
+    Date.now = () => t;
+    {
+      const host = await mount(<BattleModal myId="me" battle={battle(t)} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />);
+      const bar = () => Number(host.querySelector('[data-testid="round-timer"]')!.getAttribute("aria-valuenow"));
+      expect(bar()).toBe(100);
+      expect(button(host, "Attack").disabled).toBe(false);
+
+      t += 1375; // half the round
+      await act(async () => frames.splice(0).forEach((f) => f()));
+      expect(bar()).toBe(50);
+
+      t += 2000; // past the end
+      await act(async () => frames.splice(0).forEach((f) => f()));
+      expect(bar()).toBe(0);
+      expect(button(host, "Attack").disabled).toBe(true);
+      expect(host.textContent).toContain("Locked in: you will attack this round.");
+    }
+  });
+
+  test("the log scrolls to the newest round when one is added", async () => {
+    const t = Date.now();
+    const proto = window.HTMLElement.prototype as unknown as { scrollIntoView?: () => void };
+    const savedScroll = proto.scrollIntoView;
+    let scrolls = 0;
+    proto.scrollIntoView = () => void scrolls++;
+    try {
+      const round = { round: 1, firstAttackerId: "me", actions: {}, attacks: [], fledIds: [] };
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      roots.push(root);
+      const el = (b: BattleState) => <BattleModal myId="me" battle={b} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />;
+      await act(async () => root.render(el(battle(t))));
+      const first = scrolls;
+      await act(async () => root.render(el(battle(t, { rounds: [round], round: 2 }))));
+      expect(scrolls).toBe(first + 1);
+    } finally {
+      proto.scrollIntoView = savedScroll;
+    }
   });
 });

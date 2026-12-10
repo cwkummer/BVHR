@@ -131,6 +131,29 @@ describe("Google ID token verification", () => {
   });
 });
 
+describe("Google key refresh", () => {
+  test("verifications arriving while keys are being fetched share one request", async () => {
+    resetGoogleKeyCache();
+    const normal = jwksResponse;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    jwksResponse = async () => {
+      await gate;
+      return normal();
+    };
+    try {
+      const before = jwksFetches;
+      const all = Promise.all([1, 2, 3].map(async () => verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)));
+      await new Promise((r) => setTimeout(r, 20));
+      release();
+      await all;
+      expect(jwksFetches - before).toBe(1);
+    } finally {
+      jwksResponse = normal;
+    }
+  });
+});
+
 describe("Google key outage", () => {
   const realNow = Date.now;
   const healthy = () => jwksResponse;
