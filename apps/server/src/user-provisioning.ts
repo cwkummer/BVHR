@@ -6,9 +6,10 @@
  * index rejects it, retried with a fresh random suffix, so two sign-ups racing for the same name cannot
  * both succeed and the cost does not grow with the number of users.
  */
-import type { DrizzleD1Database } from "drizzle-orm/d1";
+
 import { eq } from "drizzle-orm";
-import { users, type UserProfile } from "./db/d1-schema";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { type UserProfile, users } from "./db/d1-schema";
 
 /** Longest username (and the length Google names are truncated to). */
 export const USERNAME_MAX_LENGTH = 20;
@@ -50,7 +51,7 @@ export function randomHexSuffix(): string {
 export function candidateUsername(
   user: Pick<GoogleUser, "name" | "isDefaultHero">,
   attempt: number,
-  hex: () => string = randomHexSuffix
+  hex: () => string = randomHexSuffix,
 ): string {
   if (!user.isDefaultHero && attempt === 0) return user.name;
   const base = user.name.slice(0, USERNAME_MAX_LENGTH - SUFFIX_LENGTH).trimEnd();
@@ -69,7 +70,7 @@ export async function findOrCreateUser(
   store: UserStore,
   googleUser: GoogleUser,
   newId: () => string = () => crypto.randomUUID(),
-  hex: () => string = randomHexSuffix
+  hex: () => string = randomHexSuffix,
 ): Promise<UserProfile | null> {
   const existing = await store.findByGoogleSub(googleUser.googleSub);
   if (existing) return existing;
@@ -81,7 +82,7 @@ export async function findOrCreateUser(
       email: googleUser.email,
       username: candidateUsername(googleUser, attempt, hex),
       weaponBonus: 0,
-      armorBonus: 0
+      armorBonus: 0,
     });
     const created = await store.findByGoogleSub(googleUser.googleSub);
     if (created) return created;
@@ -98,6 +99,6 @@ export function d1UserStore(db: DrizzleD1Database): UserStore {
     },
     async insertIgnoringConflicts(user) {
       await db.insert(users).values(user).onConflictDoNothing();
-    }
+    },
   };
 }

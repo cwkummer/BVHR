@@ -1,7 +1,7 @@
 /**
  * Region helpers shared by the Worker router and the lobby.
  */
-import { isContinent, type Continent } from "shared/shard-config";
+import { type Continent, isContinent } from "shared/shard-config";
 
 /** Maps continent codes to Cloudflare Durable Object location hints, so a match runs near its players. */
 const CONTINENT_TO_HINT: Record<Continent, DurableObjectLocationHint> = {
@@ -10,7 +10,7 @@ const CONTINENT_TO_HINT: Record<Continent, DurableObjectLocationHint> = {
   as: "apac",
   oc: "oc",
   sa: "sam",
-  af: "afr"
+  af: "afr",
 };
 
 export function locationHintFor(continent: Continent): DurableObjectLocationHint {

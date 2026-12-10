@@ -23,7 +23,7 @@ export const MATCH_CONFIG: MatchConfig = {
   startWaitSeconds: 15,
   maxMinutes: 20,
   noShowSeconds: 30,
-  absentSeconds: 60
+  absentSeconds: 60,
 };
 
 export type MatchConfigEnv = {
@@ -54,6 +54,6 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     startWaitSeconds: intOr(env.MATCH_START_WAIT_SECONDS, base.startWaitSeconds, 0, 3600),
     maxMinutes: intOr(env.MATCH_MAX_MINUTES, base.maxMinutes, 1, 24 * 60),
     noShowSeconds: intOr(env.MATCH_NO_SHOW_SECONDS, base.noShowSeconds, 1, 3600),
-    absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600)
+    absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600),
   };
 }

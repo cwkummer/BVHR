@@ -23,7 +23,7 @@ export async function post(server: TestServer, path: string, userId: string, bod
   const res = await fetch(server.baseUrl + path, {
     method: "POST",
     headers: { Authorization: `Bearer ${await server.token(userId)}`, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, json: await res.json().catch(() => null) };
 }
@@ -36,10 +36,10 @@ export async function upgradeStatus(
   server: TestServer,
   roomId: string,
   ticket: string,
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
 ): Promise<number> {
   const res = await fetch(`${server.baseUrl}/ws/${roomId}?ticket=${encodeURIComponent(ticket)}`, {
-    headers: { Upgrade: "websocket", ...extraHeaders }
+    headers: { Upgrade: "websocket", ...extraHeaders },
   });
   return res.status;
 }
@@ -56,7 +56,7 @@ export async function waitForMatch(
   server: TestServer,
   userId: string,
   timeoutMs = 20_000,
-  stats: ChosenStats = DEFAULT_STATS
+  stats: ChosenStats = DEFAULT_STATS,
 ): Promise<{ roomId: string; wsTicket: string }> {
   const deadline = Date.now() + timeoutMs;
   let first = true;
@@ -89,7 +89,7 @@ export class GameClient {
 
   constructor(
     private readonly server: TestServer,
-    readonly userId: string
+    readonly userId: string,
   ) {}
 
   /**
@@ -100,7 +100,7 @@ export class GameClient {
     server: TestServer,
     userId: string,
     timeoutMs = 20_000,
-    stats: ChosenStats = DEFAULT_STATS
+    stats: ChosenStats = DEFAULT_STATS,
   ): Promise<GameClient> {
     const client = new GameClient(server, userId);
     const { roomId, wsTicket } = await waitForMatch(server, userId, timeoutMs, stats);
@@ -112,7 +112,7 @@ export class GameClient {
   static joinMatch(
     server: TestServer,
     userIds: string[],
-    statsById: Record<string, ChosenStats> = {}
+    statsById: Record<string, ChosenStats> = {},
   ): Promise<GameClient[]> {
     return Promise.all(userIds.map((id) => GameClient.join(server, id, 20_000, statsById[id] ?? DEFAULT_STATS)));
   }
@@ -135,14 +135,14 @@ export class GameClient {
     roomId: string,
     ticket: string,
     headers?: Record<string, string>,
-    options: { expectSync?: boolean } = {}
+    options: { expectSync?: boolean } = {},
   ): Promise<void> {
     this.roomId = roomId;
     this.closeCode = null;
     const mark = this.messages.length;
     this.ws = new WebSocket(
       `${this.server.wsUrl}/ws/${roomId}?ticket=${encodeURIComponent(ticket)}`,
-      headers ? ({ headers } as any) : undefined
+      headers ? ({ headers } as any) : undefined,
     );
     this.ws.onmessage = (e) => this.onMessage(e.data as string);
     this.ws.onclose = (e) => {
@@ -193,7 +193,7 @@ export class GameClient {
             rounds: [...this.battle.rounds, m.round],
             ...(m.next
               ? { round: m.next.round, roundStartedAt: m.next.startedAt, roundEndsAt: m.next.endsAt, myAction: null }
-              : {})
+              : {}),
           };
         }
         break;
@@ -240,7 +240,7 @@ export class GameClient {
     type: T,
     pred?: (m: Extract<ServerMessage, { type: T }>) => boolean,
     timeoutMs = 5_000,
-    from = 0
+    from = 0,
   ): Promise<Extract<ServerMessage, { type: T }>> {
     const find = () => this.all(type, from).find((m) => !pred || pred(m));
     await waitUntil(() => find() !== undefined, timeoutMs, `${this.userId} to receive ${type}`);
@@ -260,7 +260,12 @@ export class GameClient {
     if (Math.abs(this.x - tx) > 8) {
       const sign = this.x < tx ? 1 : -1;
       this.send({ type: "WASD", dx: sign, dy: 0 });
-      await waitUntil(() => (sign === 1 ? this.x >= tx : this.x <= tx), 15_000, `${this.userId} to line up with ${zoneId}`, 20);
+      await waitUntil(
+        () => (sign === 1 ? this.x >= tx : this.x <= tx),
+        15_000,
+        `${this.userId} to line up with ${zoneId}`,
+        20,
+      );
       this.send({ type: "WASD", dx: 0, dy: 0 });
       await sleep(80);
     }

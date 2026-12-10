@@ -35,23 +35,28 @@ describe("authentication", () => {
     for (const path of ["/api/join", "/api/match/leave"]) {
       const none = await fetch(server.baseUrl + path, { method: "POST", body: "{}" });
       expect(none.status).toBe(401);
-      const bad = await fetch(server.baseUrl + path, { method: "POST", headers: { Authorization: "Bearer nope" }, body: "{}" });
+      const bad = await fetch(server.baseUrl + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer nope" },
+        body: "{}",
+      });
       expect(bad.status).toBe(401);
     }
   });
 
   test("the profile endpoint returns game data but not the e-mail address or Google id", async () => {
     const res = await fetch(server.baseUrl + "/api/me", {
-      headers: { Authorization: `Bearer ${await server.token("u00")}` }
+      headers: { Authorization: `Bearer ${await server.token("u00")}` },
     });
     expect(res.status).toBe(200);
     const { profile } = (await res.json()) as { profile: Record<string, unknown> };
     expect(profile).toMatchObject({
-      id: "u00", username: "U00", weaponBonus: 0, armorBonus: 0
+      id: "u00",
+      username: "U00",
+      weaponBonus: 0,
+      armorBonus: 0,
     });
-    expect(Object.keys(profile).sort()).toEqual(
-      ["armorBonus", "id", "username", "weaponBonus"]
-    );
+    expect(Object.keys(profile).sort()).toEqual(["armorBonus", "id", "username", "weaponBonus"]);
   });
 
   test("there is no separate ticket route any more", async () => {
@@ -98,13 +103,20 @@ describe("a match's roster", () => {
     const clients3 = await joinTogether(ids);
     const joinedSeen = clients3.map((c) => [
       ...c.all("SYNC_STATE")[0].players.map((p) => p.id),
-      ...c.all("PLAYER_JOINED").map((m) => m.player.id)
+      ...c.all("PLAYER_JOINED").map((m) => m.player.id),
     ]);
     // Whoever connected first hears of the later ones; every client ends up knowing all three.
     await waitUntil(
-      () => clients3.every((c, i) => new Set([...c.all("SYNC_STATE")[0].players.map((p) => p.id), ...c.all("PLAYER_JOINED").map((m) => m.player.id)]).size === 3),
+      () =>
+        clients3.every(
+          (c, i) =>
+            new Set([
+              ...c.all("SYNC_STATE")[0].players.map((p) => p.id),
+              ...c.all("PLAYER_JOINED").map((m) => m.player.id),
+            ]).size === 3,
+        ),
       5_000,
-      "every player to know the whole roster"
+      "every player to know the whole roster",
     );
     expect(joinedSeen.length).toBe(3);
     const joined = clients3.flatMap((c) => c.all("PLAYER_JOINED"))[0];
@@ -116,7 +128,11 @@ describe("a match's roster", () => {
   test("a player who disconnects leaves the world, stays on the roster, and comes back to the same match", async () => {
     const [a, b] = fresh(2);
     const [first, second] = await joinTogether([a, b]);
-    await waitUntil(() => first.all("PLAYER_JOINED").length + second.all("PLAYER_JOINED").length > 0, 5_000, "both to be present");
+    await waitUntil(
+      () => first.all("PLAYER_JOINED").length + second.all("PLAYER_JOINED").length > 0,
+      5_000,
+      "both to be present",
+    );
     const room = second.roomId;
     await second.close();
     const left = await first.waitFor("PLAYER_LEFT");
@@ -127,7 +143,12 @@ describe("a match's roster", () => {
     expect(again.json).toMatchObject({ status: "match", roomId: room });
     const back = track(new GameClient(server, b));
     await back.connect(again.json.roomId, again.json.wsTicket);
-    expect(back.all("SYNC_STATE")[0].players.map((p) => p.id).sort()).toEqual([a, b].sort());
+    expect(
+      back
+        .all("SYNC_STATE")[0]
+        .players.map((p) => p.id)
+        .sort(),
+    ).toEqual([a, b].sort());
     expect(back.all("SYNC_STATE")[0].match).toMatchObject({ playersAlive: 2, playersTotal: 2 });
   });
 

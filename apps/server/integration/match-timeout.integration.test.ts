@@ -10,9 +10,12 @@ let server: TestServer;
 const clients: GameClient[] = [];
 
 beforeAll(async () => {
-  server = await startServer(["p1", "p2", "p3"].map((id) => ({ id, username: id.toUpperCase() })), {
-    vars: { MATCH_MAX_MINUTES: "1" }
-  });
+  server = await startServer(
+    ["p1", "p2", "p3"].map((id) => ({ id, username: id.toUpperCase() })),
+    {
+      vars: { MATCH_MAX_MINUTES: "1" },
+    },
+  );
 }, 120_000);
 
 afterAll(async () => {
@@ -34,9 +37,11 @@ describe("the time limit", () => {
     for (const c of joined.slice(1)) expect((await c.waitFor("GAME_OVER")).results).toEqual(over.results);
 
     await waitUntil(
-      () => (server.db.query("SELECT status FROM matches WHERE id = ?").get(room) as { status: string }).status === "FINISHED",
+      () =>
+        (server.db.query("SELECT status FROM matches WHERE id = ?").get(room) as { status: string }).status ===
+        "FINISHED",
       10_000,
-      "the match to be recorded"
+      "the match to be recorded",
     );
     expect((await post(server, "/api/join", "p1")).json).toEqual({ status: "results", results: over.results });
   }, 120_000);

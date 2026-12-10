@@ -57,7 +57,10 @@ function run(cmd: string[]): void {
  * Boots a Worker with a fresh, migrated and seeded local database and resolves once it answers
  * `/api/health`. Call `stop()` in `afterAll`.
  */
-export async function startServer(users: SeedUser[], options: { vars?: Record<string, string> } = {}): Promise<TestServer> {
+export async function startServer(
+  users: SeedUser[],
+  options: { vars?: Record<string, string> } = {},
+): Promise<TestServer> {
   const stateDir = mkdtempSync(join(tmpdir(), "bvhr-it-"));
   // wrangler refuses to start when the configured static-assets directory is missing, as on a fresh checkout
   // or in CI where the client has not been built. These tests never request a static file, so an empty one is fine.
@@ -72,30 +75,37 @@ export async function startServer(users: SeedUser[], options: { vars?: Record<st
   db.run("PRAGMA busy_timeout = 5000");
 
   const insert = db.prepare(
-    "INSERT INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus) VALUES (?, ?, ?, ?, ?, ?)",
   );
   for (const u of users) {
-    insert.run(
-      u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0
-    );
+    insert.run(u.id, `sub-${u.id}`, `${u.id}@example.test`, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0);
   }
 
   const port = await freePort();
   const output: string[] = [];
   const proc = Bun.spawn(
     [
-      "bunx", "wrangler", "dev",
-      "--port", String(port),
-      "--inspector-port", "0",
-      "--persist-to", stateDir,
-      "--var", `JWT_SECRET:${SECRET}`,
-      "--var", "GOOGLE_CLIENT_ID:integration-test",
+      "bunx",
+      "wrangler",
+      "dev",
+      "--port",
+      String(port),
+      "--inspector-port",
+      "0",
+      "--persist-to",
+      stateDir,
+      "--var",
+      `JWT_SECRET:${SECRET}`,
+      "--var",
+      "GOOGLE_CLIENT_ID:integration-test",
       // A match starts one second after two players have queued (production: 15 seconds), and duel rounds are
       // short (production: 3 seconds); a test can override either.
-      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", DUEL_ROUND_MS: String(ROUND_MS), ...options.vars }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
-      "--show-interactive-dev-session=false"
+      ...Object.entries({ MATCH_START_WAIT_SECONDS: "1", DUEL_ROUND_MS: String(ROUND_MS), ...options.vars }).flatMap(
+        ([k, v]) => ["--var", `${k}:${v}`],
+      ),
+      "--show-interactive-dev-session=false",
     ],
-    { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } }
+    { cwd: SERVER_DIR, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } },
   );
   const drain = async (stream: ReadableStream<Uint8Array>) => {
     const decoder = new TextDecoder();
@@ -136,6 +146,6 @@ export async function startServer(users: SeedUser[], options: { vars?: Record<st
       await Promise.race([proc.exited, Bun.sleep(8_000)]);
       if (proc.exitCode === null) proc.kill("SIGKILL");
       rmSync(stateDir, { recursive: true, force: true });
-    }
+    },
   };
 }

@@ -14,7 +14,7 @@ const clients: GameClient[] = [];
 beforeAll(async () => {
   server = await startServer(
     ["f1", "f2", "f3", "f4", "f5", "f6", "f8", "f9"].map((id) => ({ id, username: id.toUpperCase() })),
-    { vars: { MATCH_NO_SHOW_SECONDS: "4", MATCH_ABSENT_SECONDS: "6", MATCH_MAX_PLAYERS: "2" } }
+    { vars: { MATCH_NO_SHOW_SECONDS: "4", MATCH_ABSENT_SECONDS: "6", MATCH_MAX_PLAYERS: "2" } },
   );
 }, 120_000);
 
@@ -32,7 +32,10 @@ describe("forfeiting", () => {
 
     const over = await present.waitFor("GAME_OVER", undefined, 20_000);
     expect(over.results).toMatchObject({ winnerId: "f1", endedBy: "last_standing" });
-    expect(over.results.placements.map((p) => [p.playerId, p.place])).toEqual([["f1", 1], ["f2", 2]]);
+    expect(over.results.placements.map((p) => [p.playerId, p.place])).toEqual([
+      ["f1", 1],
+      ["f2", 2],
+    ]);
   }, 60_000);
 
   test("a player who drops and stays away forfeits", async () => {

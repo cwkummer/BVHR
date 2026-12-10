@@ -12,21 +12,41 @@ class FakeContainer {
   y = 0;
   destroyed = false;
   cached = false;
-  addChild(...c: FakeContainer[]) { this.children.push(...c); }
-  addChildAt(c: FakeContainer, i: number) { this.children.splice(i, 0, c); }
-  removeChild(c: FakeContainer) { this.children = this.children.filter((x) => x !== c); }
-  destroy() { this.destroyed = true; }
-  cacheAsTexture(v: boolean) { this.cached = v; }
+  addChild(...c: FakeContainer[]) {
+    this.children.push(...c);
+  }
+  addChildAt(c: FakeContainer, i: number) {
+    this.children.splice(i, 0, c);
+  }
+  removeChild(c: FakeContainer) {
+    this.children = this.children.filter((x) => x !== c);
+  }
+  destroy() {
+    this.destroyed = true;
+  }
+  cacheAsTexture(v: boolean) {
+    this.cached = v;
+  }
 }
 class FakeGraphics extends FakeContainer {
-  circle() { return this; }
-  rect() { return this; }
-  fill() { return this; }
-  stroke() { return this; }
+  circle() {
+    return this;
+  }
+  rect() {
+    return this;
+  }
+  fill() {
+    return this;
+  }
+  stroke() {
+    return this;
+  }
 }
 class FakeText extends FakeContainer {
   anchor = { set() {} };
-  constructor(public opts: { text: string }) { super(); }
+  constructor(public opts: { text: string }) {
+    super();
+  }
 }
 type Tick = (t: { deltaMS: number }) => void;
 const apps: FakeApplication[] = [];
@@ -37,13 +57,29 @@ class FakeApplication {
   stage = new FakeContainer();
   screen = { width: 800, height: 600 };
   ticks: Tick[] = [];
-  ticker = { add: (cb: Tick) => { if (failTickerAdd) throw new Error("ticker broke"); this.ticks.push(cb); } };
+  ticker = {
+    add: (cb: Tick) => {
+      if (failTickerAdd) throw new Error("ticker broke");
+      this.ticks.push(cb);
+    },
+  };
   destroyedWith: unknown[] | null = null;
-  constructor() { apps.push(this); }
-  async init() { if (initGate) await initGate; }
-  destroy(...args: unknown[]) { this.destroyedWith = args; }
+  constructor() {
+    apps.push(this);
+  }
+  async init() {
+    if (initGate) await initGate;
+  }
+  destroy(...args: unknown[]) {
+    this.destroyedWith = args;
+  }
 }
-mock.module("pixi.js", () => ({ Application: FakeApplication, Container: FakeContainer, Graphics: FakeGraphics, Text: FakeText }));
+mock.module("pixi.js", () => ({
+  Application: FakeApplication,
+  Container: FakeContainer,
+  Graphics: FakeGraphics,
+  Text: FakeText,
+}));
 
 // ---- DOM globals ----------------------------------------------------------------------------------------------
 const GLOBALS = ["window", "document", "KeyboardEvent", "Event"];
@@ -51,7 +87,12 @@ const saved: Record<string, unknown> = {};
 beforeAll(() => {
   const win = new Window({ url: "https://game.test/" });
   for (const k of GLOBALS) saved[k] = (globalThis as Record<string, unknown>)[k];
-  Object.assign(globalThis, { window: win, document: win.document, KeyboardEvent: win.KeyboardEvent, Event: win.Event });
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    KeyboardEvent: win.KeyboardEvent,
+    Event: win.Event,
+  });
 });
 afterAll(() => {
   for (const k of GLOBALS) {
@@ -61,10 +102,18 @@ afterAll(() => {
 });
 
 const { GameSceneController } = await import("../components/GameSceneController");
+
 import type { EntityPos } from "../hooks/useGameRoom";
 
 const pos = (id: string, x: number, y: number, over: Partial<EntityPos> = {}): EntityPos => ({
-  id, username: id.toUpperCase(), x, y, targetX: x, targetY: y, currentZoneId: null, ...over
+  id,
+  username: id.toUpperCase(),
+  x,
+  y,
+  targetX: x,
+  targetY: y,
+  currentZoneId: null,
+  ...over,
 });
 
 type Sent = [number, number];
@@ -87,7 +136,13 @@ afterEach(() => controllers.forEach((c) => c.destroy()));
 
 async function start() {
   const host = document.createElement("div");
-  const c = new GameSceneController(host as unknown as HTMLElement, "me", positions, () => locked, (dx, dy) => sent.push([dx, dy]));
+  const c = new GameSceneController(
+    host as unknown as HTMLElement,
+    "me",
+    positions,
+    () => locked,
+    (dx, dy) => sent.push([dx, dy]),
+  );
   controllers.push(c);
   await c.init();
   return { c, host, app: apps[apps.length - 1] };
@@ -286,7 +341,13 @@ describe("GameSceneController lifecycle", () => {
     let release!: () => void;
     initGate = new Promise<void>((r) => (release = r));
     const host = document.createElement("div");
-    const c = new GameSceneController(host as unknown as HTMLElement, "me", positions, () => false, () => {});
+    const c = new GameSceneController(
+      host as unknown as HTMLElement,
+      "me",
+      positions,
+      () => false,
+      () => {},
+    );
     const pending = c.init();
     c.destroy();
     release();
@@ -300,7 +361,13 @@ describe("GameSceneController lifecycle", () => {
   test("a failure while building the scene cleans up and is rethrown", async () => {
     failTickerAdd = true;
     const host = document.createElement("div");
-    const c = new GameSceneController(host as unknown as HTMLElement, "me", positions, () => false, (dx, dy) => sent.push([dx, dy]));
+    const c = new GameSceneController(
+      host as unknown as HTMLElement,
+      "me",
+      positions,
+      () => false,
+      (dx, dy) => sent.push([dx, dy]),
+    );
     await expect(c.init()).rejects.toThrow("ticker broke");
     expect(apps[0].destroyedWith).not.toBeNull();
     key("keydown", "KeyD");

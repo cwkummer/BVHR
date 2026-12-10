@@ -15,7 +15,7 @@ export const PLAYER_RADIUS = 14;
 // Named rectangular zones where stepping inside with another unengaged player triggers a battle.
 export const BUILDINGS: Rect[] = [
   { id: "tavern", name: "The Rusty Mug", x: 240, y: 180, w: 200, h: 160 },
-  { id: "bank", name: "Central Bank", x: 760, y: 420, w: 240, h: 180 }
+  { id: "bank", name: "Central Bank", x: 760, y: 420, w: 240, h: 180 },
 ];
 
 /**
@@ -29,7 +29,7 @@ export function findZoneId(x: number, y: number): string | null {
 // Impassable obstacle rectangles that push player circles out along their closest contact normal.
 export const WALLS: Rect[] = [
   { id: "rock_1", x: 520, y: 260, w: 80, h: 80 },
-  { id: "wall_1", x: 480, y: 580, w: 180, h: 40 }
+  { id: "wall_1", x: 480, y: 580, w: 180, h: 40 },
 ];
 
 /**

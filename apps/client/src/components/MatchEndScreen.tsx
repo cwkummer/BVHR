@@ -56,21 +56,41 @@ export function MatchEndScreen({ myId, results, eliminated, onBack }: Props) {
 
   return (
     <main className="w-full h-screen bg-slate-950 text-white flex items-center justify-center p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="end-title" className={`bg-slate-900 border rounded-xl p-6 w-full max-w-md shadow-2xl text-center ${won ? "border-emerald-400/60" : "border-rose-400/50"}`}>
-        <h1 id="end-title" className={`text-2xl font-bold ${won ? "text-emerald-400" : "text-rose-400"}`}>{title}</h1>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="end-title"
+        className={`bg-slate-900 border rounded-xl p-6 w-full max-w-md shadow-2xl text-center ${won ? "border-emerald-400/60" : "border-rose-400/50"}`}
+      >
+        <h1 id="end-title" className={`text-2xl font-bold ${won ? "text-emerald-400" : "text-rose-400"}`}>
+          {title}
+        </h1>
         <p className="mt-1 text-sm text-slate-400">{subtitle}</p>
 
         {results && (
-          <ol className="mt-4 text-left text-sm font-mono max-h-60 overflow-y-auto space-y-1" aria-label="Final standings">
+          <ol
+            className="mt-4 text-left text-sm font-mono max-h-60 overflow-y-auto space-y-1"
+            aria-label="Final standings"
+          >
             {results.placements.map((p) => (
-              <li key={p.playerId} className={`flex justify-between px-2 py-1 rounded ${p.playerId === myId ? "bg-slate-800 text-amber-300" : "text-slate-300"}`}>
-                <span>{ordinal(p.place)} {p.username}{p.playerId === myId ? " (you)" : ""}</span>
+              <li
+                key={p.playerId}
+                className={`flex justify-between px-2 py-1 rounded ${p.playerId === myId ? "bg-slate-800 text-amber-300" : "text-slate-300"}`}
+              >
+                <span>
+                  {ordinal(p.place)} {p.username}
+                  {p.playerId === myId ? " (you)" : ""}
+                </span>
               </li>
             ))}
           </ol>
         )}
 
-        {error && <p role="alert" className="mt-3 text-sm text-rose-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-rose-400">
+            {error}
+          </p>
+        )}
         <button
           onClick={() => void back()}
           disabled={busy}

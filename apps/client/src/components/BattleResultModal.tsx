@@ -17,7 +17,7 @@ type Props = {
 export function describeBattleResult(
   result: Pick<BattleResult, "loserId" | "fledIds">,
   myId: string,
-  opponentName: string
+  opponentName: string,
 ): { title: string; subtitle: string; tone: "good" | "bad" | "neutral" } {
   if (result.loserId === myId) return { title: "Defeat", subtitle: `${opponentName} won this one.`, tone: "bad" };
   if (result.loserId !== null) return { title: "Victory!", subtitle: `You beat ${opponentName}.`, tone: "good" };
@@ -44,7 +44,8 @@ export function BattleResultModal({ myId, result, roster, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const border = tone === "good" ? "border-emerald-400/60" : tone === "bad" ? "border-rose-400/50" : "border-sky-400/50";
+  const border =
+    tone === "good" ? "border-emerald-400/60" : tone === "bad" ? "border-rose-400/50" : "border-sky-400/50";
   const color = tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-rose-400" : "text-sky-300";
 
   return (
@@ -55,7 +56,9 @@ export function BattleResultModal({ myId, result, roster, onClose }: Props) {
         aria-labelledby="battle-result-title"
         className={`bg-slate-900 border rounded-xl p-6 w-full max-w-md text-white shadow-2xl text-center ${border}`}
       >
-        <h2 id="battle-result-title" className={`text-2xl font-bold ${color}`}>{title}</h2>
+        <h2 id="battle-result-title" className={`text-2xl font-bold ${color}`}>
+          {title}
+        </h2>
         <p className="mt-1 text-sm text-slate-400">{subtitle}</p>
         <p className="mt-4 text-sm font-mono text-slate-300">&gt; {result.log}</p>
         <button

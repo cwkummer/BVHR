@@ -6,7 +6,7 @@
 import type { DuelAction, DuelFighter, DuelRound } from "shared/protocol";
 import { DUEL_CONFIG, type DuelConfig } from "../duel/config";
 import type { RandomSource } from "../duel/random";
-import { createFighter, resolveRound, type DuelStats, type Fighter } from "../duel/rules";
+import { createFighter, type DuelStats, type Fighter, resolveRound } from "../duel/rules";
 
 /** Smallest and largest round length `DUEL_ROUND_MS` may set. */
 const MIN_ROUND_MS = 50;
@@ -37,7 +37,7 @@ export type Duelist = { id: string; username: string; stats: DuelStats };
 export function createDuelFighters(
   first: Duelist,
   second: Duelist,
-  config: DuelConfig = DUEL_CONFIG
+  config: DuelConfig = DUEL_CONFIG,
 ): [DuelFighter, DuelFighter] {
   const wire = (d: Duelist): DuelFighter => {
     const f = createFighter(d.id, d.stats, config);
@@ -50,7 +50,7 @@ export function createDuelFighters(
       weaponBonus: f.stats.weaponBonus,
       armorBonus: f.stats.armorBonus,
       maxHpHalf: f.maxHpHalf,
-      drHalf: f.drHalf
+      drHalf: f.drHalf,
     };
   };
   return [wire(first), wire(second)];
@@ -76,7 +76,7 @@ export function resolveDuelRound(
   roundNumber: number,
   actions: Readonly<Record<string, DuelAction>>,
   rng: RandomSource,
-  config: DuelConfig = DUEL_CONFIG
+  config: DuelConfig = DUEL_CONFIG,
 ): ResolvedRound {
   const toFighter = (f: DuelFighter, hp: number): Fighter => ({
     id: f.id,
@@ -85,16 +85,16 @@ export function resolveDuelRound(
       defense: f.defense,
       stamina: f.stamina,
       weaponBonus: f.weaponBonus,
-      armorBonus: f.armorBonus
+      armorBonus: f.armorBonus,
     },
     maxHpHalf: f.maxHpHalf,
     drHalf: f.drHalf,
-    hpHalf: hp
+    hpHalf: hp,
   });
   const state = {
     round: roundNumber - 1,
     fighters: [toFighter(fighters[0], hpHalf[0]), toFighter(fighters[1], hpHalf[1])] as [Fighter, Fighter],
-    winnerId: null
+    winnerId: null,
   };
   const { state: next, result } = resolveRound(state, rng, config, actions);
   const round: DuelRound = {
@@ -110,15 +110,15 @@ export function resolveDuelRound(
       attackTotal: x.attackTotal,
       defenseTotal: x.defenseTotal,
       damageHalf: x.damageHalf,
-      defenderHpHalf: x.defenderHpHalf
+      defenderHpHalf: x.defenderHpHalf,
     })),
-    fledIds: result.fledIds
+    fledIds: result.fledIds,
   };
   return {
     round,
     hpHalf: [next.fighters[0].hpHalf, next.fighters[1].hpHalf],
     defeatedId: result.defeatedId,
     fledIds: result.fledIds,
-    over: result.defeatedId !== null || result.fledIds.length > 0
+    over: result.defeatedId !== null || result.fledIds.length > 0,
   };
 }

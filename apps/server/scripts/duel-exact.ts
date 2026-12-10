@@ -17,16 +17,16 @@
  * Exits with code 1 if any metric is outside its target band.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
-import { attackTotal, damageReductionHalf, defenseTotal, maxHp, statArrays, type DuelStats } from "../src/duel/rules";
+import { attackTotal, type DuelStats, damageReductionHalf, defenseTotal, maxHp, statArrays } from "../src/duel/rules";
 import {
   Checker,
-  EXACT_TARGETS,
-  GEAR_TABLE_TARGETS,
   collectMetrics,
+  EXACT_TARGETS,
   finish,
-  reportMetrics,
+  GEAR_TABLE_TARGETS,
   type Gear,
-  type PairingResult
+  type PairingResult,
+  reportMetrics,
 } from "./duel-targets";
 
 /** Probability mass below which a chain is treated as finished. */
@@ -159,7 +159,7 @@ function reportGearTables(checker: Checker): void {
   }
   const near = (expected: number, tolerance: number) => ({
     min: Number((expected - tolerance).toFixed(2)),
-    max: Number((expected + tolerance).toFixed(2))
+    max: Number((expected + tolerance).toFixed(2)),
   });
 
   console.log(`\nUnder-geared fighter's win % by total gear gap (any two gear sets that far apart, all builds):`);
@@ -172,9 +172,21 @@ function reportGearTables(checker: Checker): void {
         : checker.check(mean(rates), near(expected, t.winRateTolerance), `gear gap ${gap} win rate`, 1);
     console.log(`  ${String(gap).padStart(3)}  ${value.padEnd(6)}  ${expected?.toFixed(1) ?? "—"}`);
   }
-  const weaponValue = checker.check(mean(weaponOnly), near(t.weaponOnlyGap3, t.winRateTolerance), "weapon-only gap 3 win rate", 1);
-  const armorValue = checker.check(mean(armorOnly), near(t.armorOnlyGap3, t.winRateTolerance), "armor-only gap 3 win rate", 1);
-  console.log(`  Gap 3, weapon only: ${weaponValue} (spec ${t.weaponOnlyGap3}); armor only: ${armorValue} (spec ${t.armorOnlyGap3})`);
+  const weaponValue = checker.check(
+    mean(weaponOnly),
+    near(t.weaponOnlyGap3, t.winRateTolerance),
+    "weapon-only gap 3 win rate",
+    1,
+  );
+  const armorValue = checker.check(
+    mean(armorOnly),
+    near(t.armorOnlyGap3, t.winRateTolerance),
+    "armor-only gap 3 win rate",
+    1,
+  );
+  console.log(
+    `  Gap 3, weapon only: ${weaponValue} (spec ${t.weaponOnlyGap3}); armor only: ${armorValue} (spec ${t.armorOnlyGap3})`,
+  );
 
   console.log(`\nMean rounds with equal gear, by weapon − armor (all gear with that difference, all builds):`);
   console.log(`  W−A  Rounds  Spec`);
@@ -197,7 +209,7 @@ function reportGearTables(checker: Checker): void {
 const verbose = process.argv.includes("--verbose");
 console.log(
   `Duel balance (exact): ${BUILDS.length} builds, ${BUILDS.length ** 2} pairings, full gear ` +
-    `(+${DUEL_CONFIG.WEAPON_MAX} weapon, +${DUEL_CONFIG.ARMOR_MAX} armor)\n`
+    `(+${DUEL_CONFIG.WEAPON_MAX} weapon, +${DUEL_CONFIG.ARMOR_MAX} armor)\n`,
 );
 const started = performance.now();
 const checker = new Checker();

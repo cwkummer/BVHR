@@ -19,7 +19,12 @@ describe("spawnFor", () => {
   });
 
   test("a saved position outside the map or not a number falls back to the spawn point", () => {
-    for (const bad of [{ x: -1, y: 5 }, { x: 5, y: MAP_HEIGHT + 1 }, { x: MAP_WIDTH + 1, y: 5 }, { x: NaN, y: 5 }]) {
+    for (const bad of [
+      { x: -1, y: 5 },
+      { x: 5, y: MAP_HEIGHT + 1 },
+      { x: MAP_WIDTH + 1, y: 5 },
+      { x: NaN, y: 5 },
+    ]) {
       expect(spawnFor(bad)).toMatchObject({ x: SPAWN_X, y: SPAWN_Y });
     }
   });

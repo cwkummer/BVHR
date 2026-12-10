@@ -7,9 +7,9 @@
  * reach the room in time, and the buttons lock then.
  */
 import { useEffect, useRef, useState } from "react";
-import type { BattleState, DuelAction, DuelAttack } from "shared/protocol";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { effectiveRoundEnd, hpAfterRounds, roundTimeLeft } from "shared/duel-playback";
+import type { BattleState, DuelAction, DuelAttack } from "shared/protocol";
 
 type Props = {
   myId: string;
@@ -61,7 +61,9 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
       disabled={locked}
       aria-pressed={choice === action}
       className={`flex-1 py-2 rounded font-bold text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 border ${
-        choice === action ? `${tone} text-slate-950 border-transparent` : "bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700"
+        choice === action
+          ? `${tone} text-slate-950 border-transparent`
+          : "bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700"
       }`}
     >
       {label}
@@ -70,9 +72,16 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
 
   return (
     <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="battle-title" className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-md text-white shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="battle-title"
+        className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-md text-white shadow-2xl"
+      >
         <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 id="battle-title" className="text-xl font-bold text-amber-400">Duel in {battle.zoneId.toUpperCase()}</h2>
+          <h2 id="battle-title" className="text-xl font-bold text-amber-400">
+            Duel in {battle.zoneId.toUpperCase()}
+          </h2>
           <span className="px-2.5 py-1 rounded text-xs font-mono font-bold border bg-slate-800 text-amber-300 border-amber-400/40">
             Round {round}
           </span>
@@ -97,12 +106,26 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
             const pct = Math.round((hpHalf / f.maxHpHalf) * 100);
             return (
               <div key={f.id} className="bg-slate-800 p-3 rounded-lg">
-                <div className="font-semibold">{f.username}{f.id === myId ? " (you)" : ""}</div>
-                <div className="text-xs text-slate-400 mt-0.5 font-mono">ATK {f.attack} · DEF {f.defense} · STA {f.stamina}</div>
-                <div className="mt-2 h-2 rounded bg-slate-950 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${f.username} health`}>
+                <div className="font-semibold">
+                  {f.username}
+                  {f.id === myId ? " (you)" : ""}
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5 font-mono">
+                  ATK {f.attack} · DEF {f.defense} · STA {f.stamina}
+                </div>
+                <div
+                  className="mt-2 h-2 rounded bg-slate-950 overflow-hidden"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pct}
+                  aria-label={`${f.username} health`}
+                >
                   <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${pct}%` }} />
                 </div>
-                <div className="text-xs text-emerald-400 font-mono mt-1">HP {half(hpHalf)} / {half(f.maxHpHalf)}</div>
+                <div className="text-xs text-emerald-400 font-mono mt-1">
+                  HP {half(hpHalf)} / {half(f.maxHpHalf)}
+                </div>
               </div>
             );
           })}
@@ -116,25 +139,37 @@ export function BattleModal({ myId, battle, clockOffsetMs, latencyMs, onAction }
           {locked
             ? `Locked in: you will ${choice === "FLEE" ? "flee" : "attack"} this round.`
             : battle.myAction === null
-            ? `No choice yet: you will attack in ${secondsLeft}s.`
-            : battle.myAction === "ATTACK"
-              ? "You will attack this round."
-              : "You will flee at the end of this round (the enemy may still hit you)."}
+              ? `No choice yet: you will attack in ${secondsLeft}s.`
+              : battle.myAction === "ATTACK"
+                ? "You will attack this round."
+                : "You will flee at the end of this round (the enemy may still hit you)."}
         </p>
 
-        <div role="log" aria-live="polite" className="mt-3 bg-slate-950 rounded p-3 h-32 overflow-y-auto text-xs space-y-1 font-mono text-slate-300">
+        <div
+          role="log"
+          aria-live="polite"
+          className="mt-3 bg-slate-950 rounded p-3 h-32 overflow-y-auto text-xs space-y-1 font-mono text-slate-300"
+        >
           {rounds.length === 0 && <div className="text-slate-500">Choose Attack or Flee...</div>}
           {rounds.map((r) => (
             <div key={r.round}>
               {r.attacks.map((a, i) => (
-                <div key={i}>&gt; R{r.round}: {describe(a)}</div>
+                <div key={i}>
+                  &gt; R{r.round}: {describe(a)}
+                </div>
               ))}
               {r.fledIds.map((id) => (
-                <div key={id}>&gt; R{r.round}: {nameOf(id)} flees</div>
+                <div key={id}>
+                  &gt; R{r.round}: {nameOf(id)} flees
+                </div>
               ))}
-              {Object.entries(r.actions).filter(([id, a]) => a === "FLEE" && !r.fledIds.includes(id)).map(([id]) => (
-                <div key={`d${id}`}>&gt; R{r.round}: {nameOf(id)} tried to flee but was defeated</div>
-              ))}
+              {Object.entries(r.actions)
+                .filter(([id, a]) => a === "FLEE" && !r.fledIds.includes(id))
+                .map(([id]) => (
+                  <div key={`d${id}`}>
+                    &gt; R{r.round}: {nameOf(id)} tried to flee but was defeated
+                  </div>
+                ))}
             </div>
           ))}
           <div ref={logEndRef} />

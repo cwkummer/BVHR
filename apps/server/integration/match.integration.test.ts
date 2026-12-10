@@ -29,11 +29,13 @@ afterAll(async () => {
 });
 
 const matchRow = (id: string) =>
-  server.db.query("SELECT status, results_json AS resultsJson FROM matches WHERE id = ?").get(id) as
-    | { status: string; resultsJson: string | null }
-    | null;
+  server.db.query("SELECT status, results_json AS resultsJson FROM matches WHERE id = ?").get(id) as {
+    status: string;
+    resultsJson: string | null;
+  } | null;
 const assignedMatch = (userId: string) =>
-  (server.db.query("SELECT match_id AS matchId FROM users WHERE id = ?").get(userId) as { matchId: string | null }).matchId;
+  (server.db.query("SELECT match_id AS matchId FROM users WHERE id = ?").get(userId) as { matchId: string | null })
+    .matchId;
 
 describe("a three player match", () => {
   test("eliminated players are out for good, the last one standing wins, and the room wipes itself", async () => {
@@ -69,7 +71,9 @@ describe("a three player match", () => {
     expect(assignedMatch(loser1.userId)).toBeNull();
     // Back in the lobby flow: stats are chosen again for the next game, then the lobby is joined.
     expect((await post(server, "/api/join", loser1.userId)).json.status).toBe("choose_stats");
-    expect((await post(server, "/api/join", loser1.userId, { attack: 4, defense: 4, stamina: 4 })).json.status).toBe("lobby");
+    expect((await post(server, "/api/join", loser1.userId, { attack: 4, defense: 4, stamina: 4 })).json.status).toBe(
+      "lobby",
+    );
 
     // Second duel: the survivor and the newcomer. The winner takes the match.
     await sleep(3_200); // post-battle immunity
@@ -86,7 +90,7 @@ describe("a three player match", () => {
     expect(results.placements.map((p) => [p.playerId, p.place])).toEqual([
       [winnerId, 1],
       [secondPlace, 2],
-      [loser1.userId, 3]
+      [loser1.userId, 3],
     ]);
     await waitUntil(() => !winner1.isOpen && !c.isOpen, 3_000, "sockets to be closed at the end");
 
@@ -128,7 +132,11 @@ describe("disconnecting during a duel", () => {
     // When the duel is over one fighter is out. The dropped player is removed from the world only now: either
     // because they lost, or because nobody keeps a disconnected player in the world once their duel is done.
     const end = await a.waitFor("BATTLE_ENDED", undefined, 30_000);
-    await waitUntil(() => c.all("PLAYER_LEFT").some((m) => m.playerId === "bob2"), 8_000, "the dropped player to leave the world");
+    await waitUntil(
+      () => c.all("PLAYER_LEFT").some((m) => m.playerId === "bob2"),
+      8_000,
+      "the dropped player to leave the world",
+    );
     const droppedLost = end.loserId === "bob2";
 
     const res = await post(server, "/api/join", "bob2");

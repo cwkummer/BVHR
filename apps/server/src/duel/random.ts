@@ -19,7 +19,7 @@ export const cryptoRandom: RandomSource = {
       crypto.getRandomValues(buf);
       if (buf[0] < limit) return buf[0] % n;
     }
-  }
+  },
 };
 
 /**
@@ -36,6 +36,6 @@ export function seededRandom(seed: number): RandomSource {
       t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       const unit = ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
       return Math.floor(unit * n);
-    }
+    },
   };
 }

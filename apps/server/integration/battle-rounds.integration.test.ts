@@ -4,8 +4,9 @@
  * Part of the duel suites; see `support/battle-suite.ts` for the shared setup. A round is `ROUND` ms here.
  */
 import { describe, expect, test } from "bun:test";
+import { expectConsistentRounds, ROUND, useBattleServer } from "./support/battle-suite";
 import { sleep } from "./support/client";
-import { ROUND, expectConsistentRounds, useBattleServer } from "./support/battle-suite";
+
 const battle = useBattleServer();
 const { joinTogether, meetInTavern } = battle;
 
@@ -20,7 +21,14 @@ describe("encounters", () => {
     const forA = await a.waitFor("BATTLE_STARTED");
     const forB = await b.waitFor("BATTLE_STARTED");
     expect(forA.battle.id).toBe(forB.battle.id);
-    expect(forA.battle).toMatchObject({ zoneId: "tavern", status: "ACTIVE", round: 1, roundMs: ROUND, rounds: [], myAction: null });
+    expect(forA.battle).toMatchObject({
+      zoneId: "tavern",
+      status: "ACTIVE",
+      round: 1,
+      roundMs: ROUND,
+      rounds: [],
+      myAction: null,
+    });
     expect(forA.battle.player1Id).toBe("bob1"); // the player who walked in is listed first
     expect(forA.battle.fighters.map((f) => f.id)).toEqual(["bob1", "alice1"]);
     // Bob chose 5/4/3 (HP 19, DR 0.5); Alice chose 3/4/5 (HP 25, DR 1.5). Neither has gear.

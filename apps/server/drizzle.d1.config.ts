@@ -8,5 +8,5 @@ export default defineConfig({
   schema: "./src/db/d1-schema.ts",
   out: "./drizzle-d1/migrations",
   dialect: "sqlite",
-  driver: "d1-http"
+  driver: "d1-http",
 });

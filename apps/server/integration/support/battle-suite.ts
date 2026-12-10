@@ -14,7 +14,13 @@ export const ROUND = 800;
 /** Every user any duel test needs; each test uses its own, because a player stays in their match until it is over. */
 const IDS = [
   ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].flatMap((n) => [`alice${n}`, `bob${n}`, `cara${n}`]),
-  "rema", "remb", "remc", "fleea", "fleeb", "gracea", "graceb"
+  "rema",
+  "remb",
+  "remc",
+  "fleea",
+  "fleeb",
+  "gracea",
+  "graceb",
 ];
 
 type Stats = Parameters<typeof GameClient.joinMatch>[2];
@@ -25,9 +31,12 @@ export function useBattleServer() {
   const track = <T extends GameClient>(c: T): T => (clients.push(c), c);
 
   beforeAll(async () => {
-    server = await startServer(IDS.map((id) => ({ id, username: id[0].toUpperCase() + id.slice(1) })), {
-      vars: { DUEL_ROUND_MS: String(ROUND) }
-    });
+    server = await startServer(
+      IDS.map((id) => ({ id, username: id[0].toUpperCase() + id.slice(1) })),
+      {
+        vars: { DUEL_ROUND_MS: String(ROUND) },
+      },
+    );
   }, 120_000);
 
   afterEach(async () => {
@@ -55,7 +64,13 @@ export function useBattleServer() {
     return { a, b };
   }
 
-  return { get server() { return server; }, joinTogether, meetInTavern };
+  return {
+    get server() {
+      return server;
+    },
+    joinTogether,
+    meetInTavern,
+  };
 }
 
 /** Checks that a duel's rounds add up: damage, remaining HP, the +1 armor bonus and that nothing follows the end. */

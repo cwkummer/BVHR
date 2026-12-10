@@ -3,7 +3,7 @@
  * outside the map, wherever they start and whichever way they push.
  */
 import { describe, expect, test } from "bun:test";
-import { MAP_HEIGHT, MAP_WIDTH, PLAYER_RADIUS, WALLS, stepMovement } from "shared/map-zones";
+import { MAP_HEIGHT, MAP_WIDTH, PLAYER_RADIUS, stepMovement, WALLS } from "shared/map-zones";
 
 /** True when a circle of the player's radius at (x, y) overlaps the wall. */
 const overlaps = (x: number, y: number, w: (typeof WALLS)[number]) => {
@@ -18,7 +18,7 @@ describe("a player whose centre is inside a wall is pushed out through the neare
     ["left", w.x + 5, w.y + w.h / 2, w.x - PLAYER_RADIUS, w.y + w.h / 2],
     ["right", w.x + w.w - 5, w.y + w.h / 2, w.x + w.w + PLAYER_RADIUS, w.y + w.h / 2],
     ["top", w.x + w.w / 2, w.y + 5, w.x + w.w / 2, w.y - PLAYER_RADIUS],
-    ["bottom", w.x + w.w / 2, w.y + w.h - 5, w.x + w.w / 2, w.y + w.h + PLAYER_RADIUS]
+    ["bottom", w.x + w.w / 2, w.y + w.h - 5, w.x + w.w / 2, w.y + w.h + PLAYER_RADIUS],
   ];
   for (const [face, x, y, ex, ey] of cases) {
     test(face, () => {
@@ -46,7 +46,7 @@ describe("stepMovement", () => {
 
   test("random walks never end inside a wall or outside the map", () => {
     let seed = 12345;
-    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
     for (let n = 0; n < 3000; n++) {
       let x = rnd() * MAP_WIDTH;
       let y = rnd() * MAP_HEIGHT;

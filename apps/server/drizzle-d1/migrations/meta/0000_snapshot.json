@@ -115,16 +115,12 @@
       "indexes": {
         "users_google_sub_unique": {
           "name": "users_google_sub_unique",
-          "columns": [
-            "google_sub"
-          ],
+          "columns": ["google_sub"],
           "isUnique": true
         },
         "users_username_lower_unique": {
           "name": "users_username_lower_unique",
-          "columns": [
-            "lower(\"username\")"
-          ],
+          "columns": ["lower(\"username\")"],
           "isUnique": true
         }
       },

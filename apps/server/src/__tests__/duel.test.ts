@@ -3,24 +3,26 @@
  * half-point damage, the worked example from the spec, round order, the armor-threshold attack bonus and
  * gear clamping. Randomness is scripted or seeded, so every test is deterministic.
  */
-import { effectiveRoundEnd, hpAfterRounds, roundTimeLeft, smoothRtt } from "shared/duel-playback";
-import type { DuelFighter, DuelRound } from "shared/protocol";
+
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { effectiveRoundEnd, hpAfterRounds, roundTimeLeft, smoothRtt } from "shared/duel-playback";
+import type { DuelFighter, DuelRound } from "shared/protocol";
 import { DUEL_CONFIG } from "../duel/config";
-import { cryptoRandom, seededRandom, type RandomSource } from "../duel/random";
+import { cryptoRandom, type RandomSource, seededRandom } from "../duel/random";
 import {
   applyAttack,
   attackBonus,
   attackTotal,
   clampGearBonus,
   createFighter,
-  type Fighter,
+  type DuelStats,
   damageHalf,
   damageReduction,
   damageReductionHalf,
   defenseTotal,
+  type Fighter,
   hpForDisplay,
   isValidStatArray,
   maxHp,
@@ -28,7 +30,6 @@ import {
   runDuel,
   startDuel,
   statArrays,
-  type DuelStats
 } from "../duel/rules";
 
 /** A random source that returns the given values in order and fails the test if it runs out or a value is out of range. */
@@ -41,7 +42,7 @@ function scripted(values: number[]): RandomSource & { remaining(): number } {
       if (v < 0 || v >= n) throw new Error(`scripted value ${v} is out of range for nextInt(${n})`);
       return v;
     },
-    remaining: () => values.length - i
+    remaining: () => values.length - i,
   };
 }
 
@@ -67,7 +68,7 @@ const stats = (attack: number, defense: number, stamina: number, extra: Partial<
   stamina,
   weaponBonus: 0,
   armorBonus: 0,
-  ...extra
+  ...extra,
 });
 
 describe("duel config", () => {
@@ -77,7 +78,7 @@ describe("duel config", () => {
       DICE_SIDES: 6,
       STAT_ARRAYS: [
         [5, 4, 3],
-        [4, 4, 4]
+        [4, 4, 4],
       ],
       HP_BASE: 10,
       HP_PER_STAMINA: 3,
@@ -88,7 +89,7 @@ describe("duel config", () => {
       ATTACK_ROLL_BONUS: 1,
       ARMOR_BONUS_THRESHOLD: 3,
       ROUND_MS: 2750,
-      ACTION_GRACE_MS: 250
+      ACTION_GRACE_MS: 250,
     });
   });
 
@@ -107,7 +108,14 @@ describe("stat arrays", () => {
 
   test("only the two stat arrays are accepted", () => {
     for (const [attack, defense, stamina] of [
-      [5, 5, 3], [6, 4, 3], [4, 4, 5], [3, 3, 3], [5, 5, 5], [4, 4, 3], [6, 3, 3], [5, 4, 4]
+      [5, 5, 3],
+      [6, 4, 3],
+      [4, 4, 5],
+      [3, 3, 3],
+      [5, 5, 5],
+      [4, 4, 3],
+      [6, 3, 3],
+      [5, 4, 4],
     ]) {
       expect(isValidStatArray({ attack, defense, stamina })).toBe(false);
       expect(() => createFighter("a", stats(attack, defense, stamina))).toThrow(RangeError);
@@ -120,7 +128,7 @@ describe("hit points", () => {
   test.each([
     [3, 19],
     [4, 22],
-    [5, 25]
+    [5, 25],
   ])("stamina %i has %i HP", (stamina, hp) => {
     expect(maxHp(stamina)).toBe(hp);
   });
@@ -144,7 +152,7 @@ describe("damage reduction", () => {
   test.each([
     [3, 0.5, 1],
     [4, 1.0, 2],
-    [5, 1.5, 3]
+    [5, 1.5, 3],
   ])("stamina %i gives DR %d (%i half-points)", (stamina, dr, drHalf) => {
     expect(damageReduction(stamina)).toBe(dr);
     expect(damageReductionHalf(stamina)).toBe(drHalf);
@@ -369,7 +377,14 @@ describe("random sources", () => {
   });
 
   test("seededRandom is repeatable and roughly uniform", () => {
-    const draw = (seed: number) => Array.from({ length: 20 }, ((r) => () => r.nextInt(6))(seededRandom(seed)));
+    const draw = (seed: number) =>
+      Array.from(
+        { length: 20 },
+        (
+          (r) => () =>
+            r.nextInt(6)
+        )(seededRandom(seed)),
+      );
     expect(draw(5)).toEqual(draw(5));
     expect(draw(5)).not.toEqual(draw(6));
     const counts = Array(6).fill(0);
@@ -421,8 +436,28 @@ describe("flee and default actions (resolveRound)", () => {
 
 describe("duel playback helpers", () => {
   const fighters: DuelFighter[] = [
-    { id: "a", username: "A", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 18, drHalf: 2 },
-    { id: "b", username: "B", attack: 4, defense: 4, stamina: 4, weaponBonus: 0, armorBonus: 0, maxHpHalf: 24, drHalf: 2 }
+    {
+      id: "a",
+      username: "A",
+      attack: 5,
+      defense: 4,
+      stamina: 3,
+      weaponBonus: 0,
+      armorBonus: 0,
+      maxHpHalf: 18,
+      drHalf: 2,
+    },
+    {
+      id: "b",
+      username: "B",
+      attack: 4,
+      defense: 4,
+      stamina: 4,
+      weaponBonus: 0,
+      armorBonus: 0,
+      maxHpHalf: 24,
+      drHalf: 2,
+    },
   ];
   const rounds: DuelRound[] = [
     {
@@ -431,10 +466,30 @@ describe("duel playback helpers", () => {
       actions: { a: "ATTACK", b: "ATTACK" },
       fledIds: [],
       attacks: [
-        { attackerId: "a", defenderId: "b", attackRoll: 5, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 4, defenderHpHalf: 20 },
-        { attackerId: "b", defenderId: "a", attackRoll: 6, defenseRoll: 1, attackBonus: 0, attackTotal: 10, defenseTotal: 5, damageHalf: 6, defenderHpHalf: 12 }
-      ]
-    }
+        {
+          attackerId: "a",
+          defenderId: "b",
+          attackRoll: 5,
+          defenseRoll: 1,
+          attackBonus: 0,
+          attackTotal: 10,
+          defenseTotal: 5,
+          damageHalf: 4,
+          defenderHpHalf: 20,
+        },
+        {
+          attackerId: "b",
+          defenderId: "a",
+          attackRoll: 6,
+          defenseRoll: 1,
+          attackBonus: 0,
+          attackTotal: 10,
+          defenseTotal: 5,
+          damageHalf: 6,
+          defenderHpHalf: 12,
+        },
+      ],
+    },
   ];
 
   test("hpAfterRounds starts at full health and follows the attacks", () => {

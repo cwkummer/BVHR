@@ -5,9 +5,9 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LobbyStatus, MatchResults } from "shared/protocol";
-import { MatchEndScreen, ordinal } from "../components/MatchEndScreen";
-import { LobbyScreen } from "../components/LobbyScreen";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { LobbyScreen } from "../components/LobbyScreen";
+import { MatchEndScreen, ordinal } from "../components/MatchEndScreen";
 import { StatChoiceScreen } from "../components/StatChoiceScreen";
 
 const noop = () => {};
@@ -16,7 +16,21 @@ const noopAsync = async () => {};
 describe("ordinal", () => {
   test("handles suffixes, including the teens", () => {
     const got = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 112].map(ordinal);
-    expect(got).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th", "112th"]);
+    expect(got).toEqual([
+      "1st",
+      "2nd",
+      "3rd",
+      "4th",
+      "11th",
+      "12th",
+      "13th",
+      "21st",
+      "22nd",
+      "23rd",
+      "101st",
+      "111th",
+      "112th",
+    ]);
   });
 });
 
@@ -27,9 +41,9 @@ describe("MatchEndScreen", () => {
     endedBy: "last_standing",
     placements: [
       { playerId: "bob", username: "Bob", place: 1 },
-      { playerId: "me", username: "Me", place: 2 }
+      { playerId: "me", username: "Me", place: 2 },
     ],
-    ...over
+    ...over,
   });
   const render = (r: MatchResults | null, eliminated: { place: number; playersTotal: number } | null = null) =>
     renderToStaticMarkup(<MatchEndScreen myId="me" results={r} eliminated={eliminated} onBack={noopAsync} />);
@@ -55,16 +69,18 @@ describe("MatchEndScreen", () => {
         endedBy: "time_limit",
         placements: [
           { playerId: "me", username: "Me", place: 1 },
-          { playerId: "bob", username: "Bob", place: 1 }
-        ]
-      })
+          { playerId: "bob", username: "Bob", place: 1 },
+        ],
+      }),
     );
     expect(html).toContain("You survived!");
     expect(html).toContain("Time ran out. The survivors share first place.");
   });
 
   test("an eliminated player waiting for the match to end sees their place", () => {
-    expect(render(null, { place: 5, playersTotal: 12 })).toContain("You placed 5th of 12. The match goes on without you.");
+    expect(render(null, { place: 5, playersTotal: 12 })).toContain(
+      "You placed 5th of 12. The match goes on without you.",
+    );
     expect(render(null)).toContain("The match goes on without you.");
   });
 
@@ -80,11 +96,18 @@ describe("LobbyScreen", () => {
     maxPlayers: 20,
     startsAt: null,
     serverNow: 1_000_000,
-    ...over
+    ...over,
   });
   const render = (l: LobbyStatus, build: { attack: number; defense: number; stamina: number } | null = null) =>
     renderToStaticMarkup(
-      <LobbyScreen lobby={l} receivedAt={Date.now()} onSignOut={noop} build={build} onChangeBuild={noop} onLeave={noopAsync} />
+      <LobbyScreen
+        lobby={l}
+        receivedAt={Date.now()}
+        onSignOut={noop}
+        build={build}
+        onChangeBuild={noop}
+        onLeave={noopAsync}
+      />,
     );
 
   test("says how many more players are needed, with correct plurals", () => {
@@ -119,7 +142,9 @@ describe("ErrorPanel", () => {
     expect(bare).not.toContain("Try again");
     expect(bare).not.toContain("Technical details");
 
-    const full = renderToStaticMarkup(<ErrorPanel title="Oops" message="It broke" detail="stack here" onRetry={noop} />);
+    const full = renderToStaticMarkup(
+      <ErrorPanel title="Oops" message="It broke" detail="stack here" onRetry={noop} />,
+    );
     expect(full).toContain("Try again");
     expect(full).toContain("stack here");
   });
@@ -135,7 +160,14 @@ describe("StatChoiceScreen", () => {
 
   test("shows a cancel button only when changing a build", () => {
     const fresh = renderToStaticMarkup(<StatChoiceScreen onChoose={noopAsync} onSignOut={noop} />);
-    const change = renderToStaticMarkup(<StatChoiceScreen onChoose={noopAsync} onSignOut={noop} onCancel={noop} current={{ attack: 4, defense: 4, stamina: 4 }} />);
+    const change = renderToStaticMarkup(
+      <StatChoiceScreen
+        onChoose={noopAsync}
+        onSignOut={noop}
+        onCancel={noop}
+        current={{ attack: 4, defense: 4, stamina: 4 }}
+      />,
+    );
     expect(fresh).not.toMatch(/Cancel|Back to lobby/);
     expect(change).toMatch(/Cancel|Back|lobby/i);
   });

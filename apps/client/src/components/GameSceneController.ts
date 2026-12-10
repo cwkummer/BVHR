@@ -7,7 +7,7 @@
  *    smooth exponential interpolation for remote players, and camera centering on `myId`.
  */
 import { Application, Container, Graphics, Text } from "pixi.js";
-import { BUILDINGS, WALLS, MAP_WIDTH, MAP_HEIGHT, PLAYER_RADIUS, stepMovement } from "shared/map-zones";
+import { BUILDINGS, MAP_HEIGHT, MAP_WIDTH, PLAYER_RADIUS, stepMovement, WALLS } from "shared/map-zones";
 import type { EntityPos } from "../hooks/useGameRoom";
 
 export class GameSceneController {
@@ -25,7 +25,7 @@ export class GameSceneController {
     private myId: string,
     private positions: Map<string, EntityPos>,
     private getMovementLocked: () => boolean,
-    private sendWASD: (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => void
+    private sendWASD: (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => void,
   ) {}
 
   /**
@@ -38,7 +38,7 @@ export class GameSceneController {
       backgroundColor: 0x0f172a,
       antialias: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
-      autoDensity: true
+      autoDensity: true,
     });
     // Guard against races where `destroy()` is called while `this.app.init()` is still awaiting.
     if (this.destroyed) {
@@ -111,14 +111,18 @@ export class GameSceneController {
    * only when the net direction vector changes.
    */
   private syncKeys = (): void => {
-    const dx = (this.getMovementLocked()
-      ? 0
-      : (this.keys.has("KeyD") || this.keys.has("ArrowRight") ? 1 : 0) -
-        (this.keys.has("KeyA") || this.keys.has("ArrowLeft") ? 1 : 0)) as -1 | 0 | 1;
-    const dy = (this.getMovementLocked()
-      ? 0
-      : (this.keys.has("KeyS") || this.keys.has("ArrowDown") ? 1 : 0) -
-        (this.keys.has("KeyW") || this.keys.has("ArrowUp") ? 1 : 0)) as -1 | 0 | 1;
+    const dx = (
+      this.getMovementLocked()
+        ? 0
+        : (this.keys.has("KeyD") || this.keys.has("ArrowRight") ? 1 : 0) -
+          (this.keys.has("KeyA") || this.keys.has("ArrowLeft") ? 1 : 0)
+    ) as -1 | 0 | 1;
+    const dy = (
+      this.getMovementLocked()
+        ? 0
+        : (this.keys.has("KeyS") || this.keys.has("ArrowDown") ? 1 : 0) -
+          (this.keys.has("KeyW") || this.keys.has("ArrowUp") ? 1 : 0)
+    ) as -1 | 0 | 1;
 
     if (dx !== this.input.dx || dy !== this.input.dy) {
       this.input = { dx, dy };
@@ -197,9 +201,7 @@ export class GameSceneController {
       let container = this.sprites.get(entity.id);
       if (!container) {
         container = new Container();
-        const body = new Graphics()
-          .circle(0, 0, PLAYER_RADIUS)
-          .fill(entity.id === this.myId ? 0x38bdf8 : 0xf43f5e);
+        const body = new Graphics().circle(0, 0, PLAYER_RADIUS).fill(entity.id === this.myId ? 0x38bdf8 : 0xf43f5e);
         const nameTag = new Text({ text: entity.username, style: { fill: 0xffffff, fontSize: 11 } });
         nameTag.anchor.set(0.5, 1);
         nameTag.y = -PLAYER_RADIUS - 4;

@@ -12,20 +12,20 @@
  *    ping round trip), synced `roster` state, active `battle` state,
  *    and mutable `positionsRef` read directly by `GameSceneController` each animation frame.
  */
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { smoothRtt } from "shared/duel-playback";
 import {
+  type BattleOutcome,
+  type BattleState,
   CLOSE_ELIMINATED,
   CLOSE_MATCH_OVER,
   type ClientMessage,
-  type ServerMessage,
-  type PlayerSnapshot,
-  type BattleState,
-  type BattleOutcome,
   type DuelAction,
   type MatchInfo,
-  type MatchResults
+  type MatchResults,
+  type PlayerSnapshot,
+  type ServerMessage,
 } from "shared/protocol";
-import { smoothRtt } from "shared/duel-playback";
 
 /**
  * Mutable client-side entity position record updated on `SYNC_STATE`, `SNAPSHOT`, and `PLAYER_JOINED`
@@ -66,7 +66,7 @@ export function useGameRoom(
   roomId: string | null,
   initialWsTicket: string | null,
   fetchWsTicket: ((roomId: string) => Promise<string>) | null,
-  onShardUnavailable?: () => void
+  onShardUnavailable?: () => void,
 ) {
   const wsRef = useRef<WebSocket | null>(null);
   const positionsRef = useRef<Map<string, EntityPos>>(new Map());
@@ -222,7 +222,7 @@ export function useGameRoom(
                 y: p.y,
                 targetX: p.x,
                 targetY: p.y,
-                currentZoneId: p.currentZoneId
+                currentZoneId: p.currentZoneId,
               });
               nextRoster[p.id] = p;
             }
@@ -255,7 +255,7 @@ export function useGameRoom(
               y: p.y,
               targetX: p.x,
               targetY: p.y,
-              currentZoneId: p.currentZoneId
+              currentZoneId: p.currentZoneId,
             });
             setRoster((prev) => ({ ...prev, [p.id]: p }));
             break;
@@ -286,10 +286,15 @@ export function useGameRoom(
                     ...prev,
                     rounds: [...prev.rounds, msg.round],
                     ...(msg.next
-                      ? { round: msg.next.round, roundStartedAt: msg.next.startedAt, roundEndsAt: msg.next.endsAt, myAction: null }
-                      : {})
+                      ? {
+                          round: msg.next.round,
+                          roundStartedAt: msg.next.startedAt,
+                          roundEndsAt: msg.next.endsAt,
+                          myAction: null,
+                        }
+                      : {}),
                   }
-                : prev
+                : prev,
             );
             break;
 
@@ -314,7 +319,7 @@ export function useGameRoom(
               loserId: msg.loserId,
               fledIds: msg.fledIds,
               participantIds: msg.participantIds,
-              log: msg.log
+              log: msg.log,
             });
             break;
         }
@@ -413,7 +418,7 @@ export function useGameRoom(
       sendMessage({ type: "DUEL_ACTION", battleId: b.id, round: b.round, action });
       setBattle((prev) => (prev && prev.id === b.id && prev.round === b.round ? { ...prev, myAction: action } : prev));
     },
-    [sendMessage]
+    [sendMessage],
   );
 
   /**
@@ -421,7 +426,7 @@ export function useGameRoom(
    */
   const sendWASD = useCallback(
     (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => sendMessage({ type: "WASD", dx, dy }),
-    [sendMessage]
+    [sendMessage],
   );
 
   return {
@@ -441,6 +446,6 @@ export function useGameRoom(
     dismissBattleResult,
     sendDuelAction,
     sendWASD,
-    reconnectNow
+    reconnectNow,
   };
 }

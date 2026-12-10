@@ -1,7 +1,7 @@
 /**
  * Authoritative overworld movement for one simulation tick, free of any I/O so it can be unit tested.
  */
-import { stepMovement, findZoneId } from "shared/map-zones";
+import { findZoneId, stepMovement } from "shared/map-zones";
 import type { LivePlayer } from "./live-player";
 
 type Movable = Pick<
@@ -49,7 +49,7 @@ export function anyPlayerMoving(players: Iterable<Pick<LivePlayer, "battleId" | 
 export function advanceMovement(
   players: Iterable<Movable>,
   dt: number,
-  now: number
+  now: number,
 ): { anyoneMoving: boolean; moved: MovedPlayer[] } {
   let anyoneMoving = false;
   const moved: MovedPlayer[] = [];

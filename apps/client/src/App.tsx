@@ -8,23 +8,20 @@
  *  4. WebSocket room connection (useGameRoom), PixiJS overworld canvas (GameCanvas), the duel screen (BattleModal) and the
  *     lobby, elimination and results screens.
  */
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useGameRoom } from "./hooks/useGameRoom";
+
 // Loaded on demand so the sign-in screen does not download PixiJS until a player is in a room.
 const GameCanvas = lazy(() => import("./components/GameCanvas").then((m) => ({ default: m.GameCanvas })));
-import { BattleModal } from "./components/BattleModal";
-import { StatChoiceScreen } from "./components/StatChoiceScreen";
+
 import type { CoreStats } from "shared/duel-config";
-import { ErrorBoundary } from "./components/ErrorBoundary";
+import { createApiClient, type JoinSuccess, publicApiClient, readApiError } from "./api/client";
+import { BattleModal } from "./components/BattleModal";
 import { BattleResultModal } from "./components/BattleResultModal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LobbyScreen } from "./components/LobbyScreen";
 import { MatchEndScreen } from "./components/MatchEndScreen";
-import {
-  createApiClient,
-  publicApiClient,
-  readApiError,
-  type JoinSuccess
-} from "./api/client";
+import { StatChoiceScreen } from "./components/StatChoiceScreen";
 
 /** The answer of `/api/join`, with the time it arrived (the lobby countdown is measured from it). */
 type JoinState = JoinSuccess & { receivedAt: number };
@@ -79,12 +76,12 @@ declare global {
               isNotDisplayed: () => boolean;
               isSkippedMoment: () => boolean;
               isDismissedMoment: () => boolean;
-            }) => void
+            }) => void,
           ) => void;
           cancel: () => void;
           renderButton: (
             parent: HTMLElement,
-            options: { theme?: "outline" | "filled_blue" | "filled_black"; size?: "large" | "medium" | "small" }
+            options: { theme?: "outline" | "filled_blue" | "filled_black"; size?: "large" | "medium" | "small" },
           ) => void;
         };
       };
@@ -152,7 +149,7 @@ function requestSilentGoogleCredential(): Promise<string | null> {
       client_id: GOOGLE_CLIENT_ID,
       auto_select: true,
       cancel_on_tap_outside: false,
-      callback: (resp) => finish(resp.credential ?? null)
+      callback: (resp) => finish(resp.credential ?? null),
     });
     gsi.prompt((moment) => {
       if (moment.isNotDisplayed() || moment.isSkippedMoment()) finish(null);
@@ -268,7 +265,7 @@ export default function App() {
       handleAuthExpired();
       throw new AuthExpiredError();
     },
-    [refreshSession, handleAuthExpired]
+    [refreshSession, handleAuthExpired],
   );
 
   /**
@@ -278,14 +275,14 @@ export default function App() {
   const handleGoogleCredential = useCallback(async (idToken: string) => {
     setJoinError(null);
     const res = await publicApiClient.api.auth.google.$post({
-      json: { idToken }
+      json: { idToken },
     });
     if (!res.ok) {
       throw new Error(await readApiError(res, "Google sign-in failed"));
     }
     const data = await res.json();
     const nextAuth: AuthSession = {
-      token: data.token
+      token: data.token,
     };
     authRef.current = nextAuth;
     sessionStorage.setItem("rpg_auth", JSON.stringify(nextAuth));
@@ -314,11 +311,11 @@ export default function App() {
             handleGoogleCredential(resp.credential).catch((err: Error) => {
               setJoinError(err.message);
             });
-          }
+          },
         });
         window.google.accounts.id.renderButton(googleBtnRef.current, {
           theme: "filled_blue",
-          size: "large"
+          size: "large",
         });
       })
       .catch((err: Error) => {
@@ -349,15 +346,15 @@ export default function App() {
         fetch("/api/join", {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, ...(stats ? { "Content-Type": "application/json" } : {}) },
-          body: stats ? JSON.stringify(stats) : undefined
-        })
+          body: stats ? JSON.stringify(stats) : undefined,
+        }),
       );
       if (!res.ok) {
         throw new Error(await readApiError(res, "Failed to join"));
       }
       return { ...((await res.json()) as JoinSuccess), receivedAt: Date.now() };
     },
-    [authedRequest]
+    [authedRequest],
   );
 
   /**
@@ -376,7 +373,7 @@ export default function App() {
       }
       return data.wsTicket;
     },
-    [authedRequest]
+    [authedRequest],
   );
 
   /**
@@ -436,7 +433,7 @@ export default function App() {
           setJoinError(err.message);
         });
     },
-    [requestJoin]
+    [requestJoin],
   );
 
   // Automatically ask `/api/join` once authenticated, or when the user clicks Retry World Join. A player with no
@@ -466,7 +463,7 @@ export default function App() {
       setChangingBuild(false);
       setJoined(next);
     },
-    [requestJoin]
+    [requestJoin],
   );
 
   /**
@@ -534,12 +531,12 @@ export default function App() {
     dismissBattleResult,
     sendDuelAction,
     sendWASD,
-    reconnectNow
+    reconnectNow,
   } = useGameRoom(
     session?.roomId ?? null,
     session?.wsTicket ?? null,
     signedIn ? fetchWsTicket : null,
-    handleShardUnavailable
+    handleShardUnavailable,
   );
 
   // The player id the canvas is drawn for. `selfId` is cleared whenever the socket drops, but the canvas
@@ -653,13 +650,10 @@ export default function App() {
     <main className="relative w-full h-screen bg-slate-950 select-none">
       {/* Top-left HUD overlay showing socket connection status, active player label, shard ID, and session actions */}
       <div className="absolute top-4 left-4 z-10 bg-slate-900/80 text-white px-3 py-2 rounded-lg text-xs border border-slate-700">
-        <div>
-          Status:{" "}
-          {connected ? "🟢 Connected" : superseded ? "🟡 Active in another tab" : "🔴 Reconnecting..."}
-        </div>
+        <div>Status: {connected ? "🟢 Connected" : superseded ? "🟡 Active in another tab" : "🔴 Reconnecting..."}</div>
         {(() => {
           const liveSelf = connected && synced && selfId ? roster[selfId] : undefined;
-          const activeUsername = liveSelf?.username ?? (synced ? selfId ?? "Player" : "Syncing...");
+          const activeUsername = liveSelf?.username ?? (synced ? (selfId ?? "Player") : "Syncing...");
           return (
             <>
               <div>You: {activeUsername}</div>
@@ -667,7 +661,10 @@ export default function App() {
                 Match: {session.roomId}
                 {matchInfo && ` · ${matchInfo.playersAlive} of ${matchInfo.playersTotal} players left`}
               </div>
-              <div className="text-slate-400 mt-1">Walk into a yellow building with another player to duel. Lose a duel and you are out; flee to leave it alive.</div>
+              <div className="text-slate-400 mt-1">
+                Walk into a yellow building with another player to duel. Lose a duel and you are out; flee to leave it
+                alive.
+              </div>
               <div className="mt-2 flex items-center gap-2">
                 {superseded && (
                   <button
@@ -719,12 +716,7 @@ export default function App() {
 
       {/* Outcome of the last duel (victory, defeat or fled, and the final log line), shown until dismissed */}
       {!battle && battleResult && canvasPlayerId && (
-        <BattleResultModal
-          myId={canvasPlayerId}
-          result={battleResult}
-          roster={roster}
-          onClose={dismissBattleResult}
-        />
+        <BattleResultModal myId={canvasPlayerId} result={battleResult} roster={roster} onClose={dismissBattleResult} />
       )}
     </main>
   );

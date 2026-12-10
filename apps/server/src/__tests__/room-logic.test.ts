@@ -3,15 +3,15 @@
  * rate limiting, per-battle queueing, alarm scheduling and live duel rounds.
  */
 import { describe, expect, test } from "bun:test";
-import { findZoneId, BUILDINGS } from "shared/map-zones";
-import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
-import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
-import { KeyedSerialQueue } from "../room/keyed-queue";
-import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
-import { toBattleState } from "../room/snapshots";
-import { createDuelFighters, duelConfigFromEnv, isActionOnTime, resolveDuelRound, roundResolveAt } from "../room/duels";
+import { BUILDINGS, findZoneId } from "shared/map-zones";
 import { DUEL_CONFIG } from "../duel/config";
 import { seededRandom } from "../duel/random";
+import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "../room/alarm-schedule";
+import { createDuelFighters, duelConfigFromEnv, isActionOnTime, resolveDuelRound, roundResolveAt } from "../room/duels";
+import { KeyedSerialQueue } from "../room/keyed-queue";
+import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "../room/movement";
+import { MAX_MSGS_PER_SEC, tryConsumeMessageToken } from "../room/rate-limit";
+import { toBattleState } from "../room/snapshots";
 
 describe("zones", () => {
   test("findZoneId matches building bounds inclusively and returns null outside", () => {
@@ -35,7 +35,7 @@ describe("movement", () => {
     currentZoneId: null as string | null,
     zoneArmed: false,
     zoneEnteredAt: 0,
-    ...over
+    ...over,
   });
 
   test("toDirection clamps and rejects garbage", () => {
@@ -100,8 +100,16 @@ describe("movement", () => {
 });
 
 describe("duels for the room", () => {
-  const first = { id: "a", username: "Alice", stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 } };
-  const second = { id: "b", username: "Bob", stats: { attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5 } };
+  const first = {
+    id: "a",
+    username: "Alice",
+    stats: { attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0 },
+  };
+  const second = {
+    id: "b",
+    username: "Bob",
+    stats: { attack: 3, defense: 4, stamina: 5, weaponBonus: 7, armorBonus: 5 },
+  };
   const fighters = createDuelFighters(first, second);
   const full: [number, number] = [fighters[0].maxHpHalf, fighters[1].maxHpHalf];
 
@@ -171,9 +179,18 @@ describe("duels for the room", () => {
 
   test("toBattleState sends the stored duel and only the viewer's own choice", () => {
     const row = {
-      id: "battle-1", zoneId: "tavern", player1Id: "a", player2Id: "b",
-      fightersJson: JSON.stringify(fighters), roundsJson: "[]", round: 1,
-      roundStartedAt: 1_000, roundEndsAt: 1_400, action1: "FLEE", action2: null, status: "ACTIVE" as const
+      id: "battle-1",
+      zoneId: "tavern",
+      player1Id: "a",
+      player2Id: "b",
+      fightersJson: JSON.stringify(fighters),
+      roundsJson: "[]",
+      round: 1,
+      roundStartedAt: 1_000,
+      roundEndsAt: 1_400,
+      action1: "FLEE",
+      action2: null,
+      status: "ACTIVE" as const,
     };
     const forA = toBattleState(row, "a");
     expect(forA).toMatchObject({ id: "battle-1", zoneId: "tavern", roundMs: 400, round: 1, myAction: "FLEE" });
@@ -209,8 +226,13 @@ describe("per-key serial queue", () => {
   test("tasks for one key run strictly in order, even when later ones are faster", async () => {
     const q = new KeyedSerialQueue();
     const order: string[] = [];
-    const slow = q.run("k", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("slow"); });
-    const fast = q.run("k", async () => { order.push("fast"); });
+    const slow = q.run("k", async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      order.push("slow");
+    });
+    const fast = q.run("k", async () => {
+      order.push("fast");
+    });
     await Promise.all([slow, fast]);
     expect(order).toEqual(["slow", "fast"]);
   });
@@ -218,15 +240,22 @@ describe("per-key serial queue", () => {
   test("different keys do not block each other", async () => {
     const q = new KeyedSerialQueue();
     const order: string[] = [];
-    const a = q.run("a", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("a"); });
-    const b = q.run("b", async () => { order.push("b"); });
+    const a = q.run("a", async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      order.push("a");
+    });
+    const b = q.run("b", async () => {
+      order.push("b");
+    });
     await Promise.all([a, b]);
     expect(order).toEqual(["b", "a"]);
   });
 
   test("a failed task rejects its caller but does not block later tasks", async () => {
     const q = new KeyedSerialQueue();
-    const failing = q.run("k", async () => { throw new Error("boom"); });
+    const failing = q.run("k", async () => {
+      throw new Error("boom");
+    });
     const next = q.run("k", async () => {});
     await expect(failing).rejects.toThrow("boom");
     await expect(next).resolves.toBeUndefined();
@@ -248,7 +277,7 @@ describe("alarm scheduling", () => {
       { currentZoneId: "tavern", battleId: null, battleCooldownUntil: 1200 },
       { currentZoneId: null, battleId: null, battleCooldownUntil: 1100 },
       { currentZoneId: "bank", battleId: "x", battleCooldownUntil: 1050 },
-      { currentZoneId: "bank", battleId: null, battleCooldownUntil: 900 }
+      { currentZoneId: "bank", battleId: null, battleCooldownUntil: 900 },
     ];
     expect(earliestCooldownExpiry(players, now)).toBe(1200);
     expect(earliestCooldownExpiry([], now)).toBeUndefined();
@@ -257,8 +286,12 @@ describe("alarm scheduling", () => {
   test("AlarmScheduler skips redundant storage calls and clears only when set", async () => {
     const calls: string[] = [];
     const storage = {
-      setAlarm: async (t: number) => { calls.push(`set:${t}`); },
-      deleteAlarm: async () => { calls.push("delete"); }
+      setAlarm: async (t: number) => {
+        calls.push(`set:${t}`);
+      },
+      deleteAlarm: async () => {
+        calls.push("delete");
+      },
     } as unknown as DurableObjectStorage;
     const s = new AlarmScheduler(storage);
     await s.schedule(100);

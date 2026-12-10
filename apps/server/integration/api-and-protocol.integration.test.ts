@@ -38,7 +38,8 @@ describe("health and unknown routes", () => {
 });
 
 describe("sign-in input", () => {
-  const signIn = (body: string) => fetch(url("/api/auth/google"), { method: "POST", headers: { "content-type": "application/json" }, body });
+  const signIn = (body: string) =>
+    fetch(url("/api/auth/google"), { method: "POST", headers: { "content-type": "application/json" }, body });
 
   test("a body that is not JSON, or has no usable token, is a 400", async () => {
     expect((await signIn("{not json")).status).toBe(400);

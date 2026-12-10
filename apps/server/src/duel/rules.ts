@@ -8,12 +8,14 @@
  *
  * Balance-tested only for one-on-one duels. Characters have no level: nothing here reads one.
  */
-import { DUEL_CONFIG, type CoreStats, type DuelConfig } from "./config";
+
 import { isValidStatArray, statArrays } from "shared/duel-config";
+import { type CoreStats, DUEL_CONFIG, type DuelConfig } from "./config";
 
 export { isValidStatArray, statArrays };
-import type { RandomSource } from "./random";
+
 import type { DuelAction } from "shared/protocol";
+import type { RandomSource } from "./random";
 
 /** A character's combat stats. Attack, Defense and Stamina are a permutation of one of `STAT_ARRAYS`. */
 export type DuelStats = {
@@ -99,7 +101,7 @@ export function damageReductionHalf(stamina: number, config: DuelConfig = DUEL_C
   const twiceStamina = 2 * stamina;
   if (twiceStamina % config.DR_STAMINA_DIVISOR !== 0) {
     throw new RangeError(
-      `DR for stamina ${stamina} is not a multiple of 0.5 with DR_STAMINA_DIVISOR ${config.DR_STAMINA_DIVISOR}`
+      `DR for stamina ${stamina} is not a multiple of 0.5 with DR_STAMINA_DIVISOR ${config.DR_STAMINA_DIVISOR}`,
     );
   }
   return twiceStamina / config.DR_STAMINA_DIVISOR - 2 * config.DR_OFFSET;
@@ -124,7 +126,7 @@ export function createFighter(id: string, stats: DuelStats, config: DuelConfig =
   if (!isValidStatArray(stats, config)) {
     const options = config.STAT_ARRAYS.map((array) => array.join(", ")).join(" or ");
     throw new RangeError(
-      `Attack/Defense/Stamina ${stats.attack}/${stats.defense}/${stats.stamina} must use ${options}, once each`
+      `Attack/Defense/Stamina ${stats.attack}/${stats.defense}/${stats.stamina} must use ${options}, once each`,
     );
   }
   const clamped: DuelStats = {
@@ -132,7 +134,7 @@ export function createFighter(id: string, stats: DuelStats, config: DuelConfig =
     defense: stats.defense,
     stamina: stats.stamina,
     weaponBonus: clampGearBonus(stats.weaponBonus, config.WEAPON_MAX),
-    armorBonus: clampGearBonus(stats.armorBonus, config.ARMOR_MAX)
+    armorBonus: clampGearBonus(stats.armorBonus, config.ARMOR_MAX),
   };
   const maxHpHalf = 2 * maxHp(clamped.stamina, config);
   return { id, stats: clamped, maxHpHalf, drHalf: damageReductionHalf(clamped.stamina, config), hpHalf: maxHpHalf };
@@ -167,7 +169,7 @@ export function attackTotal(
   attacker: DuelStats,
   defender: Pick<DuelStats, "armorBonus">,
   roll: number,
-  config: DuelConfig = DUEL_CONFIG
+  config: DuelConfig = DUEL_CONFIG,
 ): number {
   return roll + attacker.attack + attacker.weaponBonus + attackBonus(defender, config);
 }
@@ -190,7 +192,7 @@ export function applyAttack(
   attacker: Fighter,
   defender: Fighter,
   rolls: { attackRoll: number; defenseRoll: number },
-  config: DuelConfig = DUEL_CONFIG
+  config: DuelConfig = DUEL_CONFIG,
 ): AttackResult {
   const atk = attackTotal(attacker.stats, defender.stats, rolls.attackRoll, config);
   const def = defenseTotal(defender.stats, rolls.defenseRoll);
@@ -205,7 +207,7 @@ export function applyAttack(
     attackTotal: atk,
     defenseTotal: def,
     damageHalf: dmg,
-    defenderHpHalf: defender.hpHalf
+    defenderHpHalf: defender.hpHalf,
   };
 }
 
@@ -216,7 +218,14 @@ export function applyAttack(
 /** A new duel between two fighters, both at full health. The fighters are copied, not shared. */
 export function startDuel(a: Fighter, b: Fighter): DuelState {
   if (a.id === b.id) throw new Error("A fighter cannot duel itself");
-  return { round: 0, fighters: [{ ...a, hpHalf: a.maxHpHalf }, { ...b, hpHalf: b.maxHpHalf }], winnerId: null };
+  return {
+    round: 0,
+    fighters: [
+      { ...a, hpHalf: a.maxHpHalf },
+      { ...b, hpHalf: b.maxHpHalf },
+    ],
+    winnerId: null,
+  };
 }
 
 /**
@@ -233,7 +242,7 @@ export function resolveRound(
   state: DuelState,
   rng: RandomSource,
   config: DuelConfig = DUEL_CONFIG,
-  actions: Readonly<Record<string, DuelAction>> = {}
+  actions: Readonly<Record<string, DuelAction>> = {},
 ): { state: DuelState; result: RoundResult } {
   if (state.winnerId) throw new Error("The duel is already over");
   const fighters: [Fighter, Fighter] = [{ ...state.fighters[0] }, { ...state.fighters[1] }];
@@ -244,18 +253,22 @@ export function resolveRound(
   const second = fighters[1 - firstIndex];
   const chosen: Record<string, DuelAction> = {
     [first.id]: actions[first.id] ?? "ATTACK",
-    [second.id]: actions[second.id] ?? "ATTACK"
+    [second.id]: actions[second.id] ?? "ATTACK",
   };
 
   const attacks: AttackResult[] = [];
   let defeatedId: string | null = null;
 
   if (chosen[first.id] === "ATTACK") {
-    attacks.push(applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
+    attacks.push(
+      applyAttack(first, second, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config),
+    );
     if (second.hpHalf <= 0) defeatedId = second.id; // the defeated defender does not strike back
   }
   if (defeatedId === null && chosen[second.id] === "ATTACK") {
-    attacks.push(applyAttack(second, first, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config));
+    attacks.push(
+      applyAttack(second, first, { attackRoll: rollDice(rng, config), defenseRoll: rollDice(rng, config) }, config),
+    );
     if (first.hpHalf <= 0) defeatedId = first.id;
   }
 
@@ -263,7 +276,7 @@ export function resolveRound(
   const winnerId = defeatedId === null ? null : defeatedId === first.id ? second.id : first.id;
   return {
     state: { round, fighters, winnerId },
-    result: { round, firstAttackerId: first.id, actions: chosen, attacks, defeatedId, fledIds }
+    result: { round, firstAttackerId: first.id, actions: chosen, attacks, defeatedId, fledIds },
   };
 }
 

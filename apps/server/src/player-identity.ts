@@ -40,7 +40,7 @@ export function parsePlayerIdHeader(rawHeader: string | null): string | null {
  */
 export function parseChosenStats(
   chosen: unknown,
-  gear: { weaponBonus: number; armorBonus: number }
+  gear: { weaponBonus: number; armorBonus: number },
 ): PlayerDuelStats | null {
   if (typeof chosen !== "object" || chosen === null) return null;
   const { attack, defense, stamina } = chosen as Record<string, unknown>;

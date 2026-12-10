@@ -8,7 +8,16 @@ import type { BattleState, DuelFighter, DuelRound } from "shared/protocol";
 import { BattleModal } from "../components/BattleModal";
 
 const fighter = (id: string, username: string, over: Partial<DuelFighter> = {}): DuelFighter => ({
-  id, username, attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0, ...over
+  id,
+  username,
+  attack: 5,
+  defense: 4,
+  stamina: 3,
+  weaponBonus: 0,
+  armorBonus: 0,
+  maxHpHalf: 20,
+  drHalf: 0,
+  ...over,
 });
 
 const battle = (over: Partial<BattleState> = {}, now = Date.now()): BattleState => ({
@@ -24,21 +33,49 @@ const battle = (over: Partial<BattleState> = {}, now = Date.now()): BattleState 
   roundMs: 2750,
   status: "ACTIVE",
   myAction: null,
-  ...over
+  ...over,
 });
 
 const render = (b: BattleState, opts: { offset?: number; latency?: number } = {}) =>
-  renderToStaticMarkup(<BattleModal myId="me" battle={b} clockOffsetMs={opts.offset ?? 0} latencyMs={opts.latency ?? 0} onAction={() => {}} />);
+  renderToStaticMarkup(
+    <BattleModal
+      myId="me"
+      battle={b}
+      clockOffsetMs={opts.offset ?? 0}
+      latencyMs={opts.latency ?? 0}
+      onAction={() => {}}
+    />,
+  );
 
 const attackRound: DuelRound = {
   round: 1,
   firstAttackerId: "me",
   actions: { me: "ATTACK", bob: "ATTACK" },
   attacks: [
-    { attackerId: "me", defenderId: "bob", attackRoll: 4, defenseRoll: 2, attackBonus: 0, attackTotal: 9, defenseTotal: 6, damageHalf: 3, defenderHpHalf: 17 },
-    { attackerId: "bob", defenderId: "me", attackRoll: 1, defenseRoll: 5, attackBonus: 0, attackTotal: 3, defenseTotal: 9, damageHalf: 0, defenderHpHalf: 20 }
+    {
+      attackerId: "me",
+      defenderId: "bob",
+      attackRoll: 4,
+      defenseRoll: 2,
+      attackBonus: 0,
+      attackTotal: 9,
+      defenseTotal: 6,
+      damageHalf: 3,
+      defenderHpHalf: 17,
+    },
+    {
+      attackerId: "bob",
+      defenderId: "me",
+      attackRoll: 1,
+      defenseRoll: 5,
+      attackBonus: 0,
+      attackTotal: 3,
+      defenseTotal: 9,
+      damageHalf: 0,
+      defenderHpHalf: 20,
+    },
   ],
-  fledIds: []
+  fledIds: [],
 };
 
 describe("BattleModal", () => {
@@ -59,7 +96,13 @@ describe("BattleModal", () => {
   });
 
   test("the log words hits, blocked attacks and flees", () => {
-    const fled: DuelRound = { round: 2, firstAttackerId: "bob", actions: { me: "FLEE", bob: "ATTACK" }, attacks: [], fledIds: ["me"] };
+    const fled: DuelRound = {
+      round: 2,
+      firstAttackerId: "bob",
+      actions: { me: "FLEE", bob: "ATTACK" },
+      attacks: [],
+      fledIds: ["me"],
+    };
     const html = render(battle({ rounds: [attackRound, fled], round: 3 }));
     expect(html).toContain("R1: Me attacks Bob: 9 vs 6, 1.5 damage");
     expect(html).toContain("R1: Bob attacks Me: 3 vs 9, blocked");
@@ -69,8 +112,23 @@ describe("BattleModal", () => {
 
   test("a fighter who tried to flee but was defeated is reported", () => {
     const r: DuelRound = {
-      round: 1, firstAttackerId: "bob", actions: { me: "FLEE", bob: "ATTACK" }, fledIds: [],
-      attacks: [{ attackerId: "bob", defenderId: "me", attackRoll: 6, defenseRoll: 1, attackBonus: 0, attackTotal: 12, defenseTotal: 5, damageHalf: 20, defenderHpHalf: 0 }]
+      round: 1,
+      firstAttackerId: "bob",
+      actions: { me: "FLEE", bob: "ATTACK" },
+      fledIds: [],
+      attacks: [
+        {
+          attackerId: "bob",
+          defenderId: "me",
+          attackRoll: 6,
+          defenseRoll: 1,
+          attackBonus: 0,
+          attackTotal: 12,
+          defenseTotal: 5,
+          damageHalf: 20,
+          defenderHpHalf: 0,
+        },
+      ],
     };
     const html = render(battle({ rounds: [r], round: 2 }));
     expect(html).toContain("Me tried to flee but was defeated");

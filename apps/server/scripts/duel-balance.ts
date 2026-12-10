@@ -12,9 +12,17 @@
  * second and should agree within that noise.
  * Exits with code 1 if any metric is outside its target band.
  */
-import { seededRandom, type RandomSource } from "../src/duel/random";
-import { createFighter, runDuel, statArrays, type DuelStats } from "../src/duel/rules";
-import { Checker, FULL_GEAR, SIMULATION_TARGETS, collectMetrics, finish, reportMetrics, type PairingResult } from "./duel-targets";
+import { type RandomSource, seededRandom } from "../src/duel/random";
+import { createFighter, type DuelStats, runDuel, statArrays } from "../src/duel/rules";
+import {
+  Checker,
+  collectMetrics,
+  FULL_GEAR,
+  finish,
+  type PairingResult,
+  reportMetrics,
+  SIMULATION_TARGETS,
+} from "./duel-targets";
 
 type Options = { duels: number; seed: number; verbose: boolean };
 
@@ -49,11 +57,16 @@ const opts = parseArgs(process.argv.slice(2));
 const builds = statArrays().length;
 console.log(
   `Duel balance (simulation): ${opts.duels.toLocaleString()} duels per pairing, ${builds} builds, ${builds ** 2} ` +
-    `pairings, full gear (+${FULL_GEAR.weaponBonus} weapon, +${FULL_GEAR.armorBonus} armor), seed ${opts.seed}\n`
+    `pairings, full gear (+${FULL_GEAR.weaponBonus} weapon, +${FULL_GEAR.armorBonus} armor), seed ${opts.seed}\n`,
 );
 const started = performance.now();
 const rng = seededRandom(opts.seed);
 const checker = new Checker();
-reportMetrics(collectMetrics((a, b) => simulatePairing(a, b, opts.duels, rng)), SIMULATION_TARGETS, checker, opts.verbose);
+reportMetrics(
+  collectMetrics((a, b) => simulatePairing(a, b, opts.duels, rng)),
+  SIMULATION_TARGETS,
+  checker,
+  opts.verbose,
+);
 console.log(`\nSimulated in ${((performance.now() - started) / 1000).toFixed(1)}s.`);
 finish(checker);

@@ -15,9 +15,12 @@ let nextUser = 0;
 const fresh = (n: number) => USERS.slice(nextUser, (nextUser += n));
 
 beforeAll(async () => {
-  server = await startServer(USERS.map((id) => ({ id, username: id.toUpperCase() })), {
-    vars: { MATCH_MAX_PLAYERS: "3", MATCH_MIN_PLAYERS: "2", MATCH_START_WAIT_SECONDS: "4" }
-  });
+  server = await startServer(
+    USERS.map((id) => ({ id, username: id.toUpperCase() })),
+    {
+      vars: { MATCH_MAX_PLAYERS: "3", MATCH_MIN_PLAYERS: "2", MATCH_START_WAIT_SECONDS: "4" },
+    },
+  );
 }, 120_000);
 
 afterAll(async () => {
@@ -110,7 +113,13 @@ describe("the lobby", () => {
     const [p, q] = fresh(2);
     // Not queued and no stats: nothing happens except being asked to choose.
     expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" });
-    for (const bad of [{}, { attack: 5, defense: 5, stamina: 3 }, { attack: 0, defense: 0, stamina: 0 }, { attack: "5", defense: 4, stamina: 3 }, { attack: 5.5, defense: 4, stamina: 2.5 }]) {
+    for (const bad of [
+      {},
+      { attack: 5, defense: 5, stamina: 3 },
+      { attack: 0, defense: 0, stamina: 0 },
+      { attack: "5", defense: 4, stamina: 3 },
+      { attack: 5.5, defense: 4, stamina: 2.5 },
+    ]) {
       const res = await post(server, "/api/join", p, bad);
       expect(res.status).toBe(400);
       expect(res.json.code).toBe("INVALID_STATS");

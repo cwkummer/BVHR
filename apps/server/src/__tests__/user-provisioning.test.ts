@@ -2,21 +2,22 @@
  * Username allocation on first sign-in: generated `Hero-xxxxxxxx` names, case-insensitive uniqueness
  * enforced by the real D1 migrations, and retry with a fresh suffix when a name is taken.
  */
-import { describe, expect, test } from "bun:test";
+
 import { Database } from "bun:sqlite";
-import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { users, type UserProfile } from "../db/d1-schema";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { type UserProfile, users } from "../db/d1-schema";
 import {
-  USERNAME_MAX_LENGTH,
   candidateUsername,
   d1UserStore,
   findOrCreateUser,
-  randomHexSuffix,
   type GoogleUser,
   type NewUser,
-  type UserStore
+  randomHexSuffix,
+  USERNAME_MAX_LENGTH,
+  type UserStore,
 } from "../user-provisioning";
 
 const D1_MIGRATIONS = join(import.meta.dir, "../../drizzle-d1/migrations");
@@ -24,7 +25,9 @@ const D1_MIGRATIONS = join(import.meta.dir, "../../drizzle-d1/migrations");
 /** A `users` table built from the real D1 migrations, so the unique index under test is the shipped one. */
 function openUsersDb(): Database {
   const db = new Database(":memory:");
-  const files = readdirSync(D1_MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+  const files = readdirSync(D1_MIGRATIONS)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
   for (const file of files) {
     for (const statement of readFileSync(join(D1_MIGRATIONS, file), "utf8").split("--> statement-breakpoint")) {
       if (statement.trim()) db.run(statement);
@@ -45,11 +48,9 @@ function sqliteStore(db: Database): UserStore {
     async insertIgnoringConflicts(u: NewUser) {
       db.query(
         `INSERT OR IGNORE INTO users (id, google_sub, email, username, weapon_bonus, armor_bonus)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).run(
-        u.id, u.googleSub, u.email, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0
-      );
-    }
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(u.id, u.googleSub, u.email, u.username, u.weaponBonus ?? 0, u.armorBonus ?? 0);
+    },
   };
 }
 
@@ -57,9 +58,14 @@ const named = (name: string, sub = `sub-${name}`): GoogleUser => ({
   googleSub: sub,
   email: `${sub}@example.com`,
   name,
-  isDefaultHero: false
+  isDefaultHero: false,
 });
-const noName = (sub: string): GoogleUser => ({ googleSub: sub, email: `${sub}@example.com`, name: "Hero", isDefaultHero: true });
+const noName = (sub: string): GoogleUser => ({
+  googleSub: sub,
+  email: `${sub}@example.com`,
+  name: "Hero",
+  isDefaultHero: true,
+});
 
 /** Returns each given suffix in turn, then fails the test if more are requested. */
 function sequence(...values: string[]): () => string {
@@ -82,7 +88,9 @@ describe("username candidates", () => {
 
   test("a Google name is used as is first, then gets a suffix", () => {
     expect(candidateUsername({ name: "Player One", isDefaultHero: false }, 0, () => "unused")).toBe("Player One");
-    expect(candidateUsername({ name: "Player One", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe("Player One-0a1b2c3d");
+    expect(candidateUsername({ name: "Player One", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe(
+      "Player One-0a1b2c3d",
+    );
   });
 
   test("a long Google name is shortened so the suffixed name still fits", () => {
@@ -91,8 +99,12 @@ describe("username candidates", () => {
     expect(name).toBe("ABCDEFGHIJK-0a1b2c3d");
     expect(name.length).toBeLessThanOrEqual(USERNAME_MAX_LENGTH);
     // No dangling space before the dash when the cut lands after a space.
-    expect(candidateUsername({ name: "Ann Marie Smith Jr", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe("Ann Marie S-0a1b2c3d");
-    expect(candidateUsername({ name: "John Smith Junior", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe("John Smith-0a1b2c3d");
+    expect(candidateUsername({ name: "Ann Marie Smith Jr", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe(
+      "Ann Marie S-0a1b2c3d",
+    );
+    expect(candidateUsername({ name: "John Smith Junior", isDefaultHero: false }, 1, () => "0a1b2c3d")).toBe(
+      "John Smith-0a1b2c3d",
+    );
   });
 });
 
@@ -141,7 +153,12 @@ describe("findOrCreateUser", () => {
     const store = sqliteStore(openUsersDb());
     await findOrCreateUser(store, noName("a"), () => "id-a", sequence("0a1b2c3d"));
     let ids = 0;
-    const user = await findOrCreateUser(store, noName("b"), () => `id-b${ids++}`, () => "0a1b2c3d");
+    const user = await findOrCreateUser(
+      store,
+      noName("b"),
+      () => `id-b${ids++}`,
+      () => "0a1b2c3d",
+    );
     expect(user).toBeNull();
     expect(ids).toBe(5);
   });
@@ -150,7 +167,7 @@ describe("findOrCreateUser", () => {
     const store = sqliteStore(openUsersDb());
     const [x, y] = await Promise.all([
       findOrCreateUser(store, noName("same"), () => "id-x", sequence("aaaaaaaa")),
-      findOrCreateUser(store, noName("same"), () => "id-y", sequence("bbbbbbbb"))
+      findOrCreateUser(store, noName("same"), () => "id-y", sequence("bbbbbbbb")),
     ]);
     expect(x).not.toBeNull();
     expect(y?.id).toBe(x?.id);
@@ -163,7 +180,11 @@ describe("d1UserStore", () => {
     const calls: string[] = [];
     const db = {
       select: () => ({ from: () => ({ where: async () => (calls.push("select"), rows) }) }),
-      insert: () => ({ values: (v: unknown) => ({ onConflictDoNothing: async () => void calls.push(`insert:${(v as { username: string }).username}`) }) })
+      insert: () => ({
+        values: (v: unknown) => ({
+          onConflictDoNothing: async () => void calls.push(`insert:${(v as { username: string }).username}`),
+        }),
+      }),
     };
     return { db: db as never, calls };
   }
@@ -176,7 +197,14 @@ describe("d1UserStore", () => {
 
   test("inserts a new user, ignoring conflicts", async () => {
     const { db, calls } = fakeDb([]);
-    await d1UserStore(db).insertIgnoringConflicts({ id: "u1", googleSub: "s", email: "e", username: "Hero-1", weaponBonus: 0, armorBonus: 0 });
+    await d1UserStore(db).insertIgnoringConflicts({
+      id: "u1",
+      googleSub: "s",
+      email: "e",
+      username: "Hero-1",
+      weaponBonus: 0,
+      armorBonus: 0,
+    });
     expect(calls).toEqual(["insert:Hero-1"]);
   });
 });
@@ -186,9 +214,14 @@ describe("findOrCreateUser defaults", () => {
     const inserted: NewUser[] = [];
     const store: UserStore = {
       findByGoogleSub: async () => (inserted[0] ? ({ ...inserted[0] } as never) : undefined),
-      insertIgnoringConflicts: async (u) => void inserted.push(u)
+      insertIgnoringConflicts: async (u) => void inserted.push(u),
     };
-    const user = await findOrCreateUser(store, { googleSub: "s1", email: "p@example.com", name: "Pat", isDefaultHero: false });
+    const user = await findOrCreateUser(store, {
+      googleSub: "s1",
+      email: "p@example.com",
+      name: "Pat",
+      isDefaultHero: false,
+    });
     expect(user).not.toBeNull();
     expect(inserted[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });

@@ -20,7 +20,7 @@ const signIn = () =>
   fetch(`${server.baseUrl}/api/auth/google`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ idToken: "not-a-real-token" })
+    body: JSON.stringify({ idToken: "not-a-real-token" }),
   });
 
 /**

@@ -11,7 +11,7 @@ import {
   resetGoogleKeyCache,
   verifyGoogleIdTokenWithJwks,
   verifySessionToken,
-  verifyWsTicket
+  verifyWsTicket,
 } from "../auth";
 
 const CLIENT_ID = "test-client.apps.googleusercontent.com";
@@ -32,7 +32,7 @@ beforeAll(async () => {
   const pair = (await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
-    ["sign", "verify"]
+    ["sign", "verify"],
   )) as CryptoKeyPair;
   privateKey = pair.privateKey;
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: KID, use: "sig", alg: "RS256" };
@@ -49,7 +49,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 /** Builds a Google-style ID token signed with the test key (or a custom signing step). */
 async function idToken(
   claims: Record<string, unknown> = {},
-  opts: { header?: Record<string, unknown>; tamper?: boolean } = {}
+  opts: { header?: Record<string, unknown>; tamper?: boolean } = {},
 ): Promise<string> {
   const header = { alg: "RS256", kid: KID, typ: "JWT", ...opts.header };
   const payload = {
@@ -60,7 +60,7 @@ async function idToken(
     email_verified: true,
     name: "Player One",
     exp: nowSec() + 3600,
-    ...claims
+    ...claims,
   };
   const signingInput = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
   const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, enc.encode(signingInput));
@@ -74,11 +74,18 @@ async function idToken(
 describe("Google ID token verification", () => {
   test("accepts a valid token and normalizes the result", async () => {
     const r = await verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID);
-    expect(r).toEqual({ googleSub: "google-sub-123", email: "player@example.com", name: "Player One", isDefaultHero: false });
+    expect(r).toEqual({
+      googleSub: "google-sub-123",
+      email: "player@example.com",
+      name: "Player One",
+      isDefaultHero: false,
+    });
   });
 
   test("accepts the bare `accounts.google.com` issuer", async () => {
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({ iss: "accounts.google.com" }), CLIENT_ID)).resolves.toBeDefined();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({ iss: "accounts.google.com" }), CLIENT_ID),
+    ).resolves.toBeDefined();
   });
 
   test("display name is capped at 20 characters, and falls back to the email prefix when there is no name", async () => {
@@ -98,7 +105,7 @@ describe("Google ID token verification", () => {
     ["unverified email", { email_verified: false }],
     ["email_verified as a string", { email_verified: "true" }],
     ["missing email", { email: undefined }],
-    ["missing sub", { sub: undefined }]
+    ["missing sub", { sub: undefined }],
   ];
   for (const [name, claims] of rejected) {
     test(`rejects: ${name}`, async () => {
@@ -107,14 +114,24 @@ describe("Google ID token verification", () => {
   }
 
   test("rejects a token whose payload was changed after signing", async () => {
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { tamper: true }), CLIENT_ID)).rejects.toThrow("signature");
+    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { tamper: true }), CLIENT_ID)).rejects.toThrow(
+      "signature",
+    );
   });
 
   test("rejects other algorithms and a missing or unknown key id", async () => {
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { header: { alg: "HS256" } }), CLIENT_ID)).rejects.toThrow();
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { header: { alg: "none" } }), CLIENT_ID)).rejects.toThrow();
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { header: { kid: undefined } }), CLIENT_ID)).rejects.toThrow();
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({}, { header: { kid: "unknown-key" } }), CLIENT_ID)).rejects.toThrow();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({}, { header: { alg: "HS256" } }), CLIENT_ID),
+    ).rejects.toThrow();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({}, { header: { alg: "none" } }), CLIENT_ID),
+    ).rejects.toThrow();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({}, { header: { kid: undefined } }), CLIENT_ID),
+    ).rejects.toThrow();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({}, { header: { kid: "unknown-key" } }), CLIENT_ID),
+    ).rejects.toThrow();
   });
 
   test("rejects malformed tokens without crashing", async () => {
@@ -169,7 +186,9 @@ describe("Google key outage", () => {
     Date.now = () => realNow() + 2 * 3600 * 1000;
     jwksResponse = () => new Response("down", { status: 503 });
     const before = jwksFetches;
-    await expect(verifyGoogleIdTokenWithJwks(await idToken({ exp: Math.floor(Date.now() / 1000) + 600 }), CLIENT_ID)).resolves.toBeDefined();
+    await expect(
+      verifyGoogleIdTokenWithJwks(await idToken({ exp: Math.floor(Date.now() / 1000) + 600 }), CLIENT_ID),
+    ).resolves.toBeDefined();
     expect(jwksFetches).toBe(before + 1);
     // The failed refresh is not retried on every request.
     await verifyGoogleIdTokenWithJwks(await idToken({ exp: Math.floor(Date.now() / 1000) + 600 }), CLIENT_ID);
@@ -181,11 +200,15 @@ describe("Google key outage", () => {
     const working = healthy();
     resetGoogleKeyCache();
     jwksResponse = () => new Response("down", { status: 500 });
-    await expect(verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)).rejects.toBeInstanceOf(GoogleKeysUnavailableError);
+    await expect(verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)).rejects.toBeInstanceOf(
+      GoogleKeysUnavailableError,
+    );
     jwksResponse = () => {
       throw new Error("network unreachable");
     };
-    await expect(verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)).rejects.toBeInstanceOf(GoogleKeysUnavailableError);
+    await expect(verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)).rejects.toBeInstanceOf(
+      GoogleKeysUnavailableError,
+    );
     jwksResponse = working;
     await expect(verifyGoogleIdTokenWithJwks(await idToken(), CLIENT_ID)).resolves.toBeDefined();
   });
@@ -228,7 +251,12 @@ describe("session tokens and WebSocket tickets", () => {
 
   test("a ticket is accepted for its 20 seconds and rejected after", async () => {
     const minted = Date.now();
-    const at = async (ageSec: number) => verifyWsTicket(await mintWsTicket(SECRET, "u1", "na-overworld-1", minted - ageSec * 1000), SECRET, "na-overworld-1");
+    const at = async (ageSec: number) =>
+      verifyWsTicket(
+        await mintWsTicket(SECRET, "u1", "na-overworld-1", minted - ageSec * 1000),
+        SECRET,
+        "na-overworld-1",
+      );
     expect(await at(0)).toBe("u1");
     expect(await at(15)).toBe("u1");
     expect(await at(25)).toBeNull();

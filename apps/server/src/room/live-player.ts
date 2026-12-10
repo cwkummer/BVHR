@@ -29,6 +29,6 @@ export function createLivePlayer(row: PlayerRow, now: number): LivePlayer {
     msgTokens: MAX_MSGS_PER_SEC,
     lastTokenRefill: now,
     zoneArmed: false,
-    zoneEnteredAt: 0
+    zoneEnteredAt: 0,
   };
 }

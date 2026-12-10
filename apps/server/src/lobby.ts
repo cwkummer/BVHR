@@ -12,11 +12,11 @@
  * is saved first as `pending` and the steps are repeated until they all succeed; each step is idempotent.
  */
 import { DurableObject } from "cloudflare:workers";
-import { newMatchId, type Continent } from "shared/shard-config";
 import type { LobbyStatus } from "shared/protocol";
+import { type Continent, newMatchId } from "shared/shard-config";
 import type { Env } from "./index";
-import type { PlayerDuelStats } from "./player-identity";
 import { matchConfigFromEnv } from "./match-config";
+import type { PlayerDuelStats } from "./player-identity";
 import { locationHintFor } from "./regions";
 
 /** A queued player who has not polled for this long has left. Clients poll every second. */
@@ -44,7 +44,7 @@ export class Lobby extends DurableObject<Env> {
         region,
         queue: [],
         startsAt: null,
-        pending: null
+        pending: null,
       };
     }
     return this.loaded;
@@ -62,7 +62,7 @@ export class Lobby extends DurableObject<Env> {
   join(
     region: Continent,
     player: { userId: string; username: string },
-    stats: PlayerDuelStats | null
+    stats: PlayerDuelStats | null,
   ): Promise<LobbyStatus | null> {
     return this.exclusive(async () => {
       const state = await this.load(region);
@@ -109,7 +109,7 @@ export class Lobby extends DurableObject<Env> {
       minPlayers: config.minPlayers,
       maxPlayers: config.maxPlayers,
       startsAt: state.startsAt,
-      serverNow: Date.now()
+      serverNow: Date.now(),
     };
   }
 
@@ -137,7 +137,7 @@ export class Lobby extends DurableObject<Env> {
       state.startsAt = null;
       state.pending = {
         matchId: newMatchId(state.region),
-        players: chosen.map((e) => ({ id: e.userId, username: e.username, ...e.stats }))
+        players: chosen.map((e) => ({ id: e.userId, username: e.username, ...e.stats })),
       };
       await this.save(state);
       if (!(await this.commit(state))) retry = true;
@@ -162,24 +162,24 @@ export class Lobby extends DurableObject<Env> {
     const config = matchConfigFromEnv(this.env);
     try {
       const room = this.env.GAME_ROOM.get(this.env.GAME_ROOM.idFromName(pending.matchId), {
-        locationHint: locationHintFor(state.region)
+        locationHint: locationHintFor(state.region),
       });
       await room.initMatch({
         matchId: pending.matchId,
         region: state.region,
         players: pending.players,
-        maxMinutes: config.maxMinutes
+        maxMinutes: config.maxMinutes,
       });
       await this.env.DB.batch([
         this.env.DB.prepare(
-          "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)"
+          "INSERT OR IGNORE INTO matches (id, region, status, created_at) VALUES (?, ?, 'ACTIVE', ?)",
         ).bind(pending.matchId, state.region, Date.now()),
         ...pending.players.map((p) =>
           this.env.DB.prepare("UPDATE users SET match_id = ? WHERE id = ? AND match_id IS NULL").bind(
             pending.matchId,
-            p.id
-          )
-        )
+            p.id,
+          ),
+        ),
       ]);
       state.pending = null;
       await this.save(state);

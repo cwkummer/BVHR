@@ -29,7 +29,7 @@ export function dueForfeits(
   entries: Iterable<ForfeitEntry>,
   inDuel: (playerId: string) => boolean,
   now: number,
-  times: ForfeitTimes
+  times: ForfeitTimes,
 ): string[] {
   const due: { id: string; at: number }[] = [];
   for (const entry of entries) {
@@ -43,7 +43,7 @@ export function dueForfeits(
 export function nextForfeitDeadline(
   entries: Iterable<ForfeitEntry>,
   inDuel: (playerId: string) => boolean,
-  times: ForfeitTimes
+  times: ForfeitTimes,
 ): number | undefined {
   let next: number | undefined;
   for (const entry of entries) {

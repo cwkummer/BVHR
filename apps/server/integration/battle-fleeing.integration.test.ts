@@ -3,8 +3,9 @@
  * Part of the duel suites; see `support/battle-suite.ts` for the shared setup. A round is `ROUND` ms here.
  */
 import { describe, expect, test } from "bun:test";
+import { expectConsistentRounds, ROUND, useBattleServer } from "./support/battle-suite";
 import { sleep, waitUntil } from "./support/client";
-import { ROUND, expectConsistentRounds, useBattleServer } from "./support/battle-suite";
+
 const battle = useBattleServer();
 const { joinTogether, meetInTavern } = battle;
 

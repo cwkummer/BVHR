@@ -20,6 +20,8 @@ describe("required configuration", () => {
   test("GOOGLE_CLIENT_ID must exist and is trimmed", () => {
     expect(() => requireGoogleClientId({})).toThrow("GOOGLE_CLIENT_ID");
     expect(() => requireGoogleClientId({ GOOGLE_CLIENT_ID: "   " })).toThrow();
-    expect(requireGoogleClientId({ GOOGLE_CLIENT_ID: " abc.apps.googleusercontent.com " })).toBe("abc.apps.googleusercontent.com");
+    expect(requireGoogleClientId({ GOOGLE_CLIENT_ID: " abc.apps.googleusercontent.com " })).toBe(
+      "abc.apps.googleusercontent.com",
+    );
   });
 });

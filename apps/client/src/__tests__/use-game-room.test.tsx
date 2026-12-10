@@ -48,7 +48,7 @@ const real = {
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
   setInterval: globalThis.setInterval,
-  clearInterval: globalThis.clearInterval
+  clearInterval: globalThis.clearInterval,
 };
 const saved: Record<string, unknown> = {};
 const GLOBALS = ["window", "document", "WebSocket", "IS_REACT_ACT_ENVIRONMENT"];
@@ -56,7 +56,12 @@ const GLOBALS = ["window", "document", "WebSocket", "IS_REACT_ACT_ENVIRONMENT"];
 beforeAll(() => {
   const win = new Window({ url: "https://game.test/" });
   for (const k of GLOBALS) saved[k] = (globalThis as Record<string, unknown>)[k];
-  Object.assign(globalThis, { window: win, document: win.document, WebSocket: FakeWebSocket, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    WebSocket: FakeWebSocket,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
 });
 afterAll(() => {
   for (const k of GLOBALS) {
@@ -86,14 +91,30 @@ const player = (id: string, over: Partial<PlayerSnapshot> = {}): PlayerSnapshot 
   ({ id, username: id.toUpperCase(), x: 10, y: 20, currentZoneId: null, ...over }) as PlayerSnapshot;
 
 const battleState = (over: Partial<BattleState> = {}): BattleState => ({
-  id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: [] as never, rounds: [],
-  round: 1, roundStartedAt: 1000, roundEndsAt: 3750, roundMs: 2750, status: "ACTIVE", myAction: null, ...over
+  id: "b1",
+  zoneId: "arena",
+  player1Id: "me",
+  player2Id: "bob",
+  fighters: [] as never,
+  rounds: [],
+  round: 1,
+  roundStartedAt: 1000,
+  roundEndsAt: 3750,
+  roundMs: 2750,
+  status: "ACTIVE",
+  myAction: null,
+  ...over,
 });
 
 const syncMsg = (over: Record<string, unknown> = {}): ServerMessage =>
   ({
-    type: "SYNC_STATE", selfId: "me", serverNow: Date.now() + 5000, players: [player("me"), player("bob")],
-    battle: null, match: { playersAlive: 2, playersTotal: 2, endsAt: 99 }, ...over
+    type: "SYNC_STATE",
+    selfId: "me",
+    serverNow: Date.now() + 5000,
+    players: [player("me"), player("bob")],
+    battle: null,
+    match: { playersAlive: 2, playersTotal: 2, endsAt: 99 },
+    ...over,
   }) as unknown as ServerMessage;
 
 type Hook = ReturnType<typeof useGameRoom>;
@@ -137,7 +158,9 @@ describe("useGameRoom", () => {
     const s = await mount();
     await run(() => s.ws().open());
     await run(() => s.ws().message(syncMsg()));
-    await run(() => s.ws().message({ type: "SNAPSHOT", players: [player("bob", { x: 50, y: 60 })] } as unknown as ServerMessage));
+    await run(() =>
+      s.ws().message({ type: "SNAPSHOT", players: [player("bob", { x: 50, y: 60 })] } as unknown as ServerMessage),
+    );
     expect(s.hook().positionsRef.current.get("bob")).toMatchObject({ x: 10, targetX: 50, targetY: 60 });
     await run(() => s.ws().message({ type: "PLAYER_JOINED", player: player("cat") } as unknown as ServerMessage));
     expect(s.hook().roster.cat?.username).toBe("CAT");
@@ -201,23 +224,39 @@ describe("useGameRoom", () => {
     const round: DuelRound = { round: 1, firstAttackerId: "me", actions: {}, attacks: [], fledIds: [] };
     await run(() =>
       s.ws().message({
-        type: "ROUND_RESOLVED", battleId: "b1", round, serverNow: Date.now(),
-        next: { round: 2, startedAt: 4000, endsAt: 6750 }
-      } as unknown as ServerMessage)
+        type: "ROUND_RESOLVED",
+        battleId: "b1",
+        round,
+        serverNow: Date.now(),
+        next: { round: 2, startedAt: 4000, endsAt: 6750 },
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battle).toMatchObject({ round: 2, roundStartedAt: 4000, roundEndsAt: 6750, myAction: null });
     expect(s.hook().battle?.rounds).toHaveLength(1);
 
     // A round for some other duel is ignored.
     await run(() =>
-      s.ws().message({ type: "ROUND_RESOLVED", battleId: "other", round, serverNow: Date.now(), next: null } as unknown as ServerMessage)
+      s
+        .ws()
+        .message({
+          type: "ROUND_RESOLVED",
+          battleId: "other",
+          round,
+          serverNow: Date.now(),
+          next: null,
+        } as unknown as ServerMessage),
     );
     expect(s.hook().battle?.rounds).toHaveLength(1);
 
     await run(() =>
       s.ws().message({
-        type: "BATTLE_ENDED", outcome: "fled", loserId: null, fledIds: ["me"], participantIds: ["me", "bob"], log: "x"
-      } as unknown as ServerMessage)
+        type: "BATTLE_ENDED",
+        outcome: "fled",
+        loserId: null,
+        fledIds: ["me"],
+        participantIds: ["me", "bob"],
+        log: "x",
+      } as unknown as ServerMessage),
     );
     expect(s.hook().battle).toBeNull();
     expect(s.hook().battleResult).toMatchObject({ outcome: "fled", fledIds: ["me"] });
@@ -239,7 +278,10 @@ describe("useGameRoom", () => {
   test("elimination and game over are recorded and the socket is not reopened", async () => {
     for (const [code, msg] of [
       [CLOSE_ELIMINATED, { type: "ELIMINATED", place: 4, playersTotal: 9 }],
-      [CLOSE_MATCH_OVER, { type: "GAME_OVER", results: { matchId: "m", winnerId: "bob", endedBy: "last_standing", placements: [] } }]
+      [
+        CLOSE_MATCH_OVER,
+        { type: "GAME_OVER", results: { matchId: "m", winnerId: "bob", endedBy: "last_standing", placements: [] } },
+      ],
     ] as const) {
       const s = await mount();
       await run(() => s.ws().open());
@@ -299,7 +341,7 @@ describe("useGameRoom", () => {
       ticket: null,
       fetch: async () => {
         throw Object.assign(new Error("gone"), { name: "RoomUnavailableError" });
-      }
+      },
     });
     expect(s.shard.calls).toBe(1);
     expect(FakeWebSocket.instances.length).toBe(0);
@@ -311,7 +353,7 @@ describe("useGameRoom", () => {
       ticket: null,
       fetch: async () => {
         throw Object.assign(new Error("expired"), { name: "AuthExpiredError" });
-      }
+      },
     });
     expect(s.shard.calls).toBe(0);
     expect(timers.filter((t) => t.live)).toHaveLength(0);
@@ -326,7 +368,7 @@ describe("useGameRoom", () => {
         asked++;
         if (asked === 1) throw new Error("network");
         return "second";
-      }
+      },
     });
     const retry = timers.filter((t) => t.live && t.ms >= 1000);
     expect(retry).toHaveLength(1);
@@ -439,15 +481,42 @@ describe("useGameRoom edge cases", () => {
     await run(() => s.ws().open());
     await run(() => s.ws().message(syncMsg({ battle: battleState() })));
     await run(() =>
-      s.ws().message({ type: "BATTLE_ENDED", outcome: "fled", loserId: null, fledIds: ["me"], participantIds: ["me", "bob"], log: "x" } as unknown as ServerMessage)
+      s
+        .ws()
+        .message({
+          type: "BATTLE_ENDED",
+          outcome: "fled",
+          loserId: null,
+          fledIds: ["me"],
+          participantIds: ["me", "bob"],
+          log: "x",
+        } as unknown as ServerMessage),
     );
     expect(s.hook().battleResult).not.toBeNull();
-    await run(() => s.ws().message({ type: "BATTLE_STARTED", battle: battleState({ id: "b2" }), serverNow: Date.now() } as unknown as ServerMessage));
+    await run(() =>
+      s
+        .ws()
+        .message({
+          type: "BATTLE_STARTED",
+          battle: battleState({ id: "b2" }),
+          serverNow: Date.now(),
+        } as unknown as ServerMessage),
+    );
     expect(s.hook().battle?.id).toBe("b2");
     expect(s.hook().battleResult).toBeNull();
 
     const round: DuelRound = { round: 1, firstAttackerId: "me", actions: {}, attacks: [], fledIds: [] };
-    await run(() => s.ws().message({ type: "ROUND_RESOLVED", battleId: "b2", round, serverNow: Date.now(), next: null } as unknown as ServerMessage));
+    await run(() =>
+      s
+        .ws()
+        .message({
+          type: "ROUND_RESOLVED",
+          battleId: "b2",
+          round,
+          serverNow: Date.now(),
+          next: null,
+        } as unknown as ServerMessage),
+    );
     expect(s.hook().battle).toMatchObject({ round: 1, roundEndsAt: 3750 });
     expect(s.hook().battle?.rounds).toHaveLength(1);
     await unmount(s);

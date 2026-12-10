@@ -17,7 +17,7 @@ export const DUEL_CONFIG = {
    */
   STAT_ARRAYS: [
     [5, 4, 3],
-    [4, 4, 4]
+    [4, 4, 4],
   ],
   /** maxHP = HP_BASE + HP_PER_STAMINA × Stamina (19, 22 and 25 for Stamina 3, 4 and 5). */
   HP_BASE: 10,
@@ -54,7 +54,7 @@ export const DUEL_CONFIG = {
    * the engine throws instead of looping forever. Real duels average about 6 rounds at full gear, and the
    * slowest gear (+0 weapon, +5 armor) about 30.
    */
-  MAX_ROUNDS: 1000
+  MAX_ROUNDS: 1000,
 } as const;
 
 /** The shape of `DUEL_CONFIG` with plain numbers, so tests and balance tools can pass variations. */
@@ -74,7 +74,12 @@ export function statArrays(config: DuelConfig = DUEL_CONFIG): CoreStats[] {
   const result: CoreStats[] = [];
   for (const [a, b, c] of config.STAT_ARRAYS) {
     const orders: [number, number, number][] = [
-      [a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
     ];
     for (const [attack, defense, stamina] of orders) {
       const key = `${attack}/${defense}/${stamina}`;

@@ -6,7 +6,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { clientIpKey, isWithinRateLimit } from "../http-rate-limit";
 
 const limiter = (impl: (key: string) => Promise<{ success: boolean }>): RateLimit => ({
-  limit: ({ key }) => impl(key)
+  limit: ({ key }) => impl(key),
 });
 
 describe("isWithinRateLimit", () => {

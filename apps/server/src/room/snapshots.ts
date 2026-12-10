@@ -14,7 +14,7 @@ export function toPlayerSnapshot(p: LivePlayer): PlayerSnapshot {
     x: p.x,
     y: p.y,
     currentZoneId: p.currentZoneId,
-    battleId: p.battleId
+    battleId: p.battleId,
   };
 }
 
@@ -54,6 +54,6 @@ export function toBattleState(row: BattleSource, forPlayerId: string): BattleSta
     roundEndsAt: row.roundEndsAt,
     roundMs: row.roundEndsAt - row.roundStartedAt,
     status: row.status,
-    myAction: asAction(mine)
+    myAction: asAction(mine),
   };
 }

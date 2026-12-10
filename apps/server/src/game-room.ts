@@ -21,49 +21,49 @@
  *  - There are no rewards. The only thing written to D1 is the finished match's result, retried until it succeeds.
  */
 import { DurableObject } from "cloudflare:workers";
-import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
-import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { and, count, eq, isNull, lte, min } from "drizzle-orm";
-import migrations from "../drizzle-do/migrations/migrations";
-import { players, battles, matchState, roster, type MatchStateRow, type PlayerRow } from "./db/do-schema";
-import { parsePlayerIdHeader, type PlayerIdentity } from "./player-identity";
+import { DrizzleSqliteDODatabase, drizzle } from "drizzle-orm/durable-sqlite";
+import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import {
+  type BattleOutcome,
+  type BattleState,
   CLOSE_ELIMINATED,
   CLOSE_MATCH_OVER,
-  type BattleState,
-  type BattleOutcome,
   type ClientMessage,
   type DuelAction,
   type DuelFighter,
   type DuelRound,
   type MatchInfo,
   type MatchResults,
-  type ServerMessage
+  type ServerMessage,
 } from "shared/protocol";
-import type { Env } from "./index";
+import migrations from "../drizzle-do/migrations/migrations";
 import { POST_BATTLE_IMMUNITY_MS } from "./combat";
-import { matchConfigFromEnv } from "./match-config";
+import { battles, type MatchStateRow, matchState, type PlayerRow, players, roster } from "./db/do-schema";
 import { cryptoRandom, type RandomSource } from "./duel/random";
 import { pickEncounterPairs } from "./encounters";
+import type { Env } from "./index";
+import { matchConfigFromEnv } from "./match-config";
+import { type PlayerIdentity, parsePlayerIdHeader } from "./player-identity";
 import { AlarmScheduler, earliestCooldownExpiry, earliestTime } from "./room/alarm-schedule";
 import {
   createDuelFighters,
+  type Duelist,
   duelConfigFromEnv,
   isActionOnTime,
   resolveDuelRound,
   roundResolveAt,
-  type Duelist
 } from "./room/duels";
+import { dueForfeits, type ForfeitTimes, nextForfeitDeadline } from "./room/forfeit";
 import { KeyedSerialQueue } from "./room/keyed-queue";
 import { createLivePlayer, type LivePlayer } from "./room/live-player";
+import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
 import { advanceMovement, anyPlayerMoving, tickDeltaSeconds, toDirection } from "./room/movement";
-import { dueForfeits, nextForfeitDeadline, type ForfeitTimes } from "./room/forfeit";
-import { LIVENESS_CHECK_MS, isSilent } from "./room/liveness";
-import { spawnFor } from "./room/spawn";
 import { tryConsumeMessageToken } from "./room/rate-limit";
 import { recoverRoomState, resetParticipantsAfterBattle } from "./room/recovery";
 import { toBattleState, toPlayerSnapshot } from "./room/snapshots";
 import { SocketHub } from "./room/socket-hub";
+import { spawnFor } from "./room/spawn";
 
 const ENCOUNTER_RETRY_MS = 2_000;
 const MOVEMENT_TICK_MS = 50;
@@ -148,7 +148,7 @@ export class GameRoom extends DurableObject<Env> {
           region: spec.region,
           startedAt: now,
           endsAt: now + spec.maxMinutes * 60_000,
-          status: "ACTIVE"
+          status: "ACTIVE",
         })
         .run();
       for (const p of spec.players) {
@@ -163,7 +163,7 @@ export class GameRoom extends DurableObject<Env> {
             weaponBonus: p.weaponBonus,
             armorBonus: p.armorBonus,
             // Nobody has connected yet: the forfeit clock for a no-show starts with the match.
-            absentSince: now
+            absentSince: now,
           })
           .run();
       }
@@ -271,7 +271,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private hydrateOrCreatePlayer(
     profile: PlayerIdentity,
-    entry: { x: number | null; y: number | null }
+    entry: { x: number | null; y: number | null },
   ): { player: LivePlayer; isNewJoin: boolean } {
     const existing = this.state.get(profile.id);
 
@@ -298,7 +298,7 @@ export class GameRoom extends DurableObject<Env> {
       y: spawn.y,
       currentZoneId: spawn.currentZoneId,
       battleId: null,
-      battleCooldownUntil: 0
+      battleCooldownUntil: 0,
     };
     this.db.insert(players).values(row).run();
     const player = createLivePlayer(row, Date.now());
@@ -313,7 +313,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private sendInitialSync(server: WebSocket, selfId: string, player: LivePlayer, isNewJoin: boolean): void {
     const rawBattle = player.battleId
-      ? this.db.select().from(battles).where(eq(battles.id, player.battleId)).get() ?? null
+      ? (this.db.select().from(battles).where(eq(battles.id, player.battleId)).get() ?? null)
       : null;
 
     const syncMsg: ServerMessage = {
@@ -322,7 +322,7 @@ export class GameRoom extends DurableObject<Env> {
       selfId,
       players: Array.from(this.state.values(), toPlayerSnapshot),
       battle: rawBattle ? toBattleState(rawBattle, selfId) : null,
-      match: this.matchInfo(this.getMatch()!)
+      match: this.matchInfo(this.getMatch()!),
     };
     server.send(JSON.stringify(syncMsg));
 
@@ -475,7 +475,6 @@ export class GameRoom extends DurableObject<Env> {
         this.ensureLoopRunning();
       }
     }
-
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -592,8 +591,8 @@ export class GameRoom extends DurableObject<Env> {
         defense: entry.defense,
         stamina: entry.stamina,
         weaponBonus: entry.weaponBonus,
-        armorBonus: entry.armorBonus
-      }
+        armorBonus: entry.armorBonus,
+      },
     };
   }
 
@@ -619,7 +618,7 @@ export class GameRoom extends DurableObject<Env> {
       hp2Half: fighters[1].maxHpHalf,
       action1: null,
       action2: null,
-      status: "ACTIVE" as const
+      status: "ACTIVE" as const,
     };
 
     this.ctx.storage.transactionSync(() => {
@@ -668,9 +667,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!battle || battle.status !== "ACTIVE" || resolveAt > now) return;
 
     const participantIds: [string, string] = [battle.player1Id, battle.player2Id];
-    const present = participantIds
-      .map((id) => this.state.get(id))
-      .filter((p): p is LivePlayer => p !== undefined);
+    const present = participantIds.map((id) => this.state.get(id)).filter((p): p is LivePlayer => p !== undefined);
     if (present.length < 2) {
       // A participant vanished from the room (this should not happen while a duel is running): end the duel.
       this.ctx.storage.transactionSync(() => {
@@ -683,7 +680,7 @@ export class GameRoom extends DurableObject<Env> {
         loserId: null,
         fledIds: [],
         participantIds,
-        log: "Opponent was unavailable; the duel ended."
+        log: "Opponent was unavailable; the duel ended.",
       });
       this.pruneDisconnectedPlayers(participantIds);
       return;
@@ -701,7 +698,7 @@ export class GameRoom extends DurableObject<Env> {
       battle.round,
       chosen,
       this.rng,
-      config
+      config,
     );
     rounds.push(resolved.round);
     const hpHalf = { [fighters[0].id]: resolved.hpHalf[0], [fighters[1].id]: resolved.hpHalf[1] };
@@ -720,7 +717,7 @@ export class GameRoom extends DurableObject<Env> {
           hp1Half: resolved.hpHalf[0],
           hp2Half: resolved.hpHalf[1],
           action1: null,
-          action2: null
+          action2: null,
         })
         .where(eq(battles.id, battle.id))
         .run();
@@ -730,7 +727,7 @@ export class GameRoom extends DurableObject<Env> {
         serverNow: now,
         round: resolved.round,
         hpHalf,
-        next
+        next,
       });
       return;
     }
@@ -746,9 +743,7 @@ export class GameRoom extends DurableObject<Env> {
     });
 
     const name = (id: string) => fighters.find((f) => f.id === id)?.username ?? "A fighter";
-    const winnerName = resolved.defeatedId
-      ? name(participantIds.find((id) => id !== resolved.defeatedId)!)
-      : null;
+    const winnerName = resolved.defeatedId ? name(participantIds.find((id) => id !== resolved.defeatedId)!) : null;
     const log = resolved.defeatedId
       ? `${winnerName} defeated ${name(resolved.defeatedId)} in ${rounds.length} round${rounds.length === 1 ? "" : "s"}!`
       : resolved.fledIds.length === 2
@@ -761,7 +756,7 @@ export class GameRoom extends DurableObject<Env> {
       serverNow: now,
       round: resolved.round,
       hpHalf,
-      next: null
+      next: null,
     });
     this.hub.sendToPlayers(participantIds, {
       type: "BATTLE_ENDED",
@@ -769,7 +764,7 @@ export class GameRoom extends DurableObject<Env> {
       loserId: resolved.defeatedId,
       fledIds: resolved.fledIds,
       participantIds,
-      log
+      log,
     });
     if (resolved.defeatedId) this.announceElimination(resolved.defeatedId, outcome.elimination);
     this.pruneDisconnectedPlayers(participantIds);
@@ -811,9 +806,13 @@ export class GameRoom extends DurableObject<Env> {
       matchId: match.id,
       winnerId: winners.length === 1 ? winners[0].playerId : null,
       endedBy,
-      placements
+      placements,
     };
-    this.db.update(matchState).set({ status: "FINISHED", resultsJson: JSON.stringify(results) }).where(eq(matchState.id, match.id)).run();
+    this.db
+      .update(matchState)
+      .set({ status: "FINISHED", resultsJson: JSON.stringify(results) })
+      .where(eq(matchState.id, match.id))
+      .run();
     this.db.delete(players).run();
     this.state.clear();
     return results;
@@ -825,7 +824,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private announceElimination(
     loserId: string,
-    elimination: { place: number; results: MatchResults | null } | undefined
+    elimination: { place: number; results: MatchResults | null } | undefined,
   ): void {
     if (!elimination) return;
     // The final duel's loser hears the whole result (like everyone else) rather than just their own place.
@@ -870,7 +869,7 @@ export class GameRoom extends DurableObject<Env> {
     this.finalizeRetryAt = null;
     try {
       await this.env.DB.prepare(
-        "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?"
+        "UPDATE matches SET status = 'FINISHED', finished_at = ?, results_json = ? WHERE id = ?",
       )
         .bind(now, match.resultsJson, match.id)
         .run();
@@ -906,7 +905,9 @@ export class GameRoom extends DurableObject<Env> {
     await this.alarms.schedule(
       earliestTime([
         // A duel's round is resolved once its grace for late choices has passed.
-        battleRow?.nextEnd == null ? undefined : roundResolveAt(battleRow.nextEnd, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
+        battleRow?.nextEnd == null
+          ? undefined
+          : roundResolveAt(battleRow.nextEnd, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
         // A running match ends at its time limit, but not while a duel is still being played.
         match && !finished && battleRow?.nextEnd == null ? match.endsAt : undefined,
         // A finished match waits only for its result to reach D1 before it wipes itself.
@@ -918,11 +919,11 @@ export class GameRoom extends DurableObject<Env> {
           : nextForfeitDeadline(
               this.db.select().from(roster).all(),
               (id) => Boolean(this.state.get(id)?.battleId),
-              this.forfeitTimes()
+              this.forfeitTimes(),
             ),
         // While anyone is connected, look for sockets that have gone silent.
-        finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS
-      ])
+        finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS,
+      ]),
     );
   }
 
@@ -941,14 +942,12 @@ export class GameRoom extends DurableObject<Env> {
       .where(
         and(
           eq(battles.status, "ACTIVE"),
-          lte(battles.roundEndsAt, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS)
-        )
+          lte(battles.roundEndsAt, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS),
+        ),
       )
       .all();
 
-    await Promise.allSettled(
-      dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id)))
-    );
+    await Promise.allSettled(dueBattles.map((b) => this.battleQueue.run(b.id, () => this.advanceDuelLocked(b.id))));
 
     this.forfeitAbsentPlayers(Date.now());
     this.finishIfTimeUp(Date.now());

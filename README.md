@@ -86,7 +86,7 @@ The room is the authoritative game server for one match. It is created by the lo
     still takes the opponent's attack, if it comes before they flee;
   - a defeated player loses the duel and is eliminated; if nobody is defeated and someone chose Flee, **the duel
     ends at the end of the round** and the fleer leaves alive (both can flee); otherwise the next round starts.
-  A duel decides no reward: there are no XP, gold or other prizes. After a duel both players get 3 seconds of immunity.
+    A duel decides no reward: there are no XP, gold or other prizes. After a duel both players get 3 seconds of immunity.
 - **Elimination.** The loser of a duel is eliminated: they place as many players as were still alive, leave the
   world and see an elimination screen (there is no spectating). When one player is left they win, everyone
   receives the final standings (`GAME_OVER`) and the match ends. A match also ends after `maxMinutes` (20); then
@@ -109,27 +109,27 @@ The room is the authoritative game server for one match. It is created by the lo
 
 ### Data
 
-| Store | Tables | Holds |
-|---|---|---|
-| D1 (global) | `users` | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id` |
-| D1 (global) | `matches` | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results |
-| Lobby storage (per region) | queue, countdown, a match being started | The players waiting in the lobby |
-| Room SQLite (per match) | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
+| Store                      | Tables                                        | Holds                                                                                                                       |
+| -------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| D1 (global)                | `users`                                       | Identity (Google id, email: never sent to the client), unique username, weapon and armor bonuses, current `match_id`        |
+| D1 (global)                | `matches`                                     | One row per match: region, status (`ACTIVE`/`FINISHED`) and, once finished, the results                                     |
+| Lobby storage (per region) | queue, countdown, a match being started       | The players waiting in the lobby                                                                                            |
+| Room SQLite (per match)    | `match_state`, `roster`, `players`, `battles` | The match, its fixed roster (with each player's stats for this game) and places, transient room state and the running duels |
 
 New accounts are named after their Google name, or `Hero-<8 hex>` when Google gives none. A unique index on
 `lower(username)` enforces uniqueness, and a taken name retries with a fresh random suffix.
 
 ### HTTP API
 
-| Route | Auth | Purpose |
-|---|---|---|
-| `GET /api/health` | none | Liveness check |
-| `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute). |
-| `GET /api/me` | session JWT | The player's public profile |
-| `POST /api/join` | session JWT | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
-| `POST /api/lobby/leave` | session JWT | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user. |
-| `POST /api/match/leave` | session JWT | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing) |
-| `GET /ws/:matchId` | ticket | WebSocket upgrade, forwarded to the match's room (roster members only) |
+| Route                   | Auth            | Purpose                                                                                                                                                                                                                                                                                                                |
+| ----------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`       | none            | Liveness check                                                                                                                                                                                                                                                                                                         |
+| `POST /api/auth/google` | Google ID token | Sign in. Rate limited per IP (10 a minute).                                                                                                                                                                                                                                                                            |
+| `GET /api/me`           | session JWT     | The player's public profile                                                                                                                                                                                                                                                                                            |
+| `POST /api/join`        | session JWT     | Where the player belongs: their match (with a ticket), the results of a finished one, the lobby, or `choose_stats`. A body `{attack, defense, stamina}` joins the lobby with those stats (400 `INVALID_STATS` if they are not a valid build). Rate limited per user (120 a minute; the lobby is polled once a second). |
+| `POST /api/lobby/leave` | session JWT     | "Leave queue": take the player out of the lobby queue (the countdown is cancelled if too few are left). 409 if a match has already been made for them. Rate limited per user.                                                                                                                                          |
+| `POST /api/match/leave` | session JWT     | "Back to lobby": release the player from a match they are out of or that has ended (409 while still playing)                                                                                                                                                                                                           |
+| `GET /ws/:matchId`      | ticket          | WebSocket upgrade, forwarded to the match's room (roster members only)                                                                                                                                                                                                                                                 |
 
 The server exports its Hono `AppType`, and the client calls these routes through Hono's typed RPC client, so a
 breaking API change fails `bun run typecheck`. The WebSocket protocol is typed in `shared/protocol.ts`.
@@ -225,12 +225,12 @@ To see two players, use a second browser profile with another Google account.
 
 ## Testing
 
-| Command | What it runs | Time |
-|---|---|---|
-| `bun run typecheck` | `shared`, then the server (including test files), then the client, with the native TypeScript compiler (`tsgo`, a dev-preview build pinned in `package.json`) | about 2 seconds |
-| `bun run typecheck:tsc` | The same checks with the standard `tsc`; use it to cross-check if `tsgo` ever disagrees | about 8 seconds |
-| `bun run test` | Unit tests in `apps/server/src/__tests__` | seconds |
-| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database | about 2 minutes (files run in parallel) |
+| Command                    | What it runs                                                                                                                                                  | Time                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `bun run typecheck`        | `shared`, then the server (including test files), then the client, with the native TypeScript compiler (`tsgo`, a dev-preview build pinned in `package.json`) | about 2 seconds                         |
+| `bun run typecheck:tsc`    | The same checks with the standard `tsc`; use it to cross-check if `tsgo` ever disagrees                                                                       | about 8 seconds                         |
+| `bun run test`             | Unit tests in `apps/server/src/__tests__`                                                                                                                     | seconds                                 |
+| `bun run test:integration` | Integration tests: each file boots a real `wrangler dev` with a throwaway database                                                                            | about 2 minutes (files run in parallel) |
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, live duel rounds (default attack, flee),
 per-lobby stat choice, lobby and match flow and rate limits. See
@@ -247,10 +247,10 @@ The new duel rules in `apps/server/src/duel/` (see below) have two balance check
 pairing of the seven builds (5/4/3 in any order, or 4/4/4) at full gear (+7 weapon, +5 armor) with the
 targets in `apps/server/scripts/duel-targets.ts`:
 
-| Command | What it does | Time |
-|---|---|---|
-| `bun run balance:duel:exact` | Exact probabilities, no sampling noise, plus the spec's gear-gap and weapon − armor tables. Use this while tuning. | under a second |
-| `bun run balance:duel` | Simulates 10,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`) | under 10 seconds |
+| Command                      | What it does                                                                                                       | Time             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| `bun run balance:duel:exact` | Exact probabilities, no sampling noise, plus the spec's gear-gap and weapon − armor tables. Use this while tuning. | under a second   |
+| `bun run balance:duel`       | Simulates 10,000 duels per pairing with the real engine (`--duels`, `--seed`, `--verbose`)                         | under 10 seconds |
 
 Both exit with code 1 if a metric misses its target. Each has its own bands in `duel-targets.ts`: the exact
 check is strict (close to the combat spec's figures, which it reproduces), and the simulation's bands are
@@ -281,12 +281,14 @@ There are two environments in `apps/server/wrangler.jsonc`: the default (dev, Wo
 
 1. **Create the D1 databases** and put their ids in `wrangler.jsonc` in place of `REPLACE_WITH_DEV_D1_ID` and
    `REPLACE_WITH_PROD_D1_ID`:
+
    ```sh
    cd apps/server
    bunx wrangler d1 create rpg-global-db-dev
    bunx wrangler d1 create rpg-global-db-prod
    ```
 2. **Set the Worker secrets** for each environment:
+
    ```sh
    bunx wrangler secret put JWT_SECRET
    bunx wrangler secret put GOOGLE_CLIENT_ID

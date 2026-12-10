@@ -3,9 +3,10 @@
  * Configures React and Tailwind CSS v4 plugins and proxies /api and WebSocket /ws traffic
  * to the local Wrangler Worker instance (http://localhost:8787) during local development.
  */
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
+
 import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -16,13 +17,17 @@ export default defineConfig({
         // deliberately NOT named here: it must stay bundled with the lazy-loaded canvas (naming it pulls
         // Vite's shared dynamic-import helper into that chunk and makes the entry bundle preload all of Pixi).
         manualChunks(id) {
-          if (id.includes("/node_modules/react-dom/") || id.includes("/node_modules/react/") || id.includes("/node_modules/scheduler/")) {
+          if (
+            id.includes("/node_modules/react-dom/") ||
+            id.includes("/node_modules/react/") ||
+            id.includes("/node_modules/scheduler/")
+          ) {
             return "react";
           }
           return undefined;
-        }
-      }
-    }
+        },
+      },
+    },
   },
   server: {
     proxy: {
@@ -31,8 +36,8 @@ export default defineConfig({
       // Forward WebSocket room connections with upgrade support to the Worker entry point
       "/ws": {
         target: "ws://localhost:8787",
-        ws: true
-      }
-    }
-  }
+        ws: true,
+      },
+    },
+  },
 });

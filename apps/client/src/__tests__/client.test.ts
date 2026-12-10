@@ -3,8 +3,8 @@
  * errors are read. No DOM or running services needed.
  */
 import { describe, expect, test } from "bun:test";
-import { describeBattleResult } from "../components/BattleResultModal";
 import { createApiClient, readApiError } from "../api/client";
+import { describeBattleResult } from "../components/BattleResultModal";
 
 describe("describeBattleResult", () => {
   test("loser sees Defeat, winner sees Victory!", () => {
@@ -20,9 +20,18 @@ describe("describeBattleResult", () => {
   });
 
   test("flee outcomes are neutral and worded from the viewer's side", () => {
-    expect(describeBattleResult({ loserId: null, fledIds: ["me"] }, "me", "Bob")).toMatchObject({ title: "You fled", tone: "neutral" });
-    expect(describeBattleResult({ loserId: null, fledIds: ["bob"] }, "me", "Bob")).toMatchObject({ title: "Opponent fled", tone: "neutral" });
-    expect(describeBattleResult({ loserId: null, fledIds: ["me", "bob"] }, "me", "Bob")).toMatchObject({ title: "Both fled", tone: "neutral" });
+    expect(describeBattleResult({ loserId: null, fledIds: ["me"] }, "me", "Bob")).toMatchObject({
+      title: "You fled",
+      tone: "neutral",
+    });
+    expect(describeBattleResult({ loserId: null, fledIds: ["bob"] }, "me", "Bob")).toMatchObject({
+      title: "Opponent fled",
+      tone: "neutral",
+    });
+    expect(describeBattleResult({ loserId: null, fledIds: ["me", "bob"] }, "me", "Bob")).toMatchObject({
+      title: "Both fled",
+      tone: "neutral",
+    });
   });
 });
 

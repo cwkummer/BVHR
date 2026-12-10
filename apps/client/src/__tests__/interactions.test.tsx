@@ -5,27 +5,38 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act } from "react";
 import type { ReactElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { BattleState, PlayerSnapshot } from "shared/protocol";
-import { BattleResultModal } from "../components/BattleResultModal";
-import { LobbyScreen } from "../components/LobbyScreen";
 import { BattleModal } from "../components/BattleModal";
+import { BattleResultModal } from "../components/BattleResultModal";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { LobbyScreen } from "../components/LobbyScreen";
 import { MatchEndScreen } from "../components/MatchEndScreen";
 import { StatChoiceScreen } from "../components/StatChoiceScreen";
 
-const GLOBALS = ["window", "document", "KeyboardEvent", "IS_REACT_ACT_ENVIRONMENT", "requestAnimationFrame", "cancelAnimationFrame"];
+const GLOBALS = [
+  "window",
+  "document",
+  "KeyboardEvent",
+  "IS_REACT_ACT_ENVIRONMENT",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+];
 // Animation frames are queued here and run by hand.
 let frames: (() => void)[] = [];
 const saved: Record<string, unknown> = {};
 beforeAll(() => {
   const win = new Window({ url: "https://game.test/" });
   for (const k of GLOBALS) saved[k] = (globalThis as Record<string, unknown>)[k];
-  Object.assign(globalThis, { window: win, document: win.document, KeyboardEvent: win.KeyboardEvent, IS_REACT_ACT_ENVIRONMENT: true,
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    KeyboardEvent: win.KeyboardEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
     requestAnimationFrame: (cb: () => void) => frames.push(cb),
-    cancelAnimationFrame: () => {}
+    cancelAnimationFrame: () => {},
   });
 });
 afterAll(() => {
@@ -58,7 +69,7 @@ const button = (host: HTMLElement, text: string) => {
 };
 const click = (el: HTMLElement) => act(async () => el.click());
 const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent ?? null;
-const deferred = <T = void,>() => {
+const deferred = <T = void>() => {
   let resolve!: (v: T) => void;
   let reject!: (e: unknown) => void;
   const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
@@ -67,7 +78,13 @@ const deferred = <T = void,>() => {
 
 describe("BattleResultModal", () => {
   const roster = { bob: { id: "bob", username: "Bob" } as PlayerSnapshot };
-  const result = { outcome: "defeat" as const, loserId: "bob", fledIds: [], participantIds: ["me", "bob"] as [string, string], log: "Bob falls" };
+  const result = {
+    outcome: "defeat" as const,
+    loserId: "bob",
+    fledIds: [],
+    participantIds: ["me", "bob"] as [string, string],
+    log: "Bob falls",
+  };
 
   test("shows the outcome from the viewer's side with the opponent's name and log", async () => {
     const host = await mount(<BattleResultModal myId="me" result={result} roster={roster} onClose={() => {}} />);
@@ -112,7 +129,13 @@ describe("StatChoiceScreen", () => {
   test("shows the server's message when joining fails and allows another try", async () => {
     let calls = 0;
     const host = await mount(
-      <StatChoiceScreen onChoose={async () => { calls++; throw new Error("Lobby is full"); }} onSignOut={() => {}} />
+      <StatChoiceScreen
+        onChoose={async () => {
+          calls++;
+          throw new Error("Lobby is full");
+        }}
+        onSignOut={() => {}}
+      />,
     );
     await click([...host.querySelectorAll('[role="radio"]')][0] as HTMLElement);
     await click(button(host, "Join lobby"));
@@ -137,7 +160,12 @@ describe("StatChoiceScreen", () => {
   test("changing a build preselects the current one and offers Back to lobby", async () => {
     let back = 0;
     const host = await mount(
-      <StatChoiceScreen onChoose={async () => {}} onSignOut={() => {}} onCancel={() => back++} current={{ attack: 4, defense: 4, stamina: 4 }} />
+      <StatChoiceScreen
+        onChoose={async () => {}}
+        onSignOut={() => {}}
+        onCancel={() => back++}
+        current={{ attack: 4, defense: 4, stamina: 4 }}
+      />,
     );
     const checked = [...host.querySelectorAll('[role="radio"][aria-checked="true"]')];
     expect(checked).toHaveLength(1);
@@ -161,7 +189,15 @@ describe("LobbyScreen", () => {
 
   test("Leave queue calls back; a failure shows its message and re-enables the buttons", async () => {
     let calls = 0;
-    const host = await mount(<LobbyScreen {...props} onLeave={async () => { calls++; throw new Error("Could not reach the server"); }} />);
+    const host = await mount(
+      <LobbyScreen
+        {...props}
+        onLeave={async () => {
+          calls++;
+          throw new Error("Could not reach the server");
+        }}
+      />,
+    );
     await click(button(host, "Leave queue"));
     expect(calls).toBe(1);
     expect(alertText(host)).toBe("Could not reach the server");
@@ -183,7 +219,9 @@ describe("LobbyScreen", () => {
   test("Change build and Sign out call back", async () => {
     let change = 0;
     let out = 0;
-    const host = await mount(<LobbyScreen {...props} onChangeBuild={() => change++} onSignOut={() => out++} onLeave={async () => {}} />);
+    const host = await mount(
+      <LobbyScreen {...props} onChangeBuild={() => change++} onSignOut={() => out++} onLeave={async () => {}} />,
+    );
     await click(button(host, "Change build"));
     await click(button(host, "Sign out"));
     expect([change, out]).toEqual([1, 1]);
@@ -195,11 +233,18 @@ describe("LobbyScreen", () => {
     Date.now = () => t;
     try {
       const host = await mount(
-        <LobbyScreen {...props} lobby={{ ...lobby, startsAt: 1_010_000, serverNow: 1_000_000 }} receivedAt={t} onLeave={async () => {}} />
+        <LobbyScreen
+          {...props}
+          lobby={{ ...lobby, startsAt: 1_010_000, serverNow: 1_000_000 }}
+          receivedAt={t}
+          onLeave={async () => {}}
+        />,
       );
       expect(host.textContent).toContain("Game starts in 10s");
       t += 4_000;
-      await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 300));
+      });
       expect(host.textContent).toContain("Game starts in 6s");
     } finally {
       Date.now = realNow;
@@ -211,7 +256,9 @@ describe("MatchEndScreen", () => {
   test("Back to lobby calls back, shows a busy label, and a failure shows its message", async () => {
     const d = deferred();
     let calls = 0;
-    const host = await mount(<MatchEndScreen myId="me" results={null} eliminated={null} onBack={() => (calls++, d.promise)} />);
+    const host = await mount(
+      <MatchEndScreen myId="me" results={null} eliminated={null} onBack={() => (calls++, d.promise)} />,
+    );
     await click(button(host, "Back to lobby"));
     expect(button(host, "Leaving...").disabled).toBe(true);
     await act(async () => d.reject(new Error("Match is gone")));
@@ -221,7 +268,9 @@ describe("MatchEndScreen", () => {
   });
 
   test("a non-Error rejection uses the default message", async () => {
-    const host = await mount(<MatchEndScreen myId="me" results={null} eliminated={null} onBack={() => Promise.reject("boom")} />);
+    const host = await mount(
+      <MatchEndScreen myId="me" results={null} eliminated={null} onBack={() => Promise.reject("boom")} />,
+    );
     await click(button(host, "Back to lobby"));
     expect(alertText(host)).toBe("Could not leave the match");
   });
@@ -234,19 +283,52 @@ describe("BattleModal countdown", () => {
   });
 
   const fighters = [
-    { id: "me", username: "Me", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 },
-    { id: "bob", username: "Bob", attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 }
+    {
+      id: "me",
+      username: "Me",
+      attack: 5,
+      defense: 4,
+      stamina: 3,
+      weaponBonus: 0,
+      armorBonus: 0,
+      maxHpHalf: 20,
+      drHalf: 0,
+    },
+    {
+      id: "bob",
+      username: "Bob",
+      attack: 5,
+      defense: 4,
+      stamina: 3,
+      weaponBonus: 0,
+      armorBonus: 0,
+      maxHpHalf: 20,
+      drHalf: 0,
+    },
   ];
   const battle = (t0: number, over: Partial<BattleState> = {}): BattleState => ({
-    id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: fighters as never, rounds: [],
-    round: 1, roundStartedAt: t0, roundEndsAt: t0 + 2750, roundMs: 2750, status: "ACTIVE", myAction: null, ...over
+    id: "b1",
+    zoneId: "arena",
+    player1Id: "me",
+    player2Id: "bob",
+    fighters: fighters as never,
+    rounds: [],
+    round: 1,
+    roundStartedAt: t0,
+    roundEndsAt: t0 + 2750,
+    roundMs: 2750,
+    status: "ACTIVE",
+    myAction: null,
+    ...over,
   });
 
   test("the bar drains frame by frame and the buttons lock when it reaches zero", async () => {
     let t = 1_000_000;
     Date.now = () => t;
     {
-      const host = await mount(<BattleModal myId="me" battle={battle(t)} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />);
+      const host = await mount(
+        <BattleModal myId="me" battle={battle(t)} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />,
+      );
       const bar = () => Number(host.querySelector('[data-testid="round-timer"]')!.getAttribute("aria-valuenow"));
       expect(bar()).toBe(100);
       expect(button(host, "Attack").disabled).toBe(false);
@@ -275,7 +357,9 @@ describe("BattleModal countdown", () => {
       document.body.appendChild(host);
       const root = createRoot(host);
       roots.push(root);
-      const el = (b: BattleState) => <BattleModal myId="me" battle={b} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />;
+      const el = (b: BattleState) => (
+        <BattleModal myId="me" battle={b} clockOffsetMs={0} latencyMs={0} onAction={() => {}} />
+      );
       await act(async () => root.render(el(battle(t))));
       const first = scrolls;
       await act(async () => root.render(el(battle(t, { rounds: [round], round: 2 }))));
@@ -289,13 +373,35 @@ describe("BattleModal countdown", () => {
 describe("BattleModal buttons", () => {
   test("Attack and Flee report the player's choice", async () => {
     const t = Date.now();
-    const f = (id: string) => ({ id, username: id, attack: 5, defense: 4, stamina: 3, weaponBonus: 0, armorBonus: 0, maxHpHalf: 20, drHalf: 0 });
+    const f = (id: string) => ({
+      id,
+      username: id,
+      attack: 5,
+      defense: 4,
+      stamina: 3,
+      weaponBonus: 0,
+      armorBonus: 0,
+      maxHpHalf: 20,
+      drHalf: 0,
+    });
     const battle = {
-      id: "b1", zoneId: "arena", player1Id: "me", player2Id: "bob", fighters: [f("me"), f("bob")], rounds: [],
-      round: 1, roundStartedAt: t, roundEndsAt: t + 2750, roundMs: 2750, status: "ACTIVE", myAction: null
+      id: "b1",
+      zoneId: "arena",
+      player1Id: "me",
+      player2Id: "bob",
+      fighters: [f("me"), f("bob")],
+      rounds: [],
+      round: 1,
+      roundStartedAt: t,
+      roundEndsAt: t + 2750,
+      roundMs: 2750,
+      status: "ACTIVE",
+      myAction: null,
     } as unknown as BattleState;
     const chosen: string[] = [];
-    const host = await mount(<BattleModal myId="me" battle={battle} clockOffsetMs={0} latencyMs={0} onAction={(a) => chosen.push(a)} />);
+    const host = await mount(
+      <BattleModal myId="me" battle={battle} clockOffsetMs={0} latencyMs={0} onAction={(a) => chosen.push(a)} />,
+    );
     await click(button(host, "Flee"));
     await click(button(host, "Attack"));
     expect(chosen).toEqual(["FLEE", "ATTACK"]);

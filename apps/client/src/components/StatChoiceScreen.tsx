@@ -3,7 +3,7 @@
  * Defense and Stamina) for that game only. The next lobby asks again.
  */
 import { useState } from "react";
-import { DUEL_CONFIG, statArrays, type CoreStats } from "shared/duel-config";
+import { type CoreStats, DUEL_CONFIG, statArrays } from "shared/duel-config";
 
 type Props = {
   /** Sends the choice; rejects with a readable error message. */
@@ -21,7 +21,9 @@ const dr = (stamina: number) => stamina / DUEL_CONFIG.DR_STAMINA_DIVISOR - DUEL_
 
 export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Props) {
   const currentIndex = current
-    ? builds.findIndex((b) => b.attack === current.attack && b.defense === current.defense && b.stamina === current.stamina)
+    ? builds.findIndex(
+        (b) => b.attack === current.attack && b.defense === current.defense && b.stamina === current.stamina,
+      )
     : -1;
   const [selected, setSelected] = useState<number | null>(currentIndex >= 0 ? currentIndex : null);
   const [busy, setBusy] = useState(false);
@@ -42,9 +44,18 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Pro
 
   return (
     <div className="fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="stat-title" className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-lg text-white shadow-2xl">
-        <h2 id="stat-title" className="text-xl font-bold text-amber-400">{onCancel ? "Change your build" : "Choose your build"}</h2>
-        <p className="mt-1 text-sm text-slate-400">This build is for this game only; you choose again next time. Stamina sets your health and damage reduction.</p>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stat-title"
+        className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-lg text-white shadow-2xl"
+      >
+        <h2 id="stat-title" className="text-xl font-bold text-amber-400">
+          {onCancel ? "Change your build" : "Choose your build"}
+        </h2>
+        <p className="mt-1 text-sm text-slate-400">
+          This build is for this game only; you choose again next time. Stamina sets your health and damage reduction.
+        </p>
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Builds">
           {builds.map((b, i) => (
             <button
@@ -54,17 +65,29 @@ export function StatChoiceScreen({ onChoose, onSignOut, onCancel, current }: Pro
               onClick={() => setSelected(i)}
               className={`text-left rounded-lg border p-3 cursor-pointer ${selected === i ? "border-amber-400 bg-slate-800" : "border-slate-700 bg-slate-900 hover:bg-slate-800"}`}
             >
-              <div className="font-mono text-sm">ATK {b.attack} · DEF {b.defense} · STA {b.stamina}</div>
-              <div className="text-xs text-slate-400 mt-1">HP {hp(b.stamina)} · Damage reduction {dr(b.stamina)}</div>
+              <div className="font-mono text-sm">
+                ATK {b.attack} · DEF {b.defense} · STA {b.stamina}
+              </div>
+              <div className="text-xs text-slate-400 mt-1">
+                HP {hp(b.stamina)} · Damage reduction {dr(b.stamina)}
+              </div>
             </button>
           ))}
         </div>
-        {error && <p role="alert" className="mt-3 text-sm text-rose-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-rose-400">
+            {error}
+          </p>
+        )}
         <div className="mt-5 flex items-center justify-between">
           {onCancel ? (
-            <button onClick={onCancel} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">Back to lobby</button>
+            <button onClick={onCancel} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">
+              Back to lobby
+            </button>
           ) : (
-            <button onClick={onSignOut} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">Sign out</button>
+            <button onClick={onSignOut} className="text-sm text-slate-400 hover:text-slate-200 cursor-pointer">
+              Sign out
+            </button>
           )}
           <button
             disabled={!build || busy}

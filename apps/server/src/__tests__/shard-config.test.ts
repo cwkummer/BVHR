@@ -27,8 +27,19 @@ describe("match ids", () => {
 
   test("rejects anything that is not a well-formed match id", () => {
     for (const bad of [
-      "", "na", "na-", "na-overworld-1", "overworld-1", "xx-0123456789ab", "na-0123456789a", "na-0123456789abc",
-      "NA-0123456789ab", "na-0123456789AB", "na-0123456789ag", " na-0123456789ab", "na-0123456789ab\n"
+      "",
+      "na",
+      "na-",
+      "na-overworld-1",
+      "overworld-1",
+      "xx-0123456789ab",
+      "na-0123456789a",
+      "na-0123456789abc",
+      "NA-0123456789ab",
+      "na-0123456789AB",
+      "na-0123456789ag",
+      " na-0123456789ab",
+      "na-0123456789ab\n",
     ]) {
       expect(parseMatchId(bad)).toBeNull();
     }
@@ -44,16 +55,20 @@ describe("matchConfigFromEnv", () => {
   test("applies valid overrides", () => {
     expect(
       matchConfigFromEnv({
-        MATCH_MAX_PLAYERS: "8", MATCH_MIN_PLAYERS: "3", MATCH_START_WAIT_SECONDS: "1", MATCH_MAX_MINUTES: "5",
-        MATCH_NO_SHOW_SECONDS: "10", MATCH_ABSENT_SECONDS: "20"
-      })
+        MATCH_MAX_PLAYERS: "8",
+        MATCH_MIN_PLAYERS: "3",
+        MATCH_START_WAIT_SECONDS: "1",
+        MATCH_MAX_MINUTES: "5",
+        MATCH_NO_SHOW_SECONDS: "10",
+        MATCH_ABSENT_SECONDS: "20",
+      }),
     ).toEqual({
       maxPlayers: 8,
       minPlayers: 3,
       startWaitSeconds: 1,
       maxMinutes: 5,
       noShowSeconds: 10,
-      absentSeconds: 20
+      absentSeconds: 20,
     });
   });
 

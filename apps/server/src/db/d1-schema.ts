@@ -3,7 +3,7 @@
  * Stores persistent player accounts (`users`, including their gear and current match) and the `matches` they play in.
  */
 import { sql } from "drizzle-orm";
-import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable(
   "users",
@@ -19,12 +19,12 @@ export const users = sqliteTable(
     // The match the player is assigned to, or null when they are free to queue. It is set when the lobby builds
     // a match's roster and cleared when the player leaves the results or elimination screen, so a player always
     // returns to the same match until they have seen how it ended.
-    matchId: text("match_id")
+    matchId: text("match_id"),
   },
   (table) => [
     // Usernames are unique ignoring case; sign-up relies on this to retry with a new suffix on a clash.
-    uniqueIndex("users_username_lower_unique").on(sql`lower(${table.username})`)
-  ]
+    uniqueIndex("users_username_lower_unique").on(sql`lower(${table.username})`),
+  ],
 );
 
 export type UserProfile = typeof users.$inferSelect;
@@ -42,7 +42,7 @@ export const matches = sqliteTable("matches", {
   createdAt: integer("created_at").notNull(),
   finishedAt: integer("finished_at"),
   // `MatchResults` (shared/protocol.ts) as JSON; null until the match is finished.
-  resultsJson: text("results_json")
+  resultsJson: text("results_json"),
 });
 
 export type MatchRow = typeof matches.$inferSelect;

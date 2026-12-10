@@ -2,13 +2,7 @@
  * The rule for treating a silent socket as disconnected: pings every few seconds, three missed means gone.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  CLIENT_PING_MS,
-  LIVENESS_CHECK_MS,
-  SOCKET_SILENCE_MS,
-  isSilent,
-  lastHeardAt
-} from "../room/liveness";
+import { CLIENT_PING_MS, isSilent, LIVENESS_CHECK_MS, lastHeardAt, SOCKET_SILENCE_MS } from "../room/liveness";
 
 describe("socket liveness", () => {
   test("the limits leave room for missed pings and a check between them", () => {

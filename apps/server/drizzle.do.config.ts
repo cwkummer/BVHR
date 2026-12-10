@@ -8,5 +8,5 @@ export default defineConfig({
   schema: "./src/db/do-schema.ts",
   out: "./drizzle-do/migrations",
   dialect: "sqlite",
-  driver: "durable-sqlite"
+  driver: "durable-sqlite",
 });

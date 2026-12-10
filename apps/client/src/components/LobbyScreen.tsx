@@ -3,8 +3,8 @@
  * have queued and a countdown has run out; this screen only displays that and the parent keeps polling.
  */
 import { useEffect, useState } from "react";
-import type { LobbyStatus } from "shared/protocol";
 import type { CoreStats } from "shared/duel-config";
+import type { LobbyStatus } from "shared/protocol";
 
 type Props = {
   lobby: LobbyStatus;
@@ -42,12 +42,18 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
 
   // `startsAt` is on the server's clock: compare it with how far the server's clock had got when this arrived.
   const secondsLeft =
-    lobby.startsAt === null ? null : Math.max(0, Math.ceil((lobby.startsAt - lobby.serverNow - (now - receivedAt)) / 1000));
+    lobby.startsAt === null
+      ? null
+      : Math.max(0, Math.ceil((lobby.startsAt - lobby.serverNow - (now - receivedAt)) / 1000));
   const needed = Math.max(0, lobby.minPlayers - lobby.queued);
 
   return (
     <main className="w-full h-screen bg-slate-950 text-white flex items-center justify-center p-4">
-      <div role="status" aria-live="polite" className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-sm text-center shadow-2xl">
+      <div
+        role="status"
+        aria-live="polite"
+        className="bg-slate-900 border border-amber-400/50 rounded-xl p-6 w-full max-w-sm text-center shadow-2xl"
+      >
         <h1 className="text-xl font-bold text-amber-400">Waiting for players</h1>
         <p className="mt-4 text-3xl font-mono">
           {lobby.queued}
@@ -65,7 +71,11 @@ export function LobbyScreen({ lobby, receivedAt, onSignOut, build, onChangeBuild
           </p>
         )}
         <p className="mt-1 text-xs text-slate-500">The last player standing wins. Lose a duel and you are out.</p>
-        {error && <p role="alert" className="mt-3 text-sm text-rose-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-rose-400">
+            {error}
+          </p>
+        )}
         <div className="mt-5 flex items-center justify-center gap-2">
           <button
             onClick={onChangeBuild}

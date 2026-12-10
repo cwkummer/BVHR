@@ -39,7 +39,7 @@ export function GameCanvas({ myId, positionsRef, movementLocked, sendWASD }: Pro
       myId,
       positionsRef.current,
       () => movementLockedRef.current,
-      sendWASD
+      sendWASD,
     );
     controllerRef.current = controller;
     let cancelled = false;

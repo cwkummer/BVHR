@@ -2,17 +2,12 @@
  * Unit tests covering core shared physics, player rows from D1,
  * JWT scope isolation between session tokens and WebSocket tickets, and JWKS cache TTL clamping.
  */
-import { parseChosenStats, parsePlayerIdHeader } from "../player-identity";
-import { pickEncounterPairs, type EncounterCandidate } from "../encounters";
+
 import { describe, expect, test } from "bun:test";
-import { stepMovement, MAP_WIDTH, MAP_HEIGHT, PLAYER_RADIUS, WALLS } from "shared/map-zones";
-import {
-  mintSessionToken,
-  mintWsTicket,
-  parseCacheMaxAgeMs,
-  verifySessionToken,
-  verifyWsTicket
-} from "../auth";
+import { MAP_HEIGHT, MAP_WIDTH, PLAYER_RADIUS, stepMovement, WALLS } from "shared/map-zones";
+import { mintSessionToken, mintWsTicket, parseCacheMaxAgeMs, verifySessionToken, verifyWsTicket } from "../auth";
+import { type EncounterCandidate, pickEncounterPairs } from "../encounters";
+import { parseChosenStats, parsePlayerIdHeader } from "../player-identity";
 
 describe("movement and collision physics", () => {
   test("clamps movement inside world bounds", () => {
@@ -65,7 +60,7 @@ describe("encounter matching", () => {
     battleCooldownUntil: 0,
     zoneArmed: false,
     zoneEnteredAt: 0,
-    ...over
+    ...over,
   });
 
   test("armed entrant fights an idle player and takes the first turn", () => {
@@ -78,7 +73,10 @@ describe("encounter matching", () => {
     const early = mk("early", { zoneArmed: true, zoneEnteredAt: 100 });
     const late = mk("late", { zoneArmed: true, zoneEnteredAt: 900 });
     // Order in the list must not matter.
-    for (const list of [[early, late], [late, early]]) {
+    for (const list of [
+      [early, late],
+      [late, early],
+    ]) {
       const [pair] = pickEncounterPairs(list, 1000);
       expect(pair.first.id).toBe("late");
       expect(pair.second.id).toBe("early");
@@ -100,7 +98,7 @@ describe("encounter matching", () => {
       mk("a", { zoneArmed: true }),
       mk("b", { battleId: "x" }),
       mk("c", { currentZoneId: "bank" }),
-      mk("d", { currentZoneId: null })
+      mk("d", { currentZoneId: null }),
     ];
     expect(pickEncounterPairs(players, 1000)).toHaveLength(0);
   });
@@ -108,7 +106,7 @@ describe("encounter matching", () => {
   test("pairs are disjoint when a zone has several players", () => {
     const pairs = pickEncounterPairs(
       [mk("a", { zoneArmed: true }), mk("b"), mk("c", { zoneArmed: true }), mk("d")],
-      1000
+      1000,
     );
     const ids = pairs.flatMap((p) => [p.first.id, p.second.id]);
     expect(new Set(ids).size).toBe(ids.length);
@@ -133,8 +131,21 @@ describe("stats chosen for a game", () => {
   const gear = { weaponBonus: 7, armorBonus: 5 };
 
   test("accepts every build, adds the gear and drops unknown fields", () => {
-    for (const [attack, defense, stamina] of [[5, 4, 3], [5, 3, 4], [4, 5, 3], [4, 3, 5], [3, 5, 4], [3, 4, 5], [4, 4, 4]]) {
-      expect(parseChosenStats({ attack, defense, stamina, extra: 1 }, gear)).toEqual({ attack, defense, stamina, ...gear });
+    for (const [attack, defense, stamina] of [
+      [5, 4, 3],
+      [5, 3, 4],
+      [4, 5, 3],
+      [4, 3, 5],
+      [3, 5, 4],
+      [3, 4, 5],
+      [4, 4, 4],
+    ]) {
+      expect(parseChosenStats({ attack, defense, stamina, extra: 1 }, gear)).toEqual({
+        attack,
+        defense,
+        stamina,
+        ...gear,
+      });
     }
   });
 

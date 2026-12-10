@@ -6,7 +6,7 @@
  *  - `battles`: active duels, played round by round: each row holds the fighters, the rounds resolved so far, the
  *    current round's deadline and what each player has chosen for it.
  */
-import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { BATTLE_STATUSES } from "shared/protocol";
 import { MATCH_STATUSES } from "./d1-schema";
 
@@ -22,7 +22,7 @@ export const matchState = sqliteTable("match_state", {
   endsAt: integer("ends_at").notNull(),
   status: text("status", { enum: MATCH_STATUSES }).notNull().default("ACTIVE"),
   // `MatchResults` as JSON once the match has finished.
-  resultsJson: text("results_json")
+  resultsJson: text("results_json"),
 });
 
 /**
@@ -48,7 +48,7 @@ export const roster = sqliteTable("roster", {
   // Where the player last stood on the map (null until they first spawn), so a player who drops out and comes
   // back returns to the same spot instead of the spawn point.
   x: real("x"),
-  y: real("y")
+  y: real("y"),
 });
 
 export const players = sqliteTable("players", {
@@ -59,7 +59,7 @@ export const players = sqliteTable("players", {
   currentZoneId: text("current_zone_id"),
   battleId: text("battle_id"),
   // Post-battle encounter immunity deadline (epoch ms), persisted atomically with battle settlement.
-  battleCooldownUntil: integer("battle_cooldown_until").notNull().default(0)
+  battleCooldownUntil: integer("battle_cooldown_until").notNull().default(0),
 });
 
 export const battles = sqliteTable(
@@ -82,9 +82,9 @@ export const battles = sqliteTable(
     // What each fighter has chosen for the current round ("ATTACK" or "FLEE"); null means not chosen, which attacks.
     action1: text("action1"),
     action2: text("action2"),
-    status: text("status", { enum: BATTLE_STATUSES }).notNull().default("ACTIVE")
+    status: text("status", { enum: BATTLE_STATUSES }).notNull().default("ACTIVE"),
   },
-  (table) => [index("idx_battles_status_ends").on(table.status, table.roundEndsAt)]
+  (table) => [index("idx_battles_status_ends").on(table.status, table.roundEndsAt)],
 );
 
 export type MatchStateRow = typeof matchState.$inferSelect;

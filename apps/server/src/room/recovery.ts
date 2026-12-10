@@ -1,8 +1,9 @@
 /**
  * Rebuilds a room's in-memory state from its SQLite after a restart or hibernation wake-up.
  */
-import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
+
 import { eq } from "drizzle-orm";
+import type { DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { battles, players } from "../db/do-schema";
 import { createLivePlayer, type LivePlayer } from "./live-player";
 
@@ -15,7 +16,7 @@ export function recoverRoomState(
   db: DrizzleSqliteDODatabase,
   storage: DurableObjectStorage,
   openPlayerIds: Set<string>,
-  now: number
+  now: number,
 ): Map<string, LivePlayer> {
   const live = new Map<string, LivePlayer>();
   const playerRows = db.select().from(players).all();
@@ -60,7 +61,7 @@ export function recoverRoomState(
 export function resetParticipantsAfterBattle(
   db: DrizzleSqliteDODatabase,
   participants: LivePlayer[],
-  cooldownUntil: number
+  cooldownUntil: number,
 ): void {
   for (const p of participants) {
     p.battleId = null;

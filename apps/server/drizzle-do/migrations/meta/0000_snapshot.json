@@ -112,10 +112,7 @@
       "indexes": {
         "idx_battles_status_ends": {
           "name": "idx_battles_status_ends",
-          "columns": [
-            "status",
-            "round_ends_at"
-          ],
+          "columns": ["status", "round_ends_at"],
           "isUnique": false
         }
       },

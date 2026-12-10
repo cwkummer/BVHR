@@ -3,14 +3,14 @@
  * in a duel is never forfeited mid-duel.
  */
 import { describe, expect, test } from "bun:test";
-import { dueForfeits, forfeitDeadline, nextForfeitDeadline, type ForfeitEntry } from "../room/forfeit";
+import { dueForfeits, type ForfeitEntry, forfeitDeadline, nextForfeitDeadline } from "../room/forfeit";
 
 const times = { noShowMs: 30_000, absentMs: 60_000 };
 const entry = (over: Partial<ForfeitEntry> & { playerId: string }): ForfeitEntry => ({
   place: null,
   absentSince: null,
   hasConnected: true,
-  ...over
+  ...over,
 });
 const never = () => false;
 
@@ -35,7 +35,7 @@ describe("who is due", () => {
     entry({ playerId: "dropped", absentSince: 0 }), // due at 60 000
     entry({ playerId: "noshow", absentSince: 0, hasConnected: false }), // due at 30 000
     entry({ playerId: "later", absentSince: 50_000 }), // due at 110 000
-    entry({ playerId: "out", place: 4, absentSince: 0 })
+    entry({ playerId: "out", place: 4, absentSince: 0 }),
   ];
 
   test("nobody before the first deadline", () => {
@@ -61,7 +61,7 @@ describe("next deadline", () => {
       entry({ playerId: "here" }),
       entry({ playerId: "a", absentSince: 10_000 }),
       entry({ playerId: "b", absentSince: 0, hasConnected: false }),
-      entry({ playerId: "out", place: 2, absentSince: 0 })
+      entry({ playerId: "out", place: 2, absentSince: 0 }),
     ];
     expect(nextForfeitDeadline(entries, never, times)).toBe(30_000);
     expect(nextForfeitDeadline(entries, (id) => id === "b", times)).toBe(70_000);

@@ -23,7 +23,7 @@ export type EncounterPair<T extends EncounterCandidate> = { zoneId: string; firs
  */
 export function pickEncounterPairs<T extends EncounterCandidate>(
   players: Iterable<T>,
-  now: number
+  now: number,
 ): EncounterPair<T>[] {
   const byZone = new Map<string, T[]>();
   for (const p of players) {

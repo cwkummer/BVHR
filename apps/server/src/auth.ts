@@ -159,13 +159,9 @@ async function fetchGoogleKeys(): Promise<Map<string, CryptoKey>> {
   for (const jwk of rawKeys) {
     if (!jwk.kid || jwk.kty !== "RSA") continue;
     if (jwk.use && jwk.use !== "sig") continue;
-    const imported = await crypto.subtle.importKey(
-      "jwk",
-      jwk,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
+    const imported = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, [
+      "verify",
+    ]);
     keyMap.set(jwk.kid, imported);
   }
 
@@ -174,7 +170,7 @@ async function fetchGoogleKeys(): Promise<Map<string, CryptoKey>> {
   lastJwksFetchAt = fetchedAt;
   jwksCache = {
     keys: keyMap,
-    expiresAt: fetchedAt + ttlMs
+    expiresAt: fetchedAt + ttlMs,
   };
   return keyMap;
 }
@@ -186,7 +182,7 @@ async function fetchGoogleKeys(): Promise<Map<string, CryptoKey>> {
  */
 export async function verifyGoogleIdTokenWithJwks(
   idToken: string,
-  expectedClientId: string
+  expectedClientId: string,
 ): Promise<{ googleSub: string; email: string; name: string; isDefaultHero: boolean }> {
   const parts = idToken.split(".");
   if (parts.length !== 3) {
@@ -214,14 +210,18 @@ export async function verifyGoogleIdTokenWithJwks(
 
   const signingInput = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`);
   const signatureBytes = base64UrlDecodeToBytes(encodedSignature);
-  const validSig = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", cryptoKey, signatureBytes as Uint8Array<ArrayBuffer>, signingInput);
+  const validSig = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    cryptoKey,
+    signatureBytes as Uint8Array<ArrayBuffer>,
+    signingInput,
+  );
   if (!validSig) {
     throw new Error("Invalid Google ID token signature");
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const validIssuer =
-    payload.iss === "https://accounts.google.com" || payload.iss === "accounts.google.com";
+  const validIssuer = payload.iss === "https://accounts.google.com" || payload.iss === "accounts.google.com";
   const validAud = payload.aud === expectedClientId;
   const validExp = typeof payload.exp === "number" && payload.exp > nowSec;
   const validNbf = payload.nbf === undefined || payload.nbf <= nowSec + JWT_CLOCK_SKEW_SEC;
@@ -247,7 +247,7 @@ export async function verifyGoogleIdTokenWithJwks(
     googleSub: payload.sub,
     email: payload.email.toLowerCase(),
     name: cleanName,
-    isDefaultHero
+    isDefaultHero,
   };
 }
 
@@ -258,16 +258,16 @@ export async function mintSessionToken(
   secret: string,
   userId: string,
   username: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): Promise<string> {
   return sign(
     {
       sub: userId,
       username,
       scope: "session",
-      exp: Math.floor(nowMs / 1000) + SESSION_TTL_SEC
+      exp: Math.floor(nowMs / 1000) + SESSION_TTL_SEC,
     },
-    secret
+    secret,
   );
 }
 
@@ -296,7 +296,7 @@ export async function mintWsTicket(
   secret: string,
   userId: string,
   roomId: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): Promise<string> {
   const nowSec = Math.floor(nowMs / 1000);
   return sign(
@@ -304,9 +304,9 @@ export async function mintWsTicket(
       sub: userId,
       roomId,
       scope: "ws",
-      exp: nowSec + WS_TICKET_TTL_SEC
+      exp: nowSec + WS_TICKET_TTL_SEC,
     },
-    secret
+    secret,
   );
 }
 
@@ -314,11 +314,7 @@ export async function mintWsTicket(
  * Verifies a WebSocket ticket and checks that its `scope` is `"ws"` and its `roomId`
  * matches `expectedRoomId`, returning `sub` (`userId`) or `null` if invalid/expired.
  */
-export async function verifyWsTicket(
-  ticket: string,
-  secret: string,
-  expectedRoomId: string
-): Promise<string | null> {
+export async function verifyWsTicket(ticket: string, secret: string, expectedRoomId: string): Promise<string | null> {
   try {
     const payload = (await verify(ticket, secret, "HS256")) as {
       sub?: string;

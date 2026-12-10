@@ -15,8 +15,7 @@ export type { AppType };
  */
 export function createApiClient(authToken?: string) {
   return hc<AppType>("/", {
-    headers: (): Record<string, string> =>
-      authToken ? { Authorization: `Bearer ${authToken}` } : {}
+    headers: (): Record<string, string> => (authToken ? { Authorization: `Bearer ${authToken}` } : {}),
   });
 }
 

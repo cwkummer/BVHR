@@ -8,33 +8,30 @@
  *  - WebSocket upgrade routing (`/ws/:matchId`) with ticket verification and forwarding of the verified user id (`X-Player-Id`)
  *    to that match's `GameRoom` Durable Object.
  */
-import { Hono, type Context } from "hono";
-import { drizzle } from "drizzle-orm/d1";
+
 import { and, eq } from "drizzle-orm";
-import { matches, users, type UserProfile } from "./db/d1-schema";
-import type { GameRoom } from "./game-room";
-import type { Lobby } from "./lobby";
-import type { MatchConfigEnv } from "./match-config";
-import { parseMatchId } from "shared/shard-config";
+import { drizzle } from "drizzle-orm/d1";
+import { type Context, Hono } from "hono";
 import type { LobbyStatus, MatchResults } from "shared/protocol";
-import {
-  RATE_LIMITED_MESSAGE,
-  RATE_LIMIT_RETRY_AFTER_SEC,
-  clientIpKey,
-  isWithinRateLimit
-} from "./http-rate-limit";
-import { d1UserStore, findOrCreateUser, type GoogleUser } from "./user-provisioning";
-import { requireGoogleClientId, requireJwtSecret } from "./config";
-import { parseChosenStats, type PlayerDuelStats } from "./player-identity";
-import { locationHintFor, resolveContinent } from "./regions";
+import { parseMatchId } from "shared/shard-config";
 import {
   GoogleKeysUnavailableError,
   mintSessionToken,
   mintWsTicket,
   verifyGoogleIdTokenWithJwks,
   verifySessionToken,
-  verifyWsTicket
+  verifyWsTicket,
 } from "./auth";
+import { requireGoogleClientId, requireJwtSecret } from "./config";
+import { matches, type UserProfile, users } from "./db/d1-schema";
+import type { GameRoom } from "./game-room";
+import { clientIpKey, isWithinRateLimit, RATE_LIMIT_RETRY_AFTER_SEC, RATE_LIMITED_MESSAGE } from "./http-rate-limit";
+import type { Lobby } from "./lobby";
+import type { MatchConfigEnv } from "./match-config";
+import { type PlayerDuelStats, parseChosenStats } from "./player-identity";
+import { locationHintFor, resolveContinent } from "./regions";
+import { d1UserStore, findOrCreateUser, type GoogleUser } from "./user-provisioning";
+
 export { GameRoom } from "./game-room";
 export { Lobby } from "./lobby";
 
@@ -71,7 +68,7 @@ function toPublicProfile(profile: UserProfile): PublicUserProfile {
     id: profile.id,
     username: profile.username,
     weaponBonus: profile.weaponBonus,
-    armorBonus: profile.armorBonus
+    armorBonus: profile.armorBonus,
   };
 }
 
@@ -175,7 +172,12 @@ const app = baseApp
 
     const d1 = drizzle(c.env.DB);
     const [user] = await d1
-      .select({ username: users.username, weaponBonus: users.weaponBonus, armorBonus: users.armorBonus, matchId: users.matchId })
+      .select({
+        username: users.username,
+        weaponBonus: users.weaponBonus,
+        armorBonus: users.armorBonus,
+        matchId: users.matchId,
+      })
       .from(users)
       .where(eq(users.id, userId));
     if (!user) return c.json({ error: "Player not found" }, 404);
@@ -191,7 +193,10 @@ const app = baseApp
         const wsTicket = await mintWsTicket(secret, userId, match.id, Date.now());
         return c.json({ status: "match" as const, roomId: match.id, wsTicket }, 200);
       }
-      await d1.update(users).set({ matchId: null }).where(and(eq(users.id, userId), eq(users.matchId, matchId)));
+      await d1
+        .update(users)
+        .set({ matchId: null })
+        .where(and(eq(users.id, userId), eq(users.matchId, matchId)));
       return null;
     };
 
@@ -205,7 +210,10 @@ const app = baseApp
     if (rawBody !== null) {
       stats = parseChosenStats(rawBody, user);
       if (!stats) {
-        return c.json({ error: "Invalid stats: use 5, 4 and 3 in any order, or 4, 4 and 4", code: "INVALID_STATS" }, 400);
+        return c.json(
+          { error: "Invalid stats: use 5, 4 and 3 in any order, or 4, 4 and 4", code: "INVALID_STATS" },
+          400,
+        );
       }
     }
 
@@ -271,7 +279,10 @@ const app = baseApp
     }
     if (!free) return c.json({ error: "You are still in the match" }, 409);
 
-    await d1.update(users).set({ matchId: null }).where(and(eq(users.id, userId), eq(users.matchId, user.matchId)));
+    await d1
+      .update(users)
+      .set({ matchId: null })
+      .where(and(eq(users.id, userId), eq(users.matchId, user.matchId)));
     return c.json({ ok: true as const }, 200);
   })
   // Upgrades an authenticated WebSocket request after validating the room-bound ticket and

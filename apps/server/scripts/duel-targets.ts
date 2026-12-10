@@ -16,7 +16,7 @@
  * less weapon 38.85%; one less armor 39.60%.
  */
 import { DUEL_CONFIG } from "../src/duel/config";
-import { statArrays, type CoreStats, type DuelStats } from "../src/duel/rules";
+import { type CoreStats, type DuelStats, statArrays } from "../src/duel/rules";
 
 export type Band = { min: number; max: number };
 
@@ -40,7 +40,7 @@ export const EXACT_TARGETS: DuelTargets = {
   shortestPairingRounds: { min: 3.7, max: 4.1 }, // spec: about 3.9
   longestPairingRounds: { min: 8.1, max: 8.7 }, // spec: about 8.4
   oneLessWeapon: { min: 38.3, max: 39.3 }, // spec: about 39 (38.8)
-  oneLessArmor: { min: 39.1, max: 40.1 } // spec: about 40 (39.6)
+  oneLessArmor: { min: 39.1, max: 40.1 }, // spec: about 40 (39.6)
 };
 
 /** Wider bands for the simulation, leaving room for sampling noise. */
@@ -50,7 +50,7 @@ export const SIMULATION_TARGETS: DuelTargets = {
   shortestPairingRounds: { min: 3.6, max: 4.2 },
   longestPairingRounds: { min: 7.9, max: 8.9 },
   oneLessWeapon: { min: 38, max: 39.6 },
-  oneLessArmor: { min: 38.8, max: 40.4 }
+  oneLessArmor: { min: 38.8, max: 40.4 },
 };
 
 /**
@@ -62,17 +62,31 @@ export const GEAR_TABLE_TARGETS = {
    * Under-geared fighter's win rate (%) by total gear gap: any two gear sets whose weapon + armor totals
    * differ by the gap, averaged over all builds.
    */
-  winRateByGearGap: { 1: 39.1, 2: 29.2, 3: 20.8, 4: 14.1, 5: 9.2, 6: 5.7, 7: 3.5, 8: 2.0, 10: 0.6 } as Record<number, number>,
+  winRateByGearGap: { 1: 39.1, 2: 29.2, 3: 20.8, 4: 14.1, 5: 9.2, 6: 5.7, 7: 3.5, 8: 2.0, 10: 0.6 } as Record<
+    number,
+    number
+  >,
   /** The same with only the weapon different, or only the armor, at a gap of 3. */
   weaponOnlyGap3: 18.2,
   armorOnlyGap3: 26.9,
   winRateTolerance: 0.5,
   /** Mean fight length with equal gear, by weapon − armor, averaged over all gear with that difference. */
   roundsByWeaponMinusArmor: {
-    [-5]: 29.7, [-4]: 22.1, [-3]: 16.8, [-2]: 14.0, [-1]: 11.4, 0: 9.3, 1: 7.6, 2: 6.3, 3: 5.4, 4: 4.8, 5: 4.3,
-    6: 3.7, 7: 3.3
+    [-5]: 29.7,
+    [-4]: 22.1,
+    [-3]: 16.8,
+    [-2]: 14.0,
+    [-1]: 11.4,
+    0: 9.3,
+    1: 7.6,
+    2: 6.3,
+    3: 5.4,
+    4: 4.8,
+    5: 4.3,
+    6: 3.7,
+    7: 3.3,
   } as Record<number, number>,
-  roundsTolerance: 0.3
+  roundsTolerance: 0.3,
 };
 
 /** The result of one pairing: a's win rate (0–1) against b, and the mean number of rounds. */
@@ -133,7 +147,7 @@ export function collectMetrics(pair: (a: DuelStats, b: DuelStats) => PairingResu
     shortest,
     longest,
     oneLessWeapon: weaponDown / (n * n),
-    oneLessArmor: armorDown / (n * n)
+    oneLessArmor: armorDown / (n * n),
   };
 }
 
@@ -159,20 +173,24 @@ export function reportMetrics(m: DuelMetrics, targets: DuelTargets, checker: Che
   console.log(`${"-".repeat(28)} ${"-".repeat(9)} ${"-".repeat(11)} ${"-".repeat(24)}`);
   m.builds.forEach((build, i) => {
     const label = statLabel(build);
-    row(`Field win % ${label}`, checker.check(m.fieldWinRates[i] * 100, t.fieldWinRate, `${label} field win rate`, 2), t.fieldWinRate);
+    row(
+      `Field win % ${label}`,
+      checker.check(m.fieldWinRates[i] * 100, t.fieldWinRate, `${label} field win rate`, 2),
+      t.fieldWinRate,
+    );
   });
   row("Average rounds", checker.check(m.meanRounds, t.averageRounds, "average rounds", 2), t.averageRounds);
   row(
     "Shortest pairing (rounds)",
     checker.check(m.shortest.meanRounds, t.shortestPairingRounds, "shortest pairing", 2),
     t.shortestPairingRounds,
-    m.shortest.label
+    m.shortest.label,
   );
   row(
     "Longest pairing (rounds)",
     checker.check(m.longest.meanRounds, t.longestPairingRounds, "longest pairing", 2),
     t.longestPairingRounds,
-    m.longest.label
+    m.longest.label,
   );
   row("−1 weapon win %", checker.check(m.oneLessWeapon * 100, t.oneLessWeapon, "one less weapon", 2), t.oneLessWeapon);
   row("−1 armor win %", checker.check(m.oneLessArmor * 100, t.oneLessArmor, "one less armor", 2), t.oneLessArmor);

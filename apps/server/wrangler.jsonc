@@ -8,9 +8,7 @@
   // Workers runtime compatibility date.
   "compatibility_date": "2026-12-01",
   // Treat .sql migration files as text modules so Drizzle can bundle and apply them at startup.
-  "rules": [
-    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
-  ],
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
   // Enable Workers observability logs and metrics.
   "observability": {
     "enabled": true
@@ -39,23 +37,15 @@
   ],
   // Durable Object namespaces: one GameRoom per match, and one Lobby per region (the queue players wait in).
   "durable_objects": {
-    "bindings": [
-      { "name": "GAME_ROOM", "class_name": "GameRoom" },
-      { "name": "LOBBY", "class_name": "Lobby" }
-    ]
+    "bindings": [{ "name": "GAME_ROOM", "class_name": "GameRoom" }, { "name": "LOBBY", "class_name": "Lobby" }]
   },
   // SQLite-backed Durable Object migrations: v1 created GameRoom, v2 adds Lobby.
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] },
-    { "tag": "v2", "new_sqlite_classes": ["Lobby"] }
-  ],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }, { "tag": "v2", "new_sqlite_classes": ["Lobby"] }],
   // Production environment override with separate Worker name and production D1 database.
   "env": {
     "prod": {
       "name": "bhvr-rpg-game-prod",
-      "rules": [
-        { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
-      ],
+      "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
       "observability": {
         "enabled": true
       },
@@ -79,10 +69,7 @@
         { "name": "TICKET_LIMITER", "namespace_id": "2002", "simple": { "limit": 120, "period": 60 } }
       ],
       "durable_objects": {
-        "bindings": [
-          { "name": "GAME_ROOM", "class_name": "GameRoom" },
-          { "name": "LOBBY", "class_name": "Lobby" }
-        ]
+        "bindings": [{ "name": "GAME_ROOM", "class_name": "GameRoom" }, { "name": "LOBBY", "class_name": "Lobby" }]
       },
       // Environment overrides do not inherit `migrations`, so the SQLite DO classes must be declared here too.
       "migrations": [

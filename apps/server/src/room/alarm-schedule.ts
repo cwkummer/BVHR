@@ -20,7 +20,7 @@ export function earliestTime(candidates: ReadonlyArray<number | null | undefined
  */
 export function earliestCooldownExpiry(
   players: Iterable<{ currentZoneId: string | null; battleId: string | null; battleCooldownUntil: number }>,
-  now: number
+  now: number,
 ): number | undefined {
   let next: number | undefined;
   for (const p of players) {
