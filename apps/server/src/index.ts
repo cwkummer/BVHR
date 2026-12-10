@@ -180,9 +180,10 @@ const app = baseApp
       .where(eq(users.id, userId));
     if (!user) return c.json({ error: "Player not found" }, 404);
 
-    // Already assigned to a match: back to it, however many times this is asked.
-    if (user.matchId) {
-      const [match] = await d1.select().from(matches).where(eq(matches.id, user.matchId));
+    // Where an assigned player belongs: their match (with a ticket) or its results. Null when the assignment points
+    // at a match that does not exist (it should never happen), in which case the player is freed.
+    const respondForMatch = async (matchId: string) => {
+      const [match] = await d1.select().from(matches).where(eq(matches.id, matchId));
       if (match?.status === "FINISHED" && match.resultsJson) {
         return c.json({ status: "results" as const, results: JSON.parse(match.resultsJson) as MatchResults }, 200);
       }
@@ -190,8 +191,14 @@ const app = baseApp
         const wsTicket = await mintWsTicket(secret, userId, match.id, Date.now());
         return c.json({ status: "match" as const, roomId: match.id, wsTicket }, 200);
       }
-      // The assignment points at a match that does not exist (it should never happen): free the player.
-      await d1.update(users).set({ matchId: null }).where(and(eq(users.id, userId), eq(users.matchId, user.matchId)));
+      await d1.update(users).set({ matchId: null }).where(and(eq(users.id, userId), eq(users.matchId, matchId)));
+      return null;
+    };
+
+    // Already assigned to a match: back to it, however many times this is asked.
+    if (user.matchId) {
+      const response = await respondForMatch(user.matchId);
+      if (response) return response;
     }
 
     let stats: PlayerDuelStats | null = null;
@@ -205,8 +212,16 @@ const app = baseApp
     const continent = resolveContinent(c.req.raw.cf?.continent);
     const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
     const status = await lobby.join(continent, { userId, username: user.username }, stats);
-    // Not queued and no stats given: the player picks their stats for this game first.
-    if (!status) return c.json({ status: "choose_stats" as const }, 200);
+    // Not queued and no stats given: the player picks their stats for this game first, unless a match was made for
+    // them while this request was in flight (the lobby removed them from the queue after we read their assignment above).
+    if (!status) {
+      const [now] = await d1.select({ matchId: users.matchId }).from(users).where(eq(users.id, userId));
+      if (now?.matchId) {
+        const response = await respondForMatch(now.matchId);
+        if (response) return response;
+      }
+      return c.json({ status: "choose_stats" as const }, 200);
+    }
     return c.json({ status: "lobby" as const, lobby: status }, 200);
   })
   // "Leave queue": takes the player out of their region's lobby queue. They are then asked to choose stats again the
