@@ -10,7 +10,7 @@ import { startServer, type TestServer } from "./support/server";
 let server: TestServer;
 const clients: GameClient[] = [];
 
-const USERS = Array.from({ length: 20 }, (_, n) => `l${String(n).padStart(2, "0")}`);
+const USERS = Array.from({ length: 22 }, (_, n) => `l${String(n).padStart(2, "0")}`);
 let nextUser = 0;
 const fresh = (n: number) => USERS.slice(nextUser, (nextUser += n));
 
@@ -38,6 +38,16 @@ const assigned = (id: string) =>
   (server.db.query("SELECT match_id AS m FROM users WHERE id = ?").get(id) as { m: string | null }).m;
 
 describe("the lobby", () => {
+  test("a queued player's poll is answered by the lobby alone, without reading their account", async () => {
+    const [a] = fresh(1);
+    await lobbyOf(a);
+    server.db.run("DELETE FROM users WHERE id = ?", [a]); // a request that read the account would now get a 404
+    const res = await post(server, "/api/join", a);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ status: "lobby", lobby: { queued: 1 } });
+    await sleep(3_500); // the ghost stops polling and leaves the queue, so it cannot be matched with a later test's player
+  });
+
   test("a lone player waits; a second one starts the countdown; both then land in the same match", async () => {
     const [a, b] = fresh(2);
     const alone = await lobbyOf(a);

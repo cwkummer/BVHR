@@ -141,6 +141,63 @@ describe("queueing", () => {
   });
 });
 
+describe("Lobby.poll (a queued player's poll, without reading their account)", () => {
+  test("a player who is not queued gets null, and an unused lobby stays unused", async () => {
+    const [a, b] = await newPlayers(2);
+    const stub = freshLobby();
+    expect(await stub.poll(a.userId)).toBeNull();
+    expect((await inspect(stub)).saved).toBeUndefined();
+    await stub.join("na", b, STATS);
+    expect(await stub.poll(a.userId)).toBeNull(); // someone else is queued, not this player
+    expect((await inspect(stub)).saved?.queue).toHaveLength(1);
+  });
+
+  test("a queued player gets the lobby's status, and the poll keeps them from being dropped", async () => {
+    const [a] = await newPlayers(1);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    advance(2_000);
+    expect(await stub.poll(a.userId)).toMatchObject({ queued: 1, minPlayers: 2, maxPlayers: 3, startsAt: null });
+    advance(2_000); // 4 s since the join, but only 2 s since the poll
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect((await inspect(stub)).saved?.queue).toHaveLength(1);
+  });
+
+  test("polling writes nothing and does not re-arm the alarm", async () => {
+    const [a] = await newPlayers(1);
+    const stub = freshLobby();
+    await stub.join("na", a, STATS);
+    advance(1_000);
+    const counts = await runInDurableObject(stub, async (lobby, state) => {
+      const put = vi.spyOn(state.storage, "put");
+      const setAlarm = vi.spyOn(state.storage, "setAlarm");
+      await lobby.poll(a.userId);
+      return { puts: put.mock.calls.length, alarms: setAlarm.mock.calls.length };
+    });
+    expect(counts).toEqual({ puts: 0, alarms: 0 });
+  });
+
+  test("a name changed while queued is the name the match is made with", async () => {
+    const players = await newPlayers(3);
+    const stub = freshLobby();
+    await stub.join("na", players[0], STATS);
+    await stub.join("na", players[1], STATS);
+    await d1Run(env.DB, { sql: "UPDATE users SET username = ? WHERE id = ?", params: ["NewName", players[0].userId] });
+    await stub.poll(players[0].userId); // a poll does not read the account, so the queue still has the old name
+    await stub.join("na", players[2], STATS); // the queue is full: the match starts
+    const { m } = await matchOf(players[0].userId);
+    const room = env.GAME_ROOM.get(env.GAME_ROOM.idFromName(m as string));
+    const names = await runInDurableObject(room, (_r, state) =>
+      state.storage.sql
+        .exec("SELECT username FROM roster ORDER BY username")
+        .toArray()
+        .map((r) => r.username),
+    );
+    expect(names).toContain("NewName");
+    expect(names).not.toContain(players[0].username);
+  });
+});
+
 describe("leaving and going quiet", () => {
   test("a player who leaves cancels a countdown that is left with too few", async () => {
     const [a, b] = await newPlayers(2);

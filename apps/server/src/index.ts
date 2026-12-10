@@ -163,6 +163,15 @@ const app = baseApp
       }
     }
 
+    // A poll from a player the lobby already holds (no body: they are not choosing stats) is answered by the lobby
+    // alone, without reading their account. Anyone else takes the full route below.
+    if (rawBody === null) {
+      const continent = resolveContinent(c.req.raw.cf?.continent);
+      const lobby = c.env.LOBBY.get(c.env.LOBBY.idFromName(continent), { locationHint: locationHintFor(continent) });
+      const queued = await lobby.poll(auth.userId);
+      if (queued) return c.json({ status: "lobby" as const, lobby: queued }, 200);
+    }
+
     const d1 = drizzle(c.env.DB);
     const [user] = await d1Query(
       d1

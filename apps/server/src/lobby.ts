@@ -5,8 +5,8 @@
  * creates the match's `GameRoom`, records the match in D1 and assigns each player to it (`users.match_id`).
  * From then on the player's `/api/join` leads to that match, never back here.
  *
- * Players have no connection to the lobby. They poll `/api/join`, which calls `join()`; each call counts as
- * "still here", and a player who has not been seen for `STALE_MS` is dropped from the queue.
+ * Players have no connection to the lobby. They poll `/api/join`, which calls `poll()` for a player who is already
+ * queued and `join()` otherwise; each call counts as "still here", and a player who has not been seen for `STALE_MS` is dropped from the queue.
  *
  * Starting a match takes several steps (create room, write D1) and may be interrupted, so the chosen roster
  * is saved first as `pending` and the steps are repeated until they all succeed; each step is idempotent.
@@ -14,7 +14,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { LobbyStatus } from "shared/protocol";
 import { type Continent, newMatchId } from "shared/shard-config";
-import { d1Batch, storageDeleteAlarm, storageGet, storagePut, storageSetAlarm } from "./cf-async";
+import { d1Batch, d1Run, storageDeleteAlarm, storageGet, storagePut, storageSetAlarm } from "./cf-async";
 import type { Env } from "./index";
 import { matchConfigFromEnv } from "./match-config";
 import type { PlayerDuelStats } from "./player-identity";
@@ -113,6 +113,22 @@ export class Lobby extends DurableObject<Env> {
   }
 
   /**
+   * A queued player's poll, from the Worker, without the account read it would otherwise need: the answer for a
+   * player who is queued here, or null when they are not (the Worker then takes the full route through D1). It counts
+   * as "still here" exactly as `join` does, but changes nothing about the player, so it writes nothing.
+   */
+  poll(userId: string): Promise<LobbyStatus | null> {
+    return this.exclusive(async () => {
+      const state = await this.loadExisting();
+      if (!state?.queue.some((e) => e.userId === userId)) return null;
+      const now = Date.now();
+      this.seen.set(userId, now);
+      await this.advance(state, now);
+      return this.status(state);
+    });
+  }
+
+  /**
    * Takes the player out of the queue (the countdown is cancelled if too few are left). Does nothing if they are
    * not queued.
    */
@@ -194,6 +210,20 @@ export class Lobby extends DurableObject<Env> {
   }
 
   /**
+   * Takes each player's name from their account as the match is made. A queued player's poll no longer reads the
+   * account, so a name changed while queued reaches the queue only here.
+   */
+  private async refreshNames(pending: Pending): Promise<void> {
+    const ids = pending.players.map((p) => p.id);
+    const { results } = await d1Run(this.env.DB, {
+      sql: `SELECT id, username FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`,
+      params: ids,
+    });
+    const names = new Map((results as { id: string; username: string }[]).map((r) => [r.id, r.username]));
+    for (const p of pending.players) p.username = names.get(p.id) ?? p.username;
+  }
+
+  /**
    * Creates the match's room and records the match and every player's assignment in D1. Returns false (and
    * leaves `pending` in place for a retry) if any step fails; all steps are safe to repeat.
    */
@@ -202,6 +232,7 @@ export class Lobby extends DurableObject<Env> {
     if (!pending) return true;
     const config = matchConfigFromEnv(this.env);
     try {
+      await this.refreshNames(pending);
       const room = this.env.GAME_ROOM.get(this.env.GAME_ROOM.idFromName(pending.matchId), {
         locationHint: locationHintFor(state.region),
       });
