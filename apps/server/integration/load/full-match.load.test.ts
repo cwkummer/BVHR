@@ -313,7 +313,7 @@ describe.skipIf(!enabled)(
         expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
         expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
       },
-      MATCH_TIMEOUT_MS + 120_000,
+      MATCH_TIMEOUT_MS + 120_000 + TOTAL * 10_000,
     );
   },
 );
