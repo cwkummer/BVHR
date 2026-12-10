@@ -104,6 +104,7 @@ describe("the lobby", () => {
   }, 30_000);
 
   test("stats are chosen for each lobby join: no stats means choose first, bad stats are refused, a queued player may re-choose", async () => {
+    await sleep(9_000); // let players left queued by the previous test expire, so they do not join this one
     const [p, q] = fresh(2);
     // Not queued and no stats: nothing happens except being asked to choose.
     expect((await post(server, "/api/join", p)).json).toEqual({ status: "choose_stats" });
