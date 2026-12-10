@@ -1,6 +1,10 @@
 # Runs on every push: lint, typecheck + unit tests, and the integration suite against a real local Worker,
 # Durable Object and D1 (`wrangler dev`, no Cloudflare account or secrets needed). The integration suite is not
 # repeated on `main` for a commit that already passed it on a branch.
+#
+# Recommended, deferred: automated dependency updates (Dependabot or Renovate), which would also keep the actions below
+# current. When adding them: never let them change `compatibility_date` in apps/server/wrangler.jsonc (it moves by hand
+# only), keep wrangler (and so workerd) at or ahead of that date, and let this workflow's integration tests gate each update.
 name: CI
 
 on:
