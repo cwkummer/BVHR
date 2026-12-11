@@ -1,8 +1,9 @@
 /**
  * The scripted players shared by the load test and the integration suite: they travel one or two steps at a time, wait in
  * buildings, fight, and a few drop their connection and come back. Five minutes into a match each bot still playing has a
- * one in two chance of turning aggressive, and ten minutes in all of them are: they wait only 1 to 2 s and head for the
- * nearest player they have heard of, to start a duel (they only know of trips, as the room announces nothing else).
+ * one in two chance of turning aggressive, and ten minutes in all of them are: they head for the
+ * nearest player they have heard of, where that player is or, for one on a trip, where it is heading, to start a duel; and
+ * a hunter in a building that somebody is heading for waits for the first of them, for 10.1 s (1.1 s at the fast pace) at most (they only know of trips, as the room announces nothing else).
  * Every time here is for the real pace and is multiplied by `pace.scale`, so a server running at a tenth of production
  * (see `pace.ts`) gets bots that are a tenth as patient.
  */
@@ -59,14 +60,22 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
   const dropAt = matchStart + dropAtMs(pace);
   let dropped = !options.drops;
   let lastRound = "";
-  let leaveAt: number | null = null; // when to leave the building the bot is in
+  // For the building the bot is in: when it arrived, when its regular wait ends, and, for a hunter that somebody is
+  // heading towards, when to leave instead (that wait replaces the regular one).
+  let arrivedAt: number | null = null;
+  let leaveAt: number | null = null;
+  let holdUntil: number | null = null;
+  const forgetBuilding = () => {
+    arrivedAt = null;
+    leaveAt = null;
+    holdUntil = null;
+  };
   // Whether this bot is one of the half that start hunting at five minutes (all of them hunt from ten minutes). The
   // draw is made now, from its own source, so that it does not depend on when a bot looks.
   const inHunterHalf = seededRandom(seed ^ 0x5bd1e995).nextInt(2) === 0;
   const hunting = () => isHunting(Date.now() - matchStart, inHunterHalf, scale);
-  /** How long to stay in a building: 1 to 2 s one time in five (and always when hunting), otherwise 3 to 8 s. */
-  const dwell = () =>
-    scale * (hunting() || rng.nextInt(10) < 2 ? 1_000 + rng.nextInt(1_001) : 3_000 + rng.nextInt(5_001));
+  /** How long to stay in a building: 1 to 2 s one time in five and 3 to 8 s the rest, for hunters too. */
+  const dwell = () => scale * (rng.nextInt(10) < 2 ? 1_000 + rng.nextInt(1_001) : 3_000 + rng.nextInt(5_001));
   const dropDue = () => !dropped && Date.now() > dropAt;
   /** Waits for `done()` (or the match to end, or the bot's drop to be due) for at most `ms`. */
   const wait = (done: () => boolean, ms: number) =>
@@ -88,7 +97,7 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     }
     const battle = c.battle;
     if (battle) {
-      leaveAt = null;
+      forgetBuilding();
       const key = `${battle.id}:${battle.round}`;
       if (key !== lastRound) {
         lastRound = key;
@@ -99,25 +108,31 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     }
     const here = c.building;
     if (here === null) {
-      leaveAt = null;
+      forgetBuilding();
       await wait(() => c.building !== null || c.battle !== null, lookMs);
       continue;
     }
-    // In a building: stay a while, as somebody may arrive and fight, then go one or two steps.
-    leaveAt ??= Date.now() + dwell();
-    const left = leaveAt - Date.now();
+    // In a building: stay a while, as somebody may arrive and fight, then go one or two steps. A hunter that somebody is
+    // heading towards stays until the first of them arrives (an arrival starts a duel at once, so it need not wait for
+    // the others), for at most `pace.incomingWaitMs` (10.1 s, or 1.1 s at the fast pace); that wait replaces the regular one,
+    // it does not add to it.
+    const now = Date.now();
+    if (arrivedAt === null) {
+      arrivedAt = now;
+      leaveAt = now + dwell();
+    }
+    const hunts = hunting();
+    const incoming = hunts ? world.incomingTo(c.selfId, here, now) : null;
+    if (incoming !== null) {
+      holdUntil = Math.max(holdUntil ?? 0, Math.min(incoming, arrivedAt + pace.incomingWaitMs));
+    }
+    const left = (holdUntil ?? leaveAt ?? now) - now;
     if (left > 0) {
       await wait(() => c.battle !== null || c.building !== here, left);
       continue;
     }
-    leaveAt = null;
-    const hunts = hunting();
-    const target = hunts ? world.nearestOpponent(c.selfId, here, rng, Date.now()) : null;
-    if (hunts && target === null && world.destinations(c.selfId).length > 0) {
-      // Everyone this bot knows of is on a trip: wait a beat for one to arrive rather than chase one across the map.
-      leaveAt = Date.now() + scale * (500 + rng.nextInt(501));
-      continue;
-    }
+    forgetBuilding();
+    const target = hunts ? world.nearestOpponent(c.selfId, here, rng) : null;
     let to = target === null ? pickMove(world.map, here, rng) : moveToward(world.map, here, target, rng);
     if (to === here) to = pickMove(world.map, here, rng);
     c.send({ type: "TRAVEL", to });

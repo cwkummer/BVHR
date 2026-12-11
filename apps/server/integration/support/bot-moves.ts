@@ -96,15 +96,27 @@ export class World {
   }
 
   /**
-   * The building of the nearest other player who has arrived somewhere by `now` (fewest steps from `from`, ties broken
-   * at random), for a bot that wants a duel; null when nobody is known to be anywhere but `from` itself. A player still
-   * on a trip is not chased: two hunters that each went to where the other was heading would swap places for ever.
+   * The building of the nearest other player (fewest steps from `from`, ties broken at random), for a bot that wants a
+   * duel: where that player is, or, for one on a trip, where it is heading, since that is where it will be. Null when
+   * nobody is known to be anywhere but `from` itself.
    */
-  nearestOpponent(selfId: string, from: number, rng: RandomSource, now: number): number | null {
-    const found = this.destinations(selfId).filter((d) => d.building !== from && d.arrivesAt <= now);
+  nearestOpponent(selfId: string, from: number, rng: RandomSource): number | null {
+    const found = this.destinations(selfId).filter((d) => d.building !== from);
     if (found.length === 0) return null;
     const best = Math.min(...found.map((d) => stepsBetween(this.map, from, d.building)));
     const nearest = found.filter((d) => stepsBetween(this.map, from, d.building) === best);
     return nearest[rng.nextInt(nearest.length)].building;
+  }
+
+  /**
+   * When the first of the players heading for `building` arrives (epoch ms), or null if nobody is on the way there. A
+   * hunter in that building waits for them instead of leaving: an arrival where somebody stands starts a duel at once,
+   * so it need not wait for any others.
+   */
+  incomingTo(selfId: string, building: number, now: number): number | null {
+    const arrivals = this.destinations(selfId)
+      .filter((d) => d.building === building && d.arrivesAt > now)
+      .map((d) => d.arrivesAt);
+    return arrivals.length === 0 ? null : Math.min(...arrivals);
   }
 }

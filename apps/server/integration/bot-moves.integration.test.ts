@@ -75,18 +75,26 @@ describe("what bots know of other players", () => {
   test("the nearest other player's building is chosen, and nobody known gives null", () => {
     const rng = seededRandom(3);
     const world = new World(map);
-    expect(world.nearestOpponent("me", 0, rng, 10_000)).toBeNull();
+    expect(world.nearestOpponent("me", 0, rng)).toBeNull();
     world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 30, 1), trip("b", 12, 1), trip("c", 0, 1)] });
-    expect(world.nearestOpponent("me", 0, rng, 10_000)).toBe(12); // c is in the bot's own building: nothing to go to
+    expect(world.nearestOpponent("me", 0, rng)).toBe(12); // c is in the bot's own building: nothing to go to
   });
 
-  test("a player still on a trip is not chased, only one who has arrived", () => {
+  test("a player on a trip is met where it is heading", () => {
     const rng = seededRandom(3);
     const world = new World(map);
-    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 12, 1_000), trip("b", 30, 6_000)] }); // a arrives at 6,000; b at 11,000
-    expect(world.nearestOpponent("me", 0, rng, 5_000)).toBeNull(); // both still travelling
-    expect(world.nearestOpponent("me", 0, rng, 7_000)).toBe(12); // a has arrived, b has not
-    expect(world.nearestOpponent("me", 0, rng, 12_000)).toBe(12); // both arrived: the nearer one
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 1, 1_000), trip("b", 30, 6_000)] }); // a arrives at 6,000; b at 11,000
+    expect(world.nearestOpponent("me", 0, rng)).toBe(1); // the nearer destination, whether or not its player has arrived
+  });
+
+  test("a hunter waits for the first player heading for its building to arrive, not for the rest", () => {
+    const world = new World(map);
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 7, 1_000), trip("b", 7, 3_000), trip("c", 9, 1_000)] }); // arrive at 6,000, 8,000 and 6,000
+    expect(world.incomingTo("me", 7, 5_000)).toBe(6_000); // a is first; b's later arrival does not matter
+    expect(world.incomingTo("me", 7, 7_000)).toBe(8_000); // a has arrived (a duel began); b is still on the way
+    expect(world.incomingTo("me", 7, 8_000)).toBeNull(); // everybody has arrived
+    expect(world.incomingTo("me", 5, 5_000)).toBeNull(); // nobody is heading there
+    expect(world.incomingTo("a", 7, 5_000)).toBe(8_000); // a bot ignores itself
   });
 });
 
