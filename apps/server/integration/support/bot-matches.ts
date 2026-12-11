@@ -40,6 +40,8 @@ export function botServerVars(options: {
     DUEL_ACTION_GRACE_MS: String(pace.graceMs),
     MATCH_MIN_PLAYERS: String(players),
     MATCH_MAX_PLAYERS: String(players),
+    MATCH_NO_SHOW_SECONDS: String(pace.noShowSeconds),
+    MATCH_ABSENT_SECONDS: String(pace.absentSeconds),
     MATCH_START_WAIT_SECONDS: "30",
     MATCH_MAX_MINUTES: String(options.matchMinutes ?? pace.matchMinutes),
     ...(options.buildingsPerPlayer === undefined

@@ -104,8 +104,8 @@ export async function startServer(
       "--var",
       "GOOGLE_CLIENT_ID:integration-test",
       // A match starts one second after two players have queued (production: 15 seconds). The other timers are a
-      // tenth of production's (see `support/pace.ts`): rounds, the grace period for late choices, trip steps and the
-      // trip announcement batch. Players start in the buildings 0, 1, 2… in roster order (production: random ones).
+      // tenth of production's (see `support/pace.ts`): rounds, the grace period for late choices, trip steps, the
+      // trip announcement batch and the forfeit times for a player who never connects or stays away. Players start in the buildings 0, 1, 2… in roster order (production: random ones).
       // A test can override any of them.
       ...Object.entries({
         MATCH_START_WAIT_SECONDS: "1",
@@ -113,6 +113,8 @@ export async function startServer(
         DUEL_ACTION_GRACE_MS: String(FAST_PACE.graceMs),
         MATCH_TRAVEL_STEP_MS: String(STEP_MS),
         MATCH_TRIP_ANNOUNCE_MS: String(FAST_PACE.tripAnnounceMs),
+        MATCH_NO_SHOW_SECONDS: String(FAST_PACE.noShowSeconds),
+        MATCH_ABSENT_SECONDS: String(FAST_PACE.absentSeconds),
         MATCH_ORDERED_START: "1",
         ...options.vars,
       }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),

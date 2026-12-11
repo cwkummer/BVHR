@@ -18,7 +18,12 @@ beforeAll(async () => {
   server = await startServer(
     USERS.map((id) => ({ id, username: id.toUpperCase() })),
     {
-      vars: { MATCH_MAX_PLAYERS: "3", MATCH_MIN_PLAYERS: "2", MATCH_START_WAIT_SECONDS: "4" },
+      vars: {
+        MATCH_MAX_PLAYERS: "3",
+        MATCH_MIN_PLAYERS: "2",
+        MATCH_START_WAIT_SECONDS: "4",
+        MATCH_NO_SHOW_SECONDS: "30", // the tests connect to a room some seconds after its match starts
+      },
     },
   );
 }, 120_000);
