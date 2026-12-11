@@ -265,4 +265,29 @@ describe("alarm scheduling", () => {
     await s.schedule(2_000, 600); // after a clear nothing is armed: write
     expect(calls.at(-1)).toBe("set:2000");
   });
+
+  test("AlarmScheduler with a tick rounds a time still to come up to the next tick and never delays one that has passed", async () => {
+    const calls: string[] = [];
+    const storage = {
+      setAlarm: async (t: number) => {
+        calls.push(`set:${t}`);
+      },
+      deleteAlarm: async () => {
+        calls.push("delete");
+      },
+    } as unknown as DurableObjectStorage;
+    const s = new AlarmScheduler(storage, 100);
+    await s.schedule(1_001, 0);
+    expect(calls).toEqual(["set:1100"]);
+    await s.schedule(1_100, 0); // exactly on a tick stays there (and is already armed)
+    await s.schedule(1_150, 0); // the same alarm still comes first: nothing to write
+    expect(calls).toEqual(["set:1100"]);
+    await s.schedule(1_099, 0); // the same tick as the armed alarm: nothing to write either
+    expect(calls).toEqual(["set:1100"]);
+    await s.schedule(950, 0); // an earlier tick
+    expect(calls.at(-1)).toBe("set:1000");
+    await s.schedule(750, 800); // already past: not delayed to a tick
+    expect(calls.at(-1)).toBe("set:750");
+    expect(s.hasFutureAlarm(749)).toBe(true);
+  });
 });

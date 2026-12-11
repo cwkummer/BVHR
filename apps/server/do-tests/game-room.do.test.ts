@@ -768,3 +768,56 @@ describe("fewer statements", () => {
     expect(statements.filter(readsAbsent)).toHaveLength(1);
   });
 });
+
+describe("alarm ticks", () => {
+  const stepMs = 5_000;
+  const TICK = 100;
+  const settings = env as unknown as { MATCH_ALARM_TICK_MS: string };
+
+  /** A room made while the alarm tick is on (a room reads the setting when it starts). */
+  async function tickingMatch() {
+    settings.MATCH_ALARM_TICK_MS = String(TICK);
+    try {
+      return await parkedMatch(120);
+    } finally {
+      settings.MATCH_ALARM_TICK_MS = "0";
+    }
+  }
+
+  test("an alarm is set for the end of the tick the arrival falls in", async () => {
+    const { stub } = await tickingMatch();
+    await putIn(stub, "a", 0);
+    vi.setSystemTime(Math.floor(Date.now() / TICK) * TICK + 10); // 10 ms into a tick
+    await travel(stub, "a", 1);
+    const arrival = Date.now() + stepMs;
+    const alarm = (await inspect(stub)).alarm!;
+    expect(alarm % TICK).toBe(0);
+    expect(alarm).toBeGreaterThanOrEqual(arrival);
+    expect(alarm - arrival).toBeLessThan(TICK);
+  });
+
+  test("arrivals that fall in the same tick are completed by one alarm", async () => {
+    const { stub } = await tickingMatch();
+    await putIn(stub, "a", 0);
+    await putIn(stub, "b", 0);
+    vi.setSystemTime(Math.floor(Date.now() / TICK) * TICK + 10);
+    await travel(stub, "a", 1);
+    vi.setSystemTime(Date.now() + 30); // 30 ms later, still in the same tick
+    await travel(stub, "b", 1);
+    const alarm = (await inspect(stub)).alarm!;
+    // Both arrivals are due by the time of that one alarm.
+    vi.setSystemTime(alarm);
+    await runDurableObjectAlarm(stub);
+    const after = (await whereabouts(stub)).players;
+    expect(after.find((p) => p.id === "a")).toMatchObject({ building: 1, travelTo: null });
+    expect(after.find((p) => p.id === "b")).toMatchObject({ building: 1, travelTo: null });
+  });
+
+  test("with no tick the alarm is set for the arrival itself", async () => {
+    const { stub } = await parkedMatch(120);
+    await putIn(stub, "a", 0);
+    vi.setSystemTime(Math.floor(Date.now() / TICK) * TICK + 10);
+    await travel(stub, "a", 1);
+    expect((await inspect(stub)).alarm).toBe(Date.now() + stepMs);
+  });
+});

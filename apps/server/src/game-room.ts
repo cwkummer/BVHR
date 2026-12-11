@@ -160,7 +160,7 @@ export class GameRoom extends DurableObject<Env> {
     this.db = drizzle(storage, { logger: false });
     this.sql = storage.sql;
     this.hub = new SocketHub(ctx);
-    this.alarms = new AlarmScheduler(ctx.storage);
+    this.alarms = new AlarmScheduler(ctx.storage, matchConfigFromEnv(env).alarmTickMs);
     // Respond automatically to lightweight "ping" frames without waking or running full message handlers.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 
@@ -620,11 +620,11 @@ export class GameRoom extends DurableObject<Env> {
     if (this.checkAllBuildings) {
       this.checkAllBuildings = false;
       this.dirtyBuildings.clear();
-      inside = insideAnyBuilding(this.sql);
+      inside = insideAnyBuilding(this.sql, this.rosterCache);
     } else if (this.dirtyBuildings.size > 0) {
       const buildingIds = [...this.dirtyBuildings];
       this.dirtyBuildings.clear();
-      inside = insideBuildings(this.sql, buildingIds);
+      inside = insideBuildings(this.sql, this.rosterCache, buildingIds);
     } else {
       return;
     }

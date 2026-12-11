@@ -17,6 +17,8 @@ export default defineConfig({
           MATCH_MAX_PLAYERS: "3",
           // Players who never connect (the room tests have no sockets) forfeit after an hour, not 30 seconds.
           MATCH_NO_SHOW_SECONDS: "3600",
+          // The alarm goes off at exactly the time wanted, so the tests can check it; one describe turns the tick on.
+          MATCH_ALARM_TICK_MS: "0",
         },
       },
     })),

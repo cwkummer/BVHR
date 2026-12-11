@@ -62,8 +62,6 @@ test("the room's hand-written queries use the roster indexes instead of scanning
       dueArrivals: [ROSTER_SQL.dueArrivals, [1]],
       nextArrival: [ROSTER_SQL.nextArrival, []],
       absent: [ROSTER_SQL.absentPlayers, []],
-      insideBuildings: [ROSTER_SQL.insideBuildings(2), [1, 2]],
-      insideAny: [ROSTER_SQL.insideAnyBuilding, []],
       player: [ROSTER_SQL.playerRow, ["a"]],
     };
     const out: Record<string, string> = {};
@@ -80,8 +78,6 @@ test("the room's hand-written queries use the roster indexes instead of scanning
   expect(plans.dueArrivals).toContain("idx_roster_trips");
   expect(plans.nextArrival).toContain("idx_roster_trips");
   expect(plans.absent).toContain("idx_roster_absent");
-  expect(plans.insideBuildings).toContain("idx_roster_waiting");
-  expect(plans.insideAny).toContain("idx_roster_waiting");
   expect(plans.player).toContain("sqlite_autoindex_roster_1");
 });
 
@@ -111,11 +107,11 @@ test("the hand-written queries return exactly what the query builder's rows say"
 
     expect(byId(travellers(sql))).toEqual(byId(alive.filter((r) => r.travelTo !== null)));
     expect(byId(absentPlayers(sql))).toEqual(byId(alive.filter((r) => r.absentSince !== null)));
-    expect(byId(insideAnyBuilding(sql))).toEqual(byId(alive.filter((r) => r.travelTo === null)));
-    expect(byId(insideBuildings(sql, [2, 7]))).toEqual(
+    expect(byId(insideAnyBuilding(sql, new RosterCache()))).toEqual(byId(alive.filter((r) => r.travelTo === null)));
+    expect(byId(insideBuildings(sql, new RosterCache(), [2, 7]))).toEqual(
       byId(alive.filter((r) => r.travelTo === null && [2, 7].includes(r.buildingId))),
     );
-    expect(insideBuildings(sql, [])).toEqual([]);
+    expect(insideBuildings(sql, new RosterCache(), [])).toEqual([]);
     expect(dueArrivals(sql, 499).map((r) => r.playerId)).toEqual([]);
     // Together: by player id (not in the order the rows were written in, which is b first).
     expect(dueArrivals(sql, 500).map((r) => r.playerId)).toEqual(["a", "b"]);
@@ -200,6 +196,7 @@ test("the hand-written writes leave the same rows as the query builder statement
       const cache = new RosterCache();
       const ids = ["a", "b", "c", "d", "e"];
       for (const id of ids) playerRow(sql, cache, id); // every row is cached before the changes begin
+      insideAnyBuilding(sql, cache); // and the cache now holds the whole roster, which the pairing questions use
       const out: Record<string, unknown> = {};
       const step = (name: string, raw: () => void, builder: () => void) => {
         (how === "raw" ? raw : builder)();
@@ -207,6 +204,13 @@ test("the hand-written writes leave the same rows as the query builder statement
         // The cache has followed every change the same way the database did.
         if (how === "raw") {
           for (const id of ids) expect(cache.get(id), `${name}: ${id}`).toEqual(playerRow(sql, new RosterCache(), id));
+          // Who is inside which building, asked of the complete cache, is what the database says.
+          const byId = (rows: { playerId: string }[]) => [...rows].sort((x, y) => x.playerId.localeCompare(y.playerId));
+          const fresh = () => new RosterCache();
+          expect(byId(insideAnyBuilding(sql, cache)), `${name}: inside`).toEqual(byId(insideAnyBuilding(sql, fresh())));
+          expect(byId(insideBuildings(sql, cache, [0, 2, 3])), `${name}: buildings`).toEqual(
+            byId(insideBuildings(sql, fresh(), [0, 2, 3])),
+          );
         }
       };
 

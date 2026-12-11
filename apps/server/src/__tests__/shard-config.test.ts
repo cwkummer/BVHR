@@ -63,6 +63,7 @@ describe("matchConfigFromEnv", () => {
         MATCH_ABSENT_SECONDS: "20",
         MATCH_TRAVEL_STEP_MS: "200",
         MATCH_TRIP_ANNOUNCE_MS: "50",
+        MATCH_ALARM_TICK_MS: "250",
         MATCH_ORDERED_START: "1",
       }),
     ).toEqual({
@@ -74,6 +75,7 @@ describe("matchConfigFromEnv", () => {
       absentSeconds: 20,
       travelStepMs: 200,
       tripAnnounceMs: 50,
+      alarmTickMs: 250,
       orderedStart: true,
     });
   });
@@ -92,11 +94,20 @@ describe("matchConfigFromEnv", () => {
     for (const bad of ["abc", "-1", "60001", "1.5", ""]) {
       expect(matchConfigFromEnv({ MATCH_TRIP_ANNOUNCE_MS: bad }).tripAnnounceMs).toBe(1000);
     }
+    expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: "0" }).alarmTickMs).toBe(0); // 0 turns the tick off
+    for (const bad of ["abc", "-1", "5001", "1.5", ""]) {
+      expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: bad }).alarmTickMs).toBe(100);
+    }
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "0" }).orderedStart).toBe(false);
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "yes" }).orderedStart).toBe(false);
   });
 
   test("a real game takes 5 seconds a step and starts players in random buildings", () => {
-    expect(MATCH_CONFIG).toMatchObject({ travelStepMs: 5000, tripAnnounceMs: 1000, orderedStart: false });
+    expect(MATCH_CONFIG).toMatchObject({
+      travelStepMs: 5000,
+      tripAnnounceMs: 1000,
+      alarmTickMs: 100,
+      orderedStart: false,
+    });
   });
 });

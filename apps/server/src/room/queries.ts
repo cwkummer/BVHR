@@ -18,9 +18,7 @@ export const ROSTER_SQL = {
   dueArrivals: `SELECT ${ROSTER_COLUMNS} FROM roster WHERE place IS NULL AND travel_to IS NOT NULL AND arrives_at <= ? ORDER BY arrives_at ASC, player_id ASC`,
   nextArrival: "SELECT MIN(arrives_at) AS next FROM roster WHERE place IS NULL AND travel_to IS NOT NULL",
   absentPlayers: `SELECT ${ROSTER_COLUMNS} FROM roster WHERE place IS NULL AND absent_since IS NOT NULL`,
-  insideAnyBuilding: `SELECT ${ROSTER_COLUMNS} FROM roster WHERE place IS NULL AND travel_to IS NULL`,
-  insideBuildings: (count: number) =>
-    `SELECT ${ROSTER_COLUMNS} FROM roster WHERE place IS NULL AND travel_to IS NULL AND building_id IN (${Array(count).fill("?").join(", ")})`,
+  allRows: `SELECT ${ROSTER_COLUMNS} FROM roster`,
   playerRow: `SELECT ${ROSTER_COLUMNS} FROM roster WHERE player_id = ?`,
   nextRoundEnd: "SELECT MIN(round_ends_at) AS next FROM battles WHERE status = 'ACTIVE'",
   dueBattleIds: "SELECT id FROM battles WHERE status = 'ACTIVE' AND round_ends_at <= ?",
@@ -89,12 +87,22 @@ export const nextArrival = (sql: SqlStorage) => single(sql, ROSTER_SQL.nextArriv
 /** Alive players who are away from the match: the only ones who can forfeit. */
 export const absentPlayers = (sql: SqlStorage) => rows(sql, ROSTER_SQL.absentPlayers);
 
+/** Every roster row, read once and then kept in the cache (see `roster-cache.ts`). */
+const allRows = (sql: SqlStorage, cache: RosterCache): RosterRow[] => {
+  const cached = cache.all();
+  if (cached) return cached;
+  const read = rows(sql, ROSTER_SQL.allRows);
+  cache.fill(read);
+  return read;
+};
+
 /** Alive players inside the given buildings (not on a trip), in a duel or not: the ones who may be paired there. */
-export const insideBuildings = (sql: SqlStorage, buildingIds: number[]) =>
-  buildingIds.length === 0 ? [] : rows(sql, ROSTER_SQL.insideBuildings(buildingIds.length), ...buildingIds);
+export const insideBuildings = (sql: SqlStorage, cache: RosterCache, buildingIds: number[]) =>
+  allRows(sql, cache).filter((r) => r.place === null && r.travelTo === null && buildingIds.includes(r.buildingId));
 
 /** Every alive player inside a building. */
-export const insideAnyBuilding = (sql: SqlStorage) => rows(sql, ROSTER_SQL.insideAnyBuilding);
+export const insideAnyBuilding = (sql: SqlStorage, cache: RosterCache) =>
+  allRows(sql, cache).filter((r) => r.place === null && r.travelTo === null);
 
 /** One player, from the cache when the room has read them before (see `roster-cache.ts`). */
 export const playerRow = (sql: SqlStorage, cache: RosterCache, playerId: string): RosterRow | undefined => {

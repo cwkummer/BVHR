@@ -21,6 +21,11 @@ export type MatchConfig = {
   travelStepMs: number;
   /** Milliseconds the room waits before telling the players about the trips that have started (they go out together). */
   tripAnnounceMs: number;
+  /**
+   * Milliseconds the room's alarm is rounded up to: an alarm that is wanted at some time goes off at the next multiple
+   * of this, so events due within the same tick are handled by one alarm (each alarm has a fixed cost). 0 turns it off.
+   */
+  alarmTickMs: number;
   /** Test knob: players start in the buildings 0, 1, 2… in roster order, not in random ones. */
   orderedStart: boolean;
 };
@@ -34,6 +39,7 @@ export const MATCH_CONFIG: MatchConfig = {
   absentSeconds: 60,
   travelStepMs: TRAVEL_STEP_MS,
   tripAnnounceMs: 1000,
+  alarmTickMs: 100,
   orderedStart: false,
 };
 
@@ -46,6 +52,7 @@ export type MatchConfigEnv = {
   MATCH_ABSENT_SECONDS?: string;
   MATCH_TRAVEL_STEP_MS?: string;
   MATCH_TRIP_ANNOUNCE_MS?: string;
+  MATCH_ALARM_TICK_MS?: string;
   MATCH_ORDERED_START?: string;
 };
 
@@ -71,6 +78,7 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600),
     travelStepMs: intOr(env.MATCH_TRAVEL_STEP_MS, base.travelStepMs, 10, 60_000),
     tripAnnounceMs: intOr(env.MATCH_TRIP_ANNOUNCE_MS, base.tripAnnounceMs, 0, 60_000),
+    alarmTickMs: intOr(env.MATCH_ALARM_TICK_MS, base.alarmTickMs, 0, 5_000),
     orderedStart: env.MATCH_ORDERED_START === undefined ? base.orderedStart : env.MATCH_ORDERED_START.trim() === "1",
   };
 }
