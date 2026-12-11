@@ -15,6 +15,9 @@
  *   LOAD_TOTAL     matches played in all (default LOAD_MATCHES). When it is larger, a new match is queued as soon as one
  *                  ends, so LOAD_MATCHES stay running until the last ones finish
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
+ *   LOAD_PACE      "production" plays at the real pace (5 s per travel step, 2.75 s rounds, matches run to the 20-minute
+ *                  limit, so 120 matches at 20 a time take about two hours); default is fast pacing (100 ms, 400 ms)
+ *   LOAD_TICK_MS   MATCH_ALARM_TICK_MS for the run (default: the Worker's own default; 0 turns coalescing off)
  *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
  *                  core rounds run later, so raise it, e.g. 50 matches: 3000)
  *
@@ -27,7 +30,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { buildingMapOfSize } from "shared/building-map";
+import { buildingMapOfSize, TRAVEL_STEP_MS } from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
 import { seededRandom } from "../../src/duel/random";
@@ -48,11 +51,12 @@ const LEAD = intEnv("LOAD_LEAD", 1, 0, 10);
 const LEAVE_WHEN_OUT = (process.env.LOAD_LEAVE ?? "lose") !== "end";
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
-/** Fast pacing, so a whole match takes minutes at most. */
-const STEP_MS = 100;
-const ROUND_MS = 400;
-/** The match must be over by then. */
-const MATCH_TIMEOUT_MS = 8 * 60_000;
+/** Fast pacing by default, so a whole match takes minutes at most; LOAD_PACE=production plays at real speed. */
+const PRODUCTION_PACE = process.env.LOAD_PACE === "production";
+const STEP_MS = PRODUCTION_PACE ? TRAVEL_STEP_MS : 100;
+const ROUND_MS = PRODUCTION_PACE ? DUEL_CONFIG.ROUND_MS : 400;
+/** The match must be over by then (production pace plays to the 20-minute limit). */
+const MATCH_TIMEOUT_MS = PRODUCTION_PACE ? 24 * 60_000 : 8 * 60_000;
 /** A round may resolve this much later than its deadline plus the grace period (the 95th percentile). */
 const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
 /** Bots that drop their connection once and reconnect. */
@@ -75,6 +79,7 @@ beforeAll(async () => {
       MATCH_MAX_PLAYERS: String(PLAYERS),
       MATCH_START_WAIT_SECONDS: "30",
       MATCH_MAX_MINUTES: "20",
+      ...(process.env.LOAD_TICK_MS ? { MATCH_ALARM_TICK_MS: process.env.LOAD_TICK_MS } : {}),
       MATCH_STATS: "1", // the room and the D1 calls log what they did (see src/match-stats.ts)
     },
     keepAllLogs: true,
@@ -369,7 +374,7 @@ describe.skipIf(!enabled)(
         expect(percentile(late, 0.95)).toBeLessThan(MAX_P95_LATE_MS);
         expect(server.logs()).not.toMatch(/Uncaught|Unhandled|exceeded|out of memory/i);
       },
-      MATCH_TIMEOUT_MS + 120_000 + TOTAL * 10_000,
+      Math.ceil(TOTAL / MATCHES) * MATCH_TIMEOUT_MS + 120_000 + TOTAL * 10_000,
     );
   },
 );
