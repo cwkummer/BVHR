@@ -97,19 +97,20 @@ describe("matchConfigFromEnv", () => {
     for (const bad of ["abc", "-1", "60001", "1.5", ""]) {
       expect(matchConfigFromEnv({ MATCH_TRIP_ANNOUNCE_MS: bad }).tripAnnounceMs).toBe(1000);
     }
-    expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: "0" }).alarmTickMs).toBe(0); // 0 turns the tick off
+    expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: "100" }).alarmTickMs).toBe(100); // a tick can be switched on
+    expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: "0" }).alarmTickMs).toBe(0);
     for (const bad of ["abc", "-1", "5001", "1.5", ""]) {
-      expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: bad }).alarmTickMs).toBe(100);
+      expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: bad }).alarmTickMs).toBe(0); // the default: no tick
     }
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "0" }).orderedStart).toBe(false);
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "yes" }).orderedStart).toBe(false);
   });
 
-  test("a real game takes 5 seconds a step and starts players in random buildings", () => {
+  test("a real game takes 5 seconds a step, has no alarm tick and starts players in random buildings", () => {
     expect(MATCH_CONFIG).toMatchObject({
       travelStepMs: 5000,
       tripAnnounceMs: 1000,
-      alarmTickMs: 100,
+      alarmTickMs: 0,
       orderedStart: false,
     });
   });

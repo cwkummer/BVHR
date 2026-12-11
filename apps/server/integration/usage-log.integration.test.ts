@@ -54,19 +54,21 @@ describe("usage log", () => {
       burn.kill();
       const summary = log.stop();
       const lines = readFileSync(file, "utf8").trim().split("\n");
-      expect(lines[0]).toBe("seconds games worker_cpu_pct worker_mb test_cpu_pct test_mb");
+      expect(lines[0]).toBe("seconds games worker_cpu_pct worker_main_cpu_pct worker_mb test_cpu_pct test_mb");
       expect(lines.length).toBeGreaterThanOrEqual(3);
       for (const line of lines.slice(1)) {
         const cols = line.split(" ").map(Number);
-        expect(cols).toHaveLength(6);
+        expect(cols).toHaveLength(7);
         expect(cols[1]).toBe(7);
-        expect(cols[5]).toBeGreaterThan(0); // this process uses some memory
+        expect(cols[6]).toBeGreaterThan(0); // this process uses some memory
       }
       // The busy child is measured as the worker: about one core, and some memory.
       const last = lines.at(-1)?.split(" ").map(Number) ?? [];
       expect(last[2]).toBeGreaterThan(50);
-      expect(last[3]).toBeGreaterThan(0);
+      expect(last[3]).toBeGreaterThan(50); // a single-threaded child: its main thread is all of its CPU
+      expect(last[4]).toBeGreaterThan(0);
       expect(summary?.workerCpuMax).toBeGreaterThan(50);
+      expect(summary?.workerMainCpuMax).toBeGreaterThan(50);
       expect(summary?.file).toBe(file);
     } finally {
       delete process.env.LOAD_LOG;

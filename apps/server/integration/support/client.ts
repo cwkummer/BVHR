@@ -76,6 +76,10 @@ export class GameClient {
   readonly messages: ServerMessage[] = [];
   /** Whether an ELIMINATED or GAME_OVER message has arrived (kept as it comes, so polling it costs nothing). */
   ended = false;
+  /** Whether a GAME_OVER message has arrived (kept as it comes, so the load test can poll every room cheaply). */
+  gameOver = false;
+  /** Called with every message after the client has taken it in (the load test's bots share what they hear). */
+  tap: ((m: ServerMessage) => void) | null = null;
   /** When each message in `messages` arrived (the same index), in ms since the epoch. */
   readonly receivedAt: number[] = [];
   selfId = "";
@@ -88,6 +92,7 @@ export class GameClient {
   roomId = "";
   private ws!: WebSocket;
   private pinger: ReturnType<typeof setInterval> | null = null;
+  private readonly changeListeners = new Set<() => void>();
 
   constructor(
     private readonly server: TestServer,
@@ -149,6 +154,7 @@ export class GameClient {
     this.ws.onmessage = (e) => this.onMessage(e.data as string);
     this.ws.onclose = (e) => {
       this.closeCode = e.code;
+      this.notifyChange();
       if (this.pinger) clearInterval(this.pinger);
       this.pinger = null;
     };
@@ -201,10 +207,51 @@ export class GameClient {
         this.battle = null;
         break;
       case "ELIMINATED":
-      case "GAME_OVER":
         this.ended = true;
         break;
+      case "GAME_OVER":
+        this.ended = true;
+        this.gameOver = true;
+        break;
     }
+    this.tap?.(m);
+    // Messages that cannot change what a bot does (the match count, kill notices, other players' trips) wake nobody.
+    if (m.type !== "MATCH_UPDATE" && m.type !== "PLAYER_KILLED" && m.type !== "TRIPS_STARTED") this.notifyChange();
+  }
+
+  private notifyChange() {
+    if (this.changeListeners.size === 0) return;
+    const listeners = [...this.changeListeners];
+    this.changeListeners.clear();
+    for (const wake of listeners) wake();
+  }
+
+  /**
+   * Resolves at the next change to what this client knows about itself (its building, its duel, being out, the match
+   * ending, the socket closing), or after `timeoutMs`, whichever comes first. Check the state you wait for in the same
+   * turn as the call: nothing can change between your check and this call registering.
+   */
+  nextChange(timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.changeListeners.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, Math.max(0, timeoutMs));
+      this.changeListeners.add(wake);
+    });
+  }
+
+  /** Waits (without polling) until `done()` is true; resolves false if `timeoutMs` passes first. */
+  async waitForChange(done: () => boolean, timeoutMs: number): Promise<boolean> {
+    const end = Date.now() + timeoutMs;
+    while (!done()) {
+      const left = end - Date.now();
+      if (left <= 0) return false;
+      await this.nextChange(left);
+    }
+    return true;
   }
 
   send(msg: ClientMessage): void {

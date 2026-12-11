@@ -18,12 +18,15 @@
  *   LOAD_PACE      "production" plays at the real pace (5 s per travel step, 2.75 s rounds, matches run to the 20-minute
  *                  limit, so 120 matches at 20 a time take about two hours); default is fast pacing (100 ms, 400 ms)
  *   LOAD_BUILDINGS_PER_PLAYER  buildings on the map for every player (default 4, as in the game)
- *   LOAD_TICK_MS   MATCH_ALARM_TICK_MS for the run (default: the Worker's own default; 0 turns coalescing off)
+ *   LOAD_TICK_MS   MATCH_ALARM_TICK_MS for the run (default: the Worker's own default, 0 = no coalescing)
  *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
  *                  core rounds run later, so raise it, e.g. 50 matches: 3000)
  *
- * The bots travel (mostly between a few busy buildings, so that duels happen), fight (one choice in ten is Flee),
- * and a few of them drop their connection and come back. The test checks that every match ends with everyone
+ * The bots travel one step (80%) or two steps (20%) at a time, wait in each building for 1 to 2 s (one time in five) or 3 to 8 s,
+ * fight (one choice in ten is Flee), and a few of them drop their connection and come back. Five minutes into a match
+ * half of the bots turn aggressive: they wait only 1 to 2 s and head for the nearest player they have heard of, to start
+ * a duel (they only know of trips, as the room announces nothing else). At the fast pace the times shrink in proportion
+ * to the travel step. The test checks that every match ends with everyone
  * placed once, that nothing closes a socket unexpectedly, that no round resolves far later than its deadline and
  * that the Worker logs no crash, then prints a report. Numbers from a local run only compare one change with
  * another: they say little about Cloudflare's real latency.
@@ -35,6 +38,7 @@ import { buildingMapOfSize, TRAVEL_STEP_MS } from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
 import { seededRandom } from "../../src/duel/random";
+import { moveToward, pickMove, World } from "../support/bot-moves";
 import { GameClient, post, sleep, waitUntil } from "../support/client";
 import { startServer, type TestServer } from "../support/server";
 import { describeUsage, startUsageLog, type UsageLog } from "../support/usage-log";
@@ -57,9 +61,12 @@ const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 const PRODUCTION_PACE = process.env.LOAD_PACE === "production";
 const STEP_MS = PRODUCTION_PACE ? TRAVEL_STEP_MS : 100;
 const ROUND_MS = PRODUCTION_PACE ? DUEL_CONFIG.ROUND_MS : 400;
+/** Bot times (waits in buildings, when the aggressive ones start hunting) are the real ones scaled by the travel step. */
+const SCALE = STEP_MS / TRAVEL_STEP_MS;
+const HUNT_AFTER_MS = 5 * 60_000 * SCALE;
+/** The longest a bot goes without looking at its state, in case a wake-up is missed. */
+const LOOK_MS = 1_000;
 /** The match must be over by then (production pace plays to the 20-minute limit). */
-/** How often a bot looks at its state: the pace is slow enough in production mode that 100 ms is plenty. */
-const POLL_MS = PRODUCTION_PACE ? 100 : 30;
 const MATCH_TIMEOUT_MS = PRODUCTION_PACE ? 24 * 60_000 : 8 * 60_000;
 /** A round may resolve this much later than its deadline plus the grace period (the 95th percentile). */
 const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
@@ -98,21 +105,29 @@ afterAll(async () => {
 const finished = (c: GameClient) => c.ended;
 
 /** One bot: travels, fights, and drops once if it is a dropper. Runs until the player is out or the match is over. */
-async function play(c: GameClient, buildings: number, seed: number, drops: boolean, matchStart: number) {
+async function play(c: GameClient, world: World, seed: number, drops: boolean, hunter: boolean, matchStart: number) {
   const rng = seededRandom(seed);
-  const pick = () => {
-    const hot = Math.min(6, buildings); // most trips go to a few busy buildings, so players meet
-    return rng.nextInt(10) < 7 ? rng.nextInt(hot) : rng.nextInt(buildings);
-  };
   const dropAt = matchStart + 3_000 + rng.nextInt(5_000);
   let dropped = !drops;
   let lastRound = "";
+  let leaveAt: number | null = null; // when to leave the building the bot is in
+  const hunting = () => hunter && Date.now() - matchStart >= HUNT_AFTER_MS;
+  /** How long to stay in a building: 1 to 2 s one time in five (and always when hunting), otherwise 3 to 8 s. */
+  const dwell = () =>
+    SCALE * (hunting() || rng.nextInt(10) < 2 ? 1_000 + rng.nextInt(1_001) : 3_000 + rng.nextInt(5_001));
+  const dropDue = () => !dropped && Date.now() > dropAt;
+  /** Waits for `done()` (or the match to end, or the bot's drop to be due) for at most `ms`. */
+  const wait = (done: () => boolean, ms: number) =>
+    c.waitForChange(
+      () => finished(c) || !c.isOpen || dropDue() || done(),
+      Math.min(ms, LOOK_MS, dropped ? ms : Math.max(1, dropAt - Date.now() + 1)),
+    );
   while (!finished(c) && Date.now() - matchStart < MATCH_TIMEOUT_MS) {
     if (!c.isOpen) {
-      await sleep(50);
+      await c.nextChange(50);
       continue;
     }
-    if (!dropped && Date.now() > dropAt) {
+    if (dropDue()) {
       dropped = true;
       await c.close();
       await sleep(1_500);
@@ -121,27 +136,34 @@ async function play(c: GameClient, buildings: number, seed: number, drops: boole
     }
     const battle = c.battle;
     if (battle) {
+      leaveAt = null;
       const key = `${battle.id}:${battle.round}`;
       if (key !== lastRound) {
         lastRound = key;
         c.chooseAction(rng.nextInt(10) === 0 ? "FLEE" : "ATTACK");
       }
-      await sleep(POLL_MS);
+      await wait(() => c.battle !== battle, LOOK_MS); // a round resolved, or the duel ended
       continue;
     }
     const here = c.building;
     if (here === null) {
-      await sleep(POLL_MS);
+      leaveAt = null;
+      await wait(() => c.building !== null || c.battle !== null, LOOK_MS);
       continue;
     }
-    await sleep(rng.nextInt(600)); // wait in the building a little: somebody may arrive and fight
-    if (c.battle || c.building !== here) continue;
-    let to = pick();
-    if (to === here) to = (to + 1) % buildings;
+    // In a building: stay a while, as somebody may arrive and fight, then go one or two steps.
+    leaveAt ??= Date.now() + dwell();
+    const left = leaveAt - Date.now();
+    if (left > 0) {
+      await wait(() => c.battle !== null || c.building !== here, left);
+      continue;
+    }
+    leaveAt = null;
+    const target = hunting() ? world.nearestOpponent(c.selfId, here, rng) : null;
+    let to = target === null ? pickMove(world.map, here, rng) : moveToward(world.map, here, target, rng);
+    if (to === here) to = pickMove(world.map, here, rng);
     c.send({ type: "TRAVEL", to });
-    await waitUntil(() => c.building !== here || c.battle !== null || finished(c), 3_000, "the trip to start").catch(
-      () => {},
-    );
+    await c.waitForChange(() => c.building !== here || c.battle !== null || finished(c), 3_000);
   }
 }
 
@@ -191,6 +213,7 @@ describe.skipIf(!enabled)(
       async () => {
         const rooms = new Map<string, GameClient[]>();
         const roomStart = new Map<string, number>();
+        const worlds = new Map<string, World>(); // what each match's bots have heard of everybody's trips
 
         // How far behind the test process itself runs: a busy test process makes every number below look worse.
         const lag: number[] = [];
@@ -227,8 +250,16 @@ describe.skipIf(!enabled)(
           rooms.set(c.roomId, members);
           members.push(c);
           if (members.length === PLAYERS) roomStart.set(c.roomId, Date.now());
-          const buildings = buildingMapOfSize(c.all("SYNC_STATE")[0].match.buildingCount).count;
-          await play(c, buildings, SEED * 1000 + batch * 100 + i, i < DROPPERS, Date.now());
+          let world = worlds.get(c.roomId);
+          if (!world) {
+            world = new World(buildingMapOfSize(c.all("SYNC_STATE")[0].match.buildingCount));
+            worlds.set(c.roomId, world);
+          }
+          const heard = world;
+          c.messages.forEach((m) => heard.observe(m));
+          c.tap = (m) => heard.observe(m);
+          // Half of the bots (every second one) turn aggressive after five minutes.
+          await play(c, world, SEED * 1000 + batch * 100 + i, i < DROPPERS, i % 2 === 0, Date.now());
           // A player who is out goes back to the lobby at once, as a real player does (the room lets them go).
           if (LEAVE_WHEN_OUT) await post(server, "/api/match/leave", c.userId);
         };
@@ -247,7 +278,7 @@ describe.skipIf(!enabled)(
         const watcher = setInterval(() => {
           for (const [id, members] of rooms) {
             if (roomOver.has(id) || members.length < PLAYERS) continue;
-            if (members.some((c) => c.all("GAME_OVER").length > 0)) {
+            if (members.some((c) => c.gameOver)) {
               roomOver.add(id);
               inFlight--;
             }

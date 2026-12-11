@@ -1,0 +1,73 @@
+/** The load test's bot moves and what bots can know of others (pure: no server needed). */
+import { describe, expect, test } from "bun:test";
+import { buildingMapOfSize, stepsBetween } from "shared/building-map";
+import type { Trip } from "shared/protocol";
+import { seededRandom } from "../src/duel/random";
+import { moveToward, pickMove, ring, stepsToMove, World } from "./support/bot-moves";
+
+const map = buildingMapOfSize(80);
+
+describe("bot moves", () => {
+  test("a move is one step 80% of the time and two steps 20% of the time", () => {
+    const rng = seededRandom(5);
+    const counts = { 1: 0, 2: 0 };
+    for (let i = 0; i < 10_000; i++) counts[stepsToMove(rng)]++;
+    expect(counts[1]).toBeGreaterThan(7_700);
+    expect(counts[1]).toBeLessThan(8_300);
+    for (let i = 0; i < 2_000; i++) {
+      const from = i % map.count;
+      const steps = stepsBetween(map, from, pickMove(map, from, rng));
+      expect([1, 2]).toContain(steps);
+    }
+  });
+
+  test("a ring holds the buildings exactly that many steps away", () => {
+    expect(ring(map, 0, 2).every((b) => stepsBetween(map, 0, b) === 2)).toBe(true);
+    expect(ring(map, 40, 1)).toHaveLength(8);
+    expect(ring(map, 40, 2)).toHaveLength(16);
+  });
+
+  test("a map of one or two buildings still gives a move", () => {
+    expect(pickMove(buildingMapOfSize(2), 0, seededRandom(1))).toBe(1);
+  });
+
+  test("moving toward a target ends within two steps of it or closer than before", () => {
+    const rng = seededRandom(9);
+    expect(moveToward(map, 0, 11, rng)).toBe(11); // two steps away: go straight there
+    for (let i = 0; i < 500; i++) {
+      const from = rng.nextInt(map.count);
+      const target = rng.nextInt(map.count);
+      const to = moveToward(map, from, target, rng);
+      const before = stepsBetween(map, from, target);
+      if (before > 0) expect([1, 2]).toContain(stepsBetween(map, from, to));
+      if (before > 2) expect(stepsBetween(map, to, target)).toBeLessThan(before);
+    }
+  });
+});
+
+const trip = (playerId: string, to: number, departedAt: number): Trip => ({
+  playerId,
+  username: `n-${playerId}`,
+  from: 0,
+  to,
+  departedAt,
+  arrivesAt: departedAt + 5_000,
+});
+
+describe("what bots know of other players", () => {
+  test("the newest trip of each player is where they are heading; the dead and the bot itself are left out", () => {
+    const world = new World(map);
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 3, 100), trip("b", 40, 100), trip("me", 7, 100)] });
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 5, 200), trip("a", 4, 150)] }); // out of order
+    world.observe({ type: "PLAYER_KILLED", winnerName: "n-a", loserName: "n-b" });
+    expect(world.destinations("me").map((d) => [d.playerId, d.building])).toEqual([["a", 5]]);
+  });
+
+  test("the nearest other player's building is chosen, and nobody known gives null", () => {
+    const rng = seededRandom(3);
+    const world = new World(map);
+    expect(world.nearestOpponent("me", 0, rng)).toBeNull();
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 30, 1), trip("b", 12, 1), trip("c", 0, 1)] });
+    expect(world.nearestOpponent("me", 0, rng)).toBe(12); // c is in the bot's own building: nothing to go to
+  });
+});
