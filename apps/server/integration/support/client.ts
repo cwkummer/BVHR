@@ -74,6 +74,8 @@ export async function waitForMatch(
 
 export class GameClient {
   readonly messages: ServerMessage[] = [];
+  /** Whether an ELIMINATED or GAME_OVER message has arrived (kept as it comes, so polling it costs nothing). */
+  ended = false;
   /** When each message in `messages` arrived (the same index), in ms since the epoch. */
   readonly receivedAt: number[] = [];
   selfId = "";
@@ -197,6 +199,10 @@ export class GameClient {
         break;
       case "BATTLE_ENDED":
         this.battle = null;
+        break;
+      case "ELIMINATED":
+      case "GAME_OVER":
+        this.ended = true;
         break;
     }
   }

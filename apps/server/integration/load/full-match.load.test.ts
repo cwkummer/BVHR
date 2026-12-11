@@ -17,6 +17,7 @@
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
  *   LOAD_PACE      "production" plays at the real pace (5 s per travel step, 2.75 s rounds, matches run to the 20-minute
  *                  limit, so 120 matches at 20 a time take about two hours); default is fast pacing (100 ms, 400 ms)
+ *   LOAD_BUILDINGS_PER_PLAYER  buildings on the map for every player (default 4, as in the game)
  *   LOAD_TICK_MS   MATCH_ALARM_TICK_MS for the run (default: the Worker's own default; 0 turns coalescing off)
  *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
  *                  core rounds run later, so raise it, e.g. 50 matches: 3000)
@@ -49,6 +50,7 @@ const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const LEAD = intEnv("LOAD_LEAD", 1, 0, 10);
 const LEAVE_WHEN_OUT = (process.env.LOAD_LEAVE ?? "lose") !== "end";
+const BUILDINGS_PER_PLAYER = intEnv("LOAD_BUILDINGS_PER_PLAYER", 4, 1, 8);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing by default, so a whole match takes minutes at most; LOAD_PACE=production plays at real speed. */
@@ -56,6 +58,8 @@ const PRODUCTION_PACE = process.env.LOAD_PACE === "production";
 const STEP_MS = PRODUCTION_PACE ? TRAVEL_STEP_MS : 100;
 const ROUND_MS = PRODUCTION_PACE ? DUEL_CONFIG.ROUND_MS : 400;
 /** The match must be over by then (production pace plays to the 20-minute limit). */
+/** How often a bot looks at its state: the pace is slow enough in production mode that 100 ms is plenty. */
+const POLL_MS = PRODUCTION_PACE ? 100 : 30;
 const MATCH_TIMEOUT_MS = PRODUCTION_PACE ? 24 * 60_000 : 8 * 60_000;
 /** A round may resolve this much later than its deadline plus the grace period (the 95th percentile). */
 const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
@@ -80,6 +84,7 @@ beforeAll(async () => {
       MATCH_START_WAIT_SECONDS: "30",
       MATCH_MAX_MINUTES: "20",
       ...(process.env.LOAD_TICK_MS ? { MATCH_ALARM_TICK_MS: process.env.LOAD_TICK_MS } : {}),
+      MATCH_BUILDINGS_PER_PLAYER: String(BUILDINGS_PER_PLAYER),
       MATCH_STATS: "1", // the room and the D1 calls log what they did (see src/match-stats.ts)
     },
     keepAllLogs: true,
@@ -90,7 +95,7 @@ afterAll(async () => {
   await server?.stop();
 });
 
-const finished = (c: GameClient) => c.all("ELIMINATED").length > 0 || c.all("GAME_OVER").length > 0;
+const finished = (c: GameClient) => c.ended;
 
 /** One bot: travels, fights, and drops once if it is a dropper. Runs until the player is out or the match is over. */
 async function play(c: GameClient, buildings: number, seed: number, drops: boolean, matchStart: number) {
@@ -121,12 +126,12 @@ async function play(c: GameClient, buildings: number, seed: number, drops: boole
         lastRound = key;
         c.chooseAction(rng.nextInt(10) === 0 ? "FLEE" : "ATTACK");
       }
-      await sleep(30);
+      await sleep(POLL_MS);
       continue;
     }
     const here = c.building;
     if (here === null) {
-      await sleep(30);
+      await sleep(POLL_MS);
       continue;
     }
     await sleep(rng.nextInt(600)); // wait in the building a little: somebody may arrive and fight
@@ -280,11 +285,18 @@ describe.skipIf(!enabled)(
           expect(over, `match ${room} to finish`).toBeDefined();
           const { results } = over;
           resultsByRoom.push(results);
-          expect(results.endedBy).toBe("last_standing");
+          // At real pace a match usually runs to its time limit, and then every survivor shares first place.
+          expect(PRODUCTION_PACE ? ["last_standing", "time_limit"] : ["last_standing"]).toContain(results.endedBy);
           expect(results.placements).toHaveLength(PLAYERS);
           expect(new Set(results.placements.map((p) => p.playerId)).size).toBe(PLAYERS);
-          expect(results.placements.filter((p) => p.place === 1)).toHaveLength(1);
-          expect(results.winnerId).not.toBeNull();
+          const firsts = results.placements.filter((p) => p.place === 1);
+          if (results.endedBy === "last_standing") {
+            expect(firsts).toHaveLength(1);
+            expect(results.winnerId).not.toBeNull();
+          } else {
+            expect(firsts.length).toBeGreaterThanOrEqual(1);
+            expect(results.winnerId).toBe(firsts.length === 1 ? firsts[0].playerId : null);
+          }
           // Everybody who heard of their own elimination was told the place the results give them.
           for (const c of members) {
             for (const e of c.all("ELIMINATED")) {

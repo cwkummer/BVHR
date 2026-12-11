@@ -17,9 +17,9 @@ export const FLEE_STEPS = 1;
 
 export type BuildingMap = { count: number; cols: number; rows: number };
 
-/** The map for a match with `players` players. */
-export function buildingMapFor(players: number): BuildingMap {
-  const count = Math.max(1, Math.floor(players)) * BUILDINGS_PER_PLAYER;
+/** The map for a match with `players` players (`perPlayer` buildings each, normally `BUILDINGS_PER_PLAYER`). */
+export function buildingMapFor(players: number, perPlayer: number = BUILDINGS_PER_PLAYER): BuildingMap {
+  const count = Math.max(1, Math.floor(players)) * perPlayer;
   return buildingMapOfSize(count);
 }
 

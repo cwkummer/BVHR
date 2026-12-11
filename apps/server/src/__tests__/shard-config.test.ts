@@ -64,6 +64,7 @@ describe("matchConfigFromEnv", () => {
         MATCH_TRAVEL_STEP_MS: "200",
         MATCH_TRIP_ANNOUNCE_MS: "50",
         MATCH_ALARM_TICK_MS: "250",
+        MATCH_BUILDINGS_PER_PLAYER: "2",
         MATCH_ORDERED_START: "1",
       }),
     ).toEqual({
@@ -76,12 +77,14 @@ describe("matchConfigFromEnv", () => {
       travelStepMs: 200,
       tripAnnounceMs: 50,
       alarmTickMs: 250,
+      buildingsPerPlayer: 2,
       orderedStart: true,
     });
   });
 
   test("ignores invalid values and never lets the minimum exceed the maximum or drop below 2", () => {
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "abc", MATCH_START_WAIT_SECONDS: "-1" })).toEqual(MATCH_CONFIG);
+    expect(matchConfigFromEnv({ MATCH_BUILDINGS_PER_PLAYER: "0" }).buildingsPerPlayer).toBe(4);
     expect(matchConfigFromEnv({ MATCH_MIN_PLAYERS: "1" }).minPlayers).toBe(MATCH_CONFIG.minPlayers);
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "4", MATCH_MIN_PLAYERS: "9" }).minPlayers).toBe(4);
     expect(matchConfigFromEnv({ MATCH_MAX_PLAYERS: "21" }).maxPlayers).toBe(MATCH_CONFIG.maxPlayers); // 20 is the most

@@ -190,7 +190,7 @@ export class GameRoom extends DurableObject<Env> {
   async initMatch(spec: MatchSpec): Promise<void> {
     if (this.getMatch()) return;
     const now = Date.now();
-    const map = buildingMapFor(spec.players.length);
+    const map = buildingMapFor(spec.players.length, matchConfigFromEnv(this.env).buildingsPerPlayer);
     this.cachedMap = map;
     const starts = startingBuildings(map, spec.players.length, this.rng, matchConfigFromEnv(this.env).orderedStart);
     this.ctx.storage.transactionSync(() => {
@@ -307,7 +307,7 @@ export class GameRoom extends DurableObject<Env> {
 
   /** The match's map: four buildings per rostered player. */
   private map(): BuildingMap {
-    this.cachedMap ??= buildingMapFor(this.rosterCounts().total);
+    this.cachedMap ??= buildingMapFor(this.rosterCounts().total, matchConfigFromEnv(this.env).buildingsPerPlayer);
     return this.cachedMap;
   }
 
