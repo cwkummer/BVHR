@@ -1,4 +1,5 @@
 import { BUILDINGS_PER_PLAYER, TRAVEL_STEP_MS } from "shared/building-map";
+import { LIVENESS_CHECK_MS, SOCKET_SILENCE_MS } from "./room/liveness";
 
 /**
  * Tunable numbers of a match, in one place. Defaults can be overridden per deployment with the optional
@@ -17,6 +18,12 @@ export type MatchConfig = {
   noShowSeconds: number;
   /** Seconds a player who dropped may stay away before they forfeit. */
   absentSeconds: number;
+  /** Milliseconds a socket may stay silent (no ping) before the room treats its player as disconnected. */
+  socketSilenceMs: number;
+  /** Milliseconds between the room's looks for silent sockets while any are open. */
+  livenessCheckMs: number;
+  /** Milliseconds a finished match waits before trying again to record its result after a failure. */
+  finalizeRetryMs: number;
   /** Milliseconds one step of a trip takes (5 seconds in a real game; tests shorten it). */
   travelStepMs: number;
   /** Milliseconds the room waits before telling the players about the trips that have started (they go out together). */
@@ -41,6 +48,9 @@ export const MATCH_CONFIG: MatchConfig = {
   maxMinutes: 20,
   noShowSeconds: 30,
   absentSeconds: 60,
+  socketSilenceMs: SOCKET_SILENCE_MS,
+  livenessCheckMs: LIVENESS_CHECK_MS,
+  finalizeRetryMs: 5_000,
   travelStepMs: TRAVEL_STEP_MS,
   tripAnnounceMs: 1000,
   alarmTickMs: 0,
@@ -55,6 +65,9 @@ export type MatchConfigEnv = {
   MATCH_MAX_MINUTES?: string;
   MATCH_NO_SHOW_SECONDS?: string;
   MATCH_ABSENT_SECONDS?: string;
+  MATCH_SOCKET_SILENCE_MS?: string;
+  MATCH_LIVENESS_CHECK_MS?: string;
+  MATCH_FINALIZE_RETRY_MS?: string;
   MATCH_TRAVEL_STEP_MS?: string;
   MATCH_TRIP_ANNOUNCE_MS?: string;
   MATCH_ALARM_TICK_MS?: string;
@@ -82,6 +95,9 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     maxMinutes: intOr(env.MATCH_MAX_MINUTES, base.maxMinutes, 1, 24 * 60),
     noShowSeconds: intOr(env.MATCH_NO_SHOW_SECONDS, base.noShowSeconds, 1, 3600),
     absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600),
+    socketSilenceMs: intOr(env.MATCH_SOCKET_SILENCE_MS, base.socketSilenceMs, 200, 300_000),
+    livenessCheckMs: intOr(env.MATCH_LIVENESS_CHECK_MS, base.livenessCheckMs, 50, 60_000),
+    finalizeRetryMs: intOr(env.MATCH_FINALIZE_RETRY_MS, base.finalizeRetryMs, 50, 60_000),
     travelStepMs: intOr(env.MATCH_TRAVEL_STEP_MS, base.travelStepMs, 10, 60_000),
     tripAnnounceMs: intOr(env.MATCH_TRIP_ANNOUNCE_MS, base.tripAnnounceMs, 0, 60_000),
     alarmTickMs: intOr(env.MATCH_ALARM_TICK_MS, base.alarmTickMs, 0, 5_000),

@@ -20,8 +20,9 @@ export function botUsers(count: number, prefix: string): SeedUser[] {
 }
 
 /**
- * The Worker settings for bots playing matches of `players` at `pace`: every timer of the pace, a match that starts the
- * moment its whole roster has queued (the roster is never split) and random starting buildings.
+ * The Worker settings for bots playing matches of `players`: a match that starts the moment its whole roster has queued
+ * (the roster is never split), random starting buildings and the time limit of the pace. The timers of the pace itself
+ * (steps, rounds, forfeits, liveness) are set by `startServer({ pace })`.
  */
 export function botServerVars(options: {
   pace: Pace;
@@ -34,14 +35,8 @@ export function botServerVars(options: {
   const { pace, players } = options;
   return {
     MATCH_ORDERED_START: "0",
-    MATCH_TRAVEL_STEP_MS: String(pace.stepMs),
-    MATCH_TRIP_ANNOUNCE_MS: String(pace.tripAnnounceMs),
-    DUEL_ROUND_MS: String(pace.roundMs),
-    DUEL_ACTION_GRACE_MS: String(pace.graceMs),
     MATCH_MIN_PLAYERS: String(players),
     MATCH_MAX_PLAYERS: String(players),
-    MATCH_NO_SHOW_SECONDS: String(pace.noShowSeconds),
-    MATCH_ABSENT_SECONDS: String(pace.absentSeconds),
     MATCH_START_WAIT_SECONDS: "30",
     MATCH_MAX_MINUTES: String(options.matchMinutes ?? pace.matchMinutes),
     ...(options.buildingsPerPlayer === undefined

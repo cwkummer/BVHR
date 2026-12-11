@@ -25,6 +25,7 @@ const clients: GameClient[] = [];
 
 beforeAll(async () => {
   server = await startServer(users, {
+    pace: FAST_PACE,
     vars: botServerVars({ pace: FAST_PACE, players: PLAYERS, matchMinutes: 1 }),
   });
 }, 120_000);

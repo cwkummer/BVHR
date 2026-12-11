@@ -68,8 +68,19 @@ export async function waitForMatch(
     }
     if (Date.now() > deadline) throw new Error(`${userId} was not put into a match within ${timeoutMs}ms`);
     // The real client polls every second; `/api/join` allows 120 requests a minute per user.
-    await sleep(1_000);
+    await sleep(clientTimings.lobbyPollMs);
   }
+}
+
+/**
+ * How the test clients behave toward the room: how often they ping and poll the lobby. The real client's values by default;
+ * `startServer` sets them from the pace its server runs at (`useClientPace`), so a client never pings slower than its server allows.
+ */
+export const clientTimings = { pingMs: 5_000, lobbyPollMs: 1_000 };
+
+export function useClientPace(pace: { pingMs: number; lobbyPollMs: number }): void {
+  clientTimings.pingMs = pace.pingMs;
+  clientTimings.lobbyPollMs = pace.lobbyPollMs;
 }
 
 export class GameClient {
@@ -164,12 +175,12 @@ export class GameClient {
       this.ws.onopen = () => resolve();
       this.ws.onerror = () => reject(new Error(`WebSocket to ${roomId} failed for ${this.userId}`));
     });
-    // Like the real client, ping every 5 s: the room drops a socket that has been silent for 15 s.
+    // Like the real client, ping every 5 s (less at a faster pace): the room drops a socket that has been silent for 15 s (less).
     const ws = this.ws;
     if (this.pinger) clearInterval(this.pinger);
     this.pinger = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-    }, 5_000);
+    }, clientTimings.pingMs);
     if (options.expectSync !== false) await this.waitFor("SYNC_STATE", undefined, 5_000, mark);
   }
 

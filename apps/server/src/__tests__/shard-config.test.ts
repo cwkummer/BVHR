@@ -61,6 +61,9 @@ describe("matchConfigFromEnv", () => {
         MATCH_MAX_MINUTES: "5",
         MATCH_NO_SHOW_SECONDS: "10",
         MATCH_ABSENT_SECONDS: "20",
+        MATCH_SOCKET_SILENCE_MS: "1500",
+        MATCH_LIVENESS_CHECK_MS: "500",
+        MATCH_FINALIZE_RETRY_MS: "600",
         MATCH_TRAVEL_STEP_MS: "200",
         MATCH_TRIP_ANNOUNCE_MS: "50",
         MATCH_ALARM_TICK_MS: "250",
@@ -74,6 +77,9 @@ describe("matchConfigFromEnv", () => {
       maxMinutes: 5,
       noShowSeconds: 10,
       absentSeconds: 20,
+      socketSilenceMs: 1500,
+      livenessCheckMs: 500,
+      finalizeRetryMs: 600,
       travelStepMs: 200,
       tripAnnounceMs: 50,
       alarmTickMs: 250,
@@ -101,6 +107,13 @@ describe("matchConfigFromEnv", () => {
     expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: "0" }).alarmTickMs).toBe(0);
     for (const bad of ["abc", "-1", "5001", "1.5", ""]) {
       expect(matchConfigFromEnv({ MATCH_ALARM_TICK_MS: bad }).alarmTickMs).toBe(0); // the default: no tick
+    }
+    for (const bad of ["abc", "199", "300001", "1.5", ""]) {
+      expect(matchConfigFromEnv({ MATCH_SOCKET_SILENCE_MS: bad }).socketSilenceMs).toBe(15_000);
+    }
+    for (const bad of ["abc", "49", "60001", "1.5", ""]) {
+      expect(matchConfigFromEnv({ MATCH_LIVENESS_CHECK_MS: bad }).livenessCheckMs).toBe(5_000);
+      expect(matchConfigFromEnv({ MATCH_FINALIZE_RETRY_MS: bad }).finalizeRetryMs).toBe(5_000);
     }
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "0" }).orderedStart).toBe(false);
     expect(matchConfigFromEnv({ MATCH_ORDERED_START: "yes" }).orderedStart).toBe(false);

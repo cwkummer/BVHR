@@ -3,7 +3,7 @@
 These tests drive a **real** Worker, `GameRoom` Durable Object and local D1 over HTTP and WebSockets, the
 same way the browser client does. Each test file boots its own `wrangler dev` against a throwaway database, with every timer at a tenth of
 its production length (`support/pace.ts`, set in `support/server.ts`): 275 ms duel rounds (`DUEL_ROUND_MS`) with a 25 ms grace period for late
-choices (`DUEL_ACTION_GRACE_MS`), 500 ms trip steps, trips announced after 100 ms, and forfeit after 3 s without connecting or 6 s away. The load test's fast pace uses the same timers. Each test file starts from an empty database, never touches your `.wrangler` dev state, and needs
+choices (`DUEL_ACTION_GRACE_MS`), 500 ms trip steps, trips announced after 100 ms, forfeit after 3 s without connecting or 6 s away, and clients that ping every second to a room that checks every second and drops a socket silent for 3 s (`MATCH_LIVENESS_CHECK_MS`, `MATCH_SOCKET_SILENCE_MS`; the ping, the check and the limit are not a tenth of production's 5 s and 15 s, which would leave too little margin). A client polls the lobby every second at that pace, as in production, not every 100 ms: joins are limited to 120 a minute per user, which no pace changes. The load test's fast pace uses the same timers. Each test file starts from an empty database, never touches your `.wrangler` dev state, and needs
 no network access, secrets or Google account (session tokens are signed with a test secret).
 
 ```

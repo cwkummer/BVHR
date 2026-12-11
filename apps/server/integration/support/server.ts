@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mintSessionToken, mintWsTicket } from "../../src/auth";
-import { FAST_PACE } from "./pace";
+import { useClientPace } from "./client";
+import { FAST_PACE, type Pace } from "./pace";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const SECRET = "integration-test-secret-0123456789abcdef"; // must satisfy the 32-character minimum
@@ -64,8 +65,15 @@ function run(cmd: string[]): void {
  */
 export async function startServer(
   users: SeedUser[],
-  options: { vars?: Record<string, string>; keepAllLogs?: boolean } = {},
+  options: {
+    vars?: Record<string, string>;
+    keepAllLogs?: boolean;
+    /** The timers the Worker runs at (and the test clients with it); default a tenth of production, see `pace.ts`. */
+    pace?: Pace;
+  } = {},
 ): Promise<TestServer> {
+  const pace = options.pace ?? FAST_PACE;
+  useClientPace(pace);
   const stateDir = mkdtempSync(join(tmpdir(), "bvhr-it-"));
   // wrangler refuses to start when the configured static-assets directory is missing, as on a fresh checkout
   // or in CI where the client has not been built. These tests never request a static file, so an empty one is fine.
@@ -105,16 +113,20 @@ export async function startServer(
       "GOOGLE_CLIENT_ID:integration-test",
       // A match starts one second after two players have queued (production: 15 seconds). The other timers are a
       // tenth of production's (see `support/pace.ts`): rounds, the grace period for late choices, trip steps, the
-      // trip announcement batch and the forfeit times for a player who never connects or stays away. Players start in the buildings 0, 1, 2… in roster order (production: random ones).
+      // trip announcement batch, the forfeit times for a player who never connects or stays away, and the liveness check
+      // (ping, silence limit, check interval) and the finalize retry. Players start in the buildings 0, 1, 2… in roster order (production: random ones).
       // A test can override any of them.
       ...Object.entries({
         MATCH_START_WAIT_SECONDS: "1",
-        DUEL_ROUND_MS: String(ROUND_MS),
-        DUEL_ACTION_GRACE_MS: String(FAST_PACE.graceMs),
-        MATCH_TRAVEL_STEP_MS: String(STEP_MS),
-        MATCH_TRIP_ANNOUNCE_MS: String(FAST_PACE.tripAnnounceMs),
-        MATCH_NO_SHOW_SECONDS: String(FAST_PACE.noShowSeconds),
-        MATCH_ABSENT_SECONDS: String(FAST_PACE.absentSeconds),
+        DUEL_ROUND_MS: String(pace.roundMs),
+        DUEL_ACTION_GRACE_MS: String(pace.graceMs),
+        MATCH_TRAVEL_STEP_MS: String(pace.stepMs),
+        MATCH_TRIP_ANNOUNCE_MS: String(pace.tripAnnounceMs),
+        MATCH_NO_SHOW_SECONDS: String(pace.noShowSeconds),
+        MATCH_ABSENT_SECONDS: String(pace.absentSeconds),
+        MATCH_SOCKET_SILENCE_MS: String(pace.socketSilenceMs),
+        MATCH_LIVENESS_CHECK_MS: String(pace.livenessCheckMs),
+        MATCH_FINALIZE_RETRY_MS: String(pace.finalizeRetryMs),
         MATCH_ORDERED_START: "1",
         ...options.vars,
       }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),

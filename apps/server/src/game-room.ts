@@ -64,7 +64,7 @@ import {
 } from "./room/duels";
 import { dueForfeits, type ForfeitTimes, nextForfeitDeadline } from "./room/forfeit";
 import { KeyedSerialQueue } from "./room/keyed-queue";
-import { isSilent, LIVENESS_CHECK_MS } from "./room/liveness";
+import { isSilent } from "./room/liveness";
 import { type Occupant, pairWaitingPlayers } from "./room/pairing";
 import {
   absentPlayers,
@@ -98,7 +98,6 @@ import { SocketHub } from "./room/socket-hub";
 import { fleeDestinations, startingBuildings } from "./room/travel";
 
 /** How long to wait before retrying the final D1 write of a finished match. */
-const FINALIZE_RETRY_MS = 5_000;
 
 /** What the lobby tells a new room: its id, region, fixed roster and how long the match may last. */
 export type MatchSpec = {
@@ -431,7 +430,7 @@ export class GameRoom extends DurableObject<Env> {
    */
   private dropSilentSockets(now: number): void {
     for (const { ws, playerId, heardAt } of this.hub.openSockets()) {
-      if (!isSilent(heardAt, now)) continue;
+      if (!isSilent(heardAt, now, matchConfigFromEnv(this.env).socketSilenceMs)) continue;
       try {
         ws.close(1001, "No ping");
       } catch {
@@ -914,7 +913,7 @@ export class GameRoom extends DurableObject<Env> {
       await d1Run(this.env.DB, { sql: finishSql, params: [now, match.resultsJson, match.id] });
     } catch (err) {
       console.error(`Match ${match.id} is over but could not be finalized yet; retrying:`, err);
-      this.finalizeRetryAt = Date.now() + FINALIZE_RETRY_MS;
+      this.finalizeRetryAt = Date.now() + matchConfigFromEnv(this.env).finalizeRetryMs;
       return;
     }
     if (statsEnabled(this.env)) {
@@ -962,7 +961,7 @@ export class GameRoom extends DurableObject<Env> {
         // The next player due to forfeit for being away too long.
         finished ? undefined : nextForfeitDeadline(rows, (id) => inDuel.has(id), this.forfeitTimes()),
         // While anyone is connected, look for sockets that have gone silent.
-        finished || this.hub.openCount() === 0 ? undefined : Date.now() + LIVENESS_CHECK_MS,
+        finished || this.hub.openCount() === 0 ? undefined : Date.now() + matchConfigFromEnv(this.env).livenessCheckMs,
       ]),
     );
   }
@@ -976,8 +975,8 @@ export class GameRoom extends DurableObject<Env> {
   async alarm() {
     this.alarms.reset();
     const now = Date.now();
-    // Silent sockets only need looking for every `LIVENESS_CHECK_MS`, not at each of the many alarms a match has.
-    if (now - this.lastLivenessCheck >= LIVENESS_CHECK_MS) {
+    // Silent sockets only need looking for every `livenessCheckMs`, not at each of the many alarms a match has.
+    if (now - this.lastLivenessCheck >= matchConfigFromEnv(this.env).livenessCheckMs) {
       this.lastLivenessCheck = now;
       this.dropSilentSockets(now);
     }

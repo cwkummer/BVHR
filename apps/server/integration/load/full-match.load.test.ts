@@ -82,6 +82,7 @@ const clients: GameClient[] = [];
 beforeAll(async () => {
   if (!enabled) return;
   server = await startServer(users, {
+    pace: PACE,
     vars: {
       ...botServerVars({
         pace: PACE,
