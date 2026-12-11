@@ -34,7 +34,11 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { buildingMapOfSize, TRAVEL_STEP_MS } from "shared/building-map";
+import {
+  buildingMapOfSize,
+  BUILDINGS_PER_PLAYER as GAME_BUILDINGS_PER_PLAYER,
+  TRAVEL_STEP_MS,
+} from "shared/building-map";
 import { DUEL_CONFIG } from "shared/duel-config";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults, type ServerMessage } from "shared/protocol";
 import { seededRandom } from "../../src/duel/random";
@@ -54,7 +58,7 @@ const MATCHES = intEnv("LOAD_MATCHES", 1, 1, 100);
 const TOTAL = intEnv("LOAD_TOTAL", MATCHES, MATCHES, 500);
 const LEAD = intEnv("LOAD_LEAD", 1, 0, 10);
 const LEAVE_WHEN_OUT = (process.env.LOAD_LEAVE ?? "lose") !== "end";
-const BUILDINGS_PER_PLAYER = intEnv("LOAD_BUILDINGS_PER_PLAYER", 4, 1, 8);
+const BUILDINGS_PER_PLAYER = intEnv("LOAD_BUILDINGS_PER_PLAYER", GAME_BUILDINGS_PER_PLAYER, 1, 8);
 const SEED = intEnv("LOAD_SEED", 1, 1, 2 ** 31);
 
 /** Fast pacing by default, so a whole match takes minutes at most; LOAD_PACE=production plays at real speed. */

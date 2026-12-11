@@ -12,7 +12,7 @@
     "test:integration": "cd apps/server && sh scripts/run-integration.sh",
     "test:load": "cd apps/server && LOAD_TEST=1 bun test ./integration/load --timeout 900000",
     "test:load:match": "cd apps/server && LOAD_TEST=1 bun test ./integration/load/full-match.load.test.ts --timeout 900000",
-    "test:load:match:production": "cd apps/server && LOAD_TEST=1 LOAD_PACE=production LOAD_BUILDINGS_PER_PLAYER=2 LOAD_MATCHES=20 LOAD_TOTAL=120 LOAD_MAX_P95_MS=5000 bun test ./integration/load/full-match.load.test.ts --timeout 10800000",
+    "test:load:match:production": "cd apps/server && LOAD_TEST=1 LOAD_PACE=production LOAD_MATCHES=20 LOAD_TOTAL=120 LOAD_MAX_P95_MS=5000 bun test ./integration/load/full-match.load.test.ts --timeout 10800000",
     "test:load:lobby": "cd apps/server && LOAD_TEST=1 bun test ./integration/load/lobby.load.test.ts --timeout 900000",
     "test:load:crowd": "cd apps/server && LOAD_TEST=1 LOAD_QUEUE=1000 LOAD_ARRIVAL=5 bun test ./integration/load/lobby.load.test.ts --timeout 900000",
     "lint": "biome check .",
