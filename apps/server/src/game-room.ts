@@ -133,6 +133,9 @@ export class GameRoom extends DurableObject<Env> {
   private finalizeRetryAt: number | null = null;
   // Set once the room has wiped its storage after the match; it then refuses everything.
   private wiped = false;
+  // Trips that have started but are not yet announced, and the timer that announces them.
+  private tripBatch: Trip[] = [];
+  private tripTimer: ReturnType<typeof setTimeout> | null = null;
   // What this room has done, logged as the match ends when `MATCH_STATS=1` (see `match-stats.ts`).
   private readonly stats = new RoomStats();
   // The roster's size and how many are still alive (see `rosterCounts`); null until counted, and again after an elimination.
@@ -531,7 +534,7 @@ export class GameRoom extends DurableObject<Env> {
     if (!isBuildingId(map, to) || to === entry.buildingId) return;
     const stepMs = matchConfigFromEnv(this.env).travelStepMs;
     const trip = this.startTripInTx(entry, to, stepsBetween(map, entry.buildingId, to) * stepMs, now);
-    this.hub.broadcast({ type: "TRIP_STARTED", trip });
+    this.announceTrip(trip);
     this.sendSelf(entry.playerId, {
       ...entry,
       travelTo: trip.to,
@@ -542,6 +545,31 @@ export class GameRoom extends DurableObject<Env> {
     // only needs to be no later than that; the full recomputation happens when the alarm goes off.
     if (this.alarms.hasFutureAlarm()) await this.alarms.schedule(trip.arrivesAt);
     else await this.syncNextAlarm();
+  }
+
+  /**
+   * Tells everyone about a trip that has started. The trips of one second go out together, in one message to each
+   * player, because sending to every socket is the room's biggest cost and a busy room starts many trips a second.
+   * The batch lives in memory: if the room restarts within that second, its trips are not announced (the players'
+   * own `SELF_UPDATE`s are not delayed, and a reconnecting player gets the trips in progress from `SYNC_STATE`).
+   */
+  private announceTrip(trip: Trip): void {
+    const delayMs = matchConfigFromEnv(this.env).tripAnnounceMs;
+    if (delayMs === 0) {
+      this.hub.broadcast({ type: "TRIPS_STARTED", trips: [trip] });
+      return;
+    }
+    this.tripBatch.push(trip);
+    this.tripTimer ??= setTimeout(() => this.flushTrips(), delayMs);
+  }
+
+  /** Sends the trips announced since the last time, as one message. */
+  private flushTrips(): void {
+    this.tripTimer = null;
+    const trips = this.tripBatch;
+    this.tripBatch = [];
+    if (this.wiped || trips.length === 0) return;
+    this.hub.broadcast({ type: "TRIPS_STARTED", trips });
   }
 
   /** Writes the start of a trip (call inside `transactionSync` when it must commit with other writes). */
@@ -771,7 +799,7 @@ export class GameRoom extends DurableObject<Env> {
       participantIds,
       log,
     });
-    for (const trip of outcome.trips) this.hub.broadcast({ type: "TRIP_STARTED", trip });
+    for (const trip of outcome.trips) this.announceTrip(trip);
     for (const id of participantIds) this.sendSelf(id);
     if (resolved.defeatedId) {
       this.hub.broadcast({ type: "PLAYER_KILLED", winnerName: winnerName!, loserName: name(resolved.defeatedId) });
@@ -889,6 +917,9 @@ export class GameRoom extends DurableObject<Env> {
       console.log(`[match-stats] ${JSON.stringify(summary)}`);
     }
     this.wiped = true;
+    if (this.tripTimer) clearTimeout(this.tripTimer);
+    this.tripTimer = null;
+    this.tripBatch = [];
     this.rosterCache.clear();
     this.cachedMatch = null;
     this.hub.closeAll(CLOSE_MATCH_OVER, "Match over");

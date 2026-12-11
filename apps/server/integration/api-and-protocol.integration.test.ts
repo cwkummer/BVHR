@@ -175,7 +175,7 @@ describe("what a connected player can send", () => {
     await sleep(200);
     expect(ca.isOpen).toBe(true);
     expect(server.logs()).not.toContain("Uncaught");
-    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
+    expect(ca.tripAnnouncements()).toHaveLength(0);
     // Still answers a real command.
     await ca.travelTo(elsewhere(ca, cb));
   });
@@ -186,7 +186,7 @@ describe("what a connected player can send", () => {
     ca.sendRaw(JSON.stringify({ type: "TRAVEL", to: elsewhere(ca, cb), padding: "x".repeat(2_000) }));
     await sleep(500);
     expect(ca.building).toBe(start);
-    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
+    expect(ca.tripAnnouncements()).toHaveLength(0);
     expect(ca.isOpen).toBe(true);
     await ca.travelTo(elsewhere(ca, cb));
   });
@@ -199,8 +199,8 @@ describe("what a connected player can send", () => {
     }
     ca.send({ type: "TRAVEL", to: undefined as never });
     await sleep(500);
-    expect(ca.all("TRIP_STARTED")).toHaveLength(0);
-    expect(cb.all("TRIP_STARTED")).toHaveLength(0);
+    expect(ca.tripAnnouncements()).toHaveLength(0);
+    expect(cb.tripAnnouncements()).toHaveLength(0);
     expect(ca.building).toBe(here);
     expect(ca.isOpen).toBe(true);
   });
@@ -212,9 +212,9 @@ describe("what a connected player can send", () => {
     for (let i = 0; i < 300; i++) ca.send({ type: "TRAVEL", to: i % 2 === 0 ? first : second });
     await sleep(600);
     expect(ca.isOpen).toBe(true);
-    const trips = cb.all("TRIP_STARTED").filter((m) => m.trip.playerId === ca.selfId);
+    const trips = cb.tripAnnouncements().filter((t) => t.playerId === ca.selfId);
     expect(trips).toHaveLength(1);
-    expect(trips[0].trip.to).toBe(first);
+    expect(trips[0].to).toBe(first);
     await waitUntil(() => ca.building === first, 5_000, "the trip to finish where it was headed");
   });
 
@@ -235,7 +235,7 @@ describe("what a connected player can send", () => {
     cb.send({ type: "TRAVEL", to: elsewhere(ca, cb, 1) });
     await sleep(500);
     // Nobody in a duel goes anywhere, so there is no trip to announce.
-    expect(ca.all("TRIP_STARTED", mark)).toHaveLength(0);
-    expect(cb.all("TRIP_STARTED", markB)).toHaveLength(0);
+    expect(ca.tripAnnouncements(mark)).toHaveLength(0);
+    expect(cb.tripAnnouncements(markB)).toHaveLength(0);
   });
 });

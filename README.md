@@ -80,7 +80,9 @@ The room is the authoritative game server for one match. It is created by the lo
   5 seconds per step, where a step is one cell in any of the 8 directions (`MATCH_TRAVEL_STEP_MS` shortens it and
   `MATCH_ORDERED_START=1` puts players in buildings 0, 1, 2… instead of random ones; both are for tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
   departure and arrival time); players inside buildings are invisible, and each client only knows its own building,
-  trip and HP. A reconnecting client gets only the trips in progress.
+  trip and HP. A reconnecting client gets only the trips in progress. The room announces trips (`TRIPS_STARTED`)
+  in batches, once per second (`MATCH_TRIP_ANNOUNCE_MS`, 0 to announce at once), so that a busy room sends each
+  player one message instead of one per trip; the traveller's own `SELF_UPDATE` is not delayed.
 - **Stats.** Every time a player joins a lobby they pick a build (5/4/3 assigned to Attack, Defense and
   Stamina in any order, or 4/4/4). The choice is sent with `/api/join`, kept in the lobby queue and then on the
   match roster, and applies to **that game only**; the next lobby asks again. Weapon and armor bonuses are gear on the

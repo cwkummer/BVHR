@@ -19,6 +19,8 @@ export type MatchConfig = {
   absentSeconds: number;
   /** Milliseconds one step of a trip takes (5 seconds in a real game; tests shorten it). */
   travelStepMs: number;
+  /** Milliseconds the room waits before telling the players about the trips that have started (they go out together). */
+  tripAnnounceMs: number;
   /** Test knob: players start in the buildings 0, 1, 2… in roster order, not in random ones. */
   orderedStart: boolean;
 };
@@ -31,6 +33,7 @@ export const MATCH_CONFIG: MatchConfig = {
   noShowSeconds: 30,
   absentSeconds: 60,
   travelStepMs: TRAVEL_STEP_MS,
+  tripAnnounceMs: 1000,
   orderedStart: false,
 };
 
@@ -42,6 +45,7 @@ export type MatchConfigEnv = {
   MATCH_NO_SHOW_SECONDS?: string;
   MATCH_ABSENT_SECONDS?: string;
   MATCH_TRAVEL_STEP_MS?: string;
+  MATCH_TRIP_ANNOUNCE_MS?: string;
   MATCH_ORDERED_START?: string;
 };
 
@@ -66,6 +70,7 @@ export function matchConfigFromEnv(env: MatchConfigEnv, base: MatchConfig = MATC
     noShowSeconds: intOr(env.MATCH_NO_SHOW_SECONDS, base.noShowSeconds, 1, 3600),
     absentSeconds: intOr(env.MATCH_ABSENT_SECONDS, base.absentSeconds, 1, 3600),
     travelStepMs: intOr(env.MATCH_TRAVEL_STEP_MS, base.travelStepMs, 10, 60_000),
+    tripAnnounceMs: intOr(env.MATCH_TRIP_ANNOUNCE_MS, base.tripAnnounceMs, 0, 60_000),
     orderedStart: env.MATCH_ORDERED_START === undefined ? base.orderedStart : env.MATCH_ORDERED_START.trim() === "1",
   };
 }

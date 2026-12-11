@@ -121,11 +121,11 @@ describe("disconnecting during a duel", () => {
     await b.waitFor("BATTLE_STARTED");
 
     // One player drops while the duel is being played; they still fight on (the default action is Attack).
-    const tripsBefore = c.all("TRIP_STARTED").length;
+    const tripsBefore = c.tripAnnouncements().length;
     await b.close();
     await sleep(150);
     // Nobody else is told anything: the duel is still going.
-    expect(c.all("TRIP_STARTED")).toHaveLength(tripsBefore);
+    expect(c.tripAnnouncements()).toHaveLength(tripsBefore);
     expect(a.all("BATTLE_ENDED")).toHaveLength(0);
 
     const end = await a.waitFor("BATTLE_ENDED", undefined, 30_000);

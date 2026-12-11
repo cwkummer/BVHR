@@ -79,13 +79,13 @@ describe("trips", () => {
 
     const left = Date.now();
     a.send({ type: "TRAVEL", to: far });
-    const announced = await b.waitFor("TRIP_STARTED");
-    expect(announced.trip).toMatchObject({ playerId: a.userId, from, to: far });
-    expect(announced.trip.arrivesAt - announced.trip.departedAt).toBe(steps * STEP_MS);
+    const announced = await b.waitForTrip();
+    expect(announced).toMatchObject({ playerId: a.userId, from, to: far });
+    expect(announced.arrivesAt - announced.departedAt).toBe(steps * STEP_MS);
     // While on the road the player is in no building.
     const own = await a.waitFor("SELF_UPDATE", (m) => m.self.trip !== null);
-    expect(own.self).toMatchObject({ buildingId: null, trip: announced.trip });
-    expect(a.all("TRIP_STARTED")[0].trip).toEqual(announced.trip); // the traveller hears of it too
+    expect(own.self).toMatchObject({ buildingId: null, trip: announced });
+    expect(a.tripAnnouncements()[0]).toEqual(announced); // the traveller hears of it too
 
     await waitUntil(() => a.building === far, 15_000, "the traveller to arrive");
     expect(Date.now() - left).toBeGreaterThanOrEqual(steps * STEP_MS - 50);
@@ -102,7 +102,7 @@ describe("trips", () => {
     )!;
     const mark = a.mark();
     a.send({ type: "TRAVEL", to: diagonal });
-    const trip = (await a.waitFor("TRIP_STARTED", undefined, 5_000, mark)).trip;
+    const trip = await a.waitForTrip(undefined, 5_000, mark);
     expect(trip.arrivesAt - trip.departedAt).toBe(STEP_MS);
   }, 30_000);
 });
@@ -111,7 +111,7 @@ describe("what is hidden", () => {
   /** Message types a player who is not in a duel can receive. */
   const BYSTANDER_TYPES = new Set<ServerMessage["type"]>([
     "SYNC_STATE",
-    "TRIP_STARTED",
+    "TRIPS_STARTED",
     "SELF_UPDATE",
     "PLAYER_KILLED",
     "MATCH_UPDATE",
@@ -124,8 +124,8 @@ describe("what is hidden", () => {
     // B travels to A's building. B's trip is public (name, route, times); A, who has not moved, is not mentioned.
     await b.travelTo(home);
     await a.waitFor("BATTLE_STARTED");
-    const trips = c.all("TRIP_STARTED");
-    expect(trips.map((m) => m.trip.playerId)).toEqual(["l2"]);
+    const trips = c.tripAnnouncements();
+    expect(trips.map((t) => t.playerId)).toEqual(["l2"]);
     const seen = JSON.stringify(c.messages);
     expect(seen).not.toContain("l1");
     expect(seen).not.toContain("L1");
@@ -149,7 +149,7 @@ describe("what is hidden", () => {
       stepsBetween(map, from, id) > stepsBetween(map, from, best) ? id : best,
     );
     b.send({ type: "TRAVEL", to: far });
-    await c.waitFor("TRIP_STARTED");
+    await c.waitForTrip();
 
     await c.close();
     const mark = c.mark();

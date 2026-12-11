@@ -226,8 +226,8 @@ export function useGameRoom(
             setSelf(msg.self);
             break;
 
-          case "TRIP_STARTED":
-            setTrips((prev) => ({ ...prev, [msg.trip.playerId]: msg.trip }));
+          case "TRIPS_STARTED":
+            setTrips((prev) => ({ ...prev, ...Object.fromEntries(msg.trips.map((t) => [t.playerId, t])) }));
             break;
 
           case "PLAYER_KILLED": {

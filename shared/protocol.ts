@@ -160,8 +160,10 @@ export type ServerMessage =
   | { type: "ELIMINATED"; place: number; playersTotal: number }
   // The match is over; sent to everyone still connected, then the room closes their sockets (`CLOSE_MATCH_OVER`).
   | { type: "GAME_OVER"; results: MatchResults }
-  // Someone (anyone) set off on a trip; the same message tells the traveller about their own trip.
-  | { type: "TRIP_STARTED"; trip: Trip }
+  // Trips that started since the last announcement (anyone's: the traveller is told too). The room announces trips in
+  // batches, at most once per `tripAnnounceMs` (one second by default), so that a busy room sends one message to
+  // each player instead of one per trip. A trip may therefore be announced up to that long after it started.
+  | { type: "TRIPS_STARTED"; trips: Trip[] }
   // The receiving player's own state changed (arrived in a building, hit points after a duel).
   | { type: "SELF_UPDATE"; self: SelfState }
   // A duel ended in a death. Sent to everyone, by name only: nothing about where it happened.

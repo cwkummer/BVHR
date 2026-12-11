@@ -1,7 +1,7 @@
 /**
  * A scripted game client over the real HTTP API and WebSocket protocol, plus small polling helpers.
  */
-import type { BattleState, ClientMessage, DuelAction, SelfState, ServerMessage } from "shared/protocol";
+import type { BattleState, ClientMessage, DuelAction, SelfState, ServerMessage, Trip } from "shared/protocol";
 import type { TestServer } from "./server";
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -231,6 +231,18 @@ export class GameClient {
   /** All received messages of a type. */
   all<T extends ServerMessage["type"]>(type: T, from = 0): Extract<ServerMessage, { type: T }>[] {
     return this.messages.slice(from).filter((m): m is Extract<ServerMessage, { type: T }> => m.type === type);
+  }
+
+  /** Every trip announced at or after message index `from`, in the order announced (the room sends them in batches). */
+  tripAnnouncements(from = 0): Trip[] {
+    return this.all("TRIPS_STARTED", from).flatMap((m) => m.trips);
+  }
+
+  /** Resolves with the first announced trip (matching `pred`) at or after message index `from`. */
+  async waitForTrip(pred?: (t: Trip) => boolean, timeoutMs = 5_000, from = 0): Promise<Trip> {
+    const find = () => this.tripAnnouncements(from).find((t) => !pred || pred(t));
+    await waitUntil(() => find() !== undefined, timeoutMs, `${this.userId} to hear of a trip`);
+    return find()!;
   }
 
   /** Resolves with the first message of `type` (matching `pred`) at or after index `from`. */

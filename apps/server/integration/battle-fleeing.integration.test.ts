@@ -32,7 +32,7 @@ describe("fleeing", () => {
     expect(a.all("ROUND_RESOLVED")).toHaveLength(1);
 
     // Alice starts a one-step trip to a building next to the one she fled from; everyone sees it.
-    const trip = (await c.waitFor("TRIP_STARTED", (m) => m.trip.playerId === "alice6")).trip;
+    const trip = await c.waitForTrip((t) => t.playerId === "alice6");
     expect(neighbours(buildingMapFor(3), home)).toContain(trip.to);
     expect(trip).toMatchObject({ username: "Alice6", from: home });
     expect(trip.arrivesAt - trip.departedAt).toBe(STEP_MS);
@@ -55,7 +55,7 @@ describe("fleeing", () => {
     const home = a.building!;
     await a.waitFor("BATTLE_STARTED");
     await b.waitFor("BATTLE_STARTED");
-    const tripsBefore = a.all("TRIP_STARTED").length;
+    const tripsBefore = a.tripAnnouncements().length;
     a.chooseAction("FLEE");
     b.chooseAction("FLEE");
     const end = await a.waitFor("BATTLE_ENDED", undefined, 10_000);
@@ -65,10 +65,10 @@ describe("fleeing", () => {
     const round = a.all("ROUND_RESOLVED")[0].round;
     expect(round.attacks).toHaveLength(0);
 
-    await waitUntil(() => a.all("TRIP_STARTED").length >= tripsBefore + 2, 5_000, "both flee trips to be announced");
-    const fleeTrips = a.all("TRIP_STARTED").slice(tripsBefore);
-    const tripA = fleeTrips.find((m) => m.trip.playerId === "alice7")!.trip;
-    const tripB = fleeTrips.find((m) => m.trip.playerId === "bob7")!.trip;
+    await waitUntil(() => a.tripAnnouncements().length >= tripsBefore + 2, 5_000, "both flee trips to be announced");
+    const fleeTrips = a.tripAnnouncements().slice(tripsBefore);
+    const tripA = fleeTrips.find((t) => t.playerId === "alice7")!;
+    const tripB = fleeTrips.find((t) => t.playerId === "bob7")!;
     const next = neighbours(buildingMapFor(2), home);
     expect(next).toContain(tripA.to);
     expect(next).toContain(tripB.to);
@@ -85,7 +85,7 @@ describe("fleeing", () => {
     await a.waitFor("BATTLE_STARTED");
     a.chooseAction("FLEE");
     await a.waitFor("BATTLE_ENDED", undefined, 10_000);
-    const trip = (await a.waitFor("TRIP_STARTED", (m) => m.trip.playerId === "fleea")).trip;
+    const trip = await a.waitForTrip((t) => t.playerId === "fleea");
     await waitUntil(() => a.building === trip.to, 5_000, "the fleer to arrive next door");
     // Travelling back into the building where the other player is waiting starts a new duel at once.
     const mark = a.mark();

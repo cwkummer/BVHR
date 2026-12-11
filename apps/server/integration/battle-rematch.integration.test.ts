@@ -60,7 +60,7 @@ describe("after a duel", () => {
     // B is alone in their building: nothing holds them there.
     const mark = b.mark();
     await b.travelTo(11);
-    expect(b.all("TRIP_STARTED", mark).map((m) => m.trip.playerId)).toEqual(["bob3"]);
+    expect(b.tripAnnouncements(mark).map((t) => t.playerId)).toEqual(["bob3"]);
     await waitUntil(() => b.building === 11, 5_000, "B to arrive");
   }, 60_000);
 });

@@ -175,12 +175,20 @@ describe("useGameRoom", () => {
     const s = await mount();
     await run(() => s.ws().open());
     await run(() => s.ws().message(syncMsg()));
-    await run(() => s.ws().message({ type: "TRIP_STARTED", trip: trip("cat", { to: 7 }) } as unknown as ServerMessage));
+    await run(() =>
+      s.ws().message({ type: "TRIPS_STARTED", trips: [trip("cat", { to: 7 })] } as unknown as ServerMessage),
+    );
     expect(Object.keys(s.hook().trips).sort()).toEqual(["bob", "cat"]);
     expect(s.hook().trips.cat.to).toBe(7);
-    // A later trip by the same player replaces the earlier one.
-    await run(() => s.ws().message({ type: "TRIP_STARTED", trip: trip("cat", { to: 5 }) } as unknown as ServerMessage));
+    // A later trip by the same player replaces the earlier one, and a batch can hold several players' trips.
+    await run(() =>
+      s.ws().message({
+        type: "TRIPS_STARTED",
+        trips: [trip("cat", { to: 5 }), trip("dan", { to: 2 })],
+      } as unknown as ServerMessage),
+    );
     expect(s.hook().trips.cat.to).toBe(5);
+    expect(s.hook().trips.dan.to).toBe(2);
     await run(() =>
       s
         .ws()
