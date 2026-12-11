@@ -51,6 +51,7 @@ beforeAll(async () => {
   server = await startServer(users, {
     vars: {
       MATCH_MAX_PLAYERS: String(MAX_PLAYERS),
+      MATCH_TRIP_ANNOUNCE_MS: "1000", // as in production (the integration server default is shorter)
       MATCH_MIN_PLAYERS: "2",
       MATCH_START_WAIT_SECONDS: String(START_WAIT_S),
     },

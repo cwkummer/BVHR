@@ -68,6 +68,7 @@ beforeAll(async () => {
     vars: {
       MATCH_ORDERED_START: "0",
       MATCH_TRAVEL_STEP_MS: String(STEP_MS),
+      MATCH_TRIP_ANNOUNCE_MS: "1000", // as in production (the integration server default is shorter)
       DUEL_ROUND_MS: String(ROUND_MS),
       // A match starts the moment its whole roster has queued, and the roster is never split.
       MATCH_MIN_PLAYERS: String(PLAYERS),
