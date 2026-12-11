@@ -18,12 +18,7 @@ beforeAll(async () => {
   server = await startServer(
     USERS.map((id) => ({ id, username: id.toUpperCase() })),
     {
-      vars: {
-        MATCH_MAX_PLAYERS: "3",
-        MATCH_MIN_PLAYERS: "2",
-        MATCH_START_WAIT_SECONDS: "4",
-        MATCH_NO_SHOW_SECONDS: "30", // the tests connect to a room some seconds after its match starts
-      },
+      vars: { MATCH_MAX_PLAYERS: "3", MATCH_MIN_PLAYERS: "2", MATCH_START_WAIT_SECONDS: "4" },
     },
   );
 }, 120_000);
@@ -107,7 +102,21 @@ describe("the lobby", () => {
   test("the roster is fixed: players beyond the maximum wait for the next match", async () => {
     const five = fresh(5);
     const t0 = Date.now();
-    const found = await Promise.all(five.map(async (id) => ({ id, ...(await waitForMatch(server, id, 20_000)) })));
+    // One player of each room connects as soon as the room is known: a player who has not connected a few seconds
+    // after the match starts forfeits, and the first room is known four seconds before the second.
+    const connected = new Map<string, GameClient>();
+    const found = await Promise.all(
+      five.map(async (id) => {
+        const match = { id, ...(await waitForMatch(server, id, 20_000)) };
+        if (!connected.has(match.roomId)) {
+          const c = new GameClient(server, id);
+          connected.set(match.roomId, c);
+          clients.push(c);
+          await c.connect(match.roomId, match.wsTicket);
+        }
+        return match;
+      }),
+    );
     const byRoom = new Map<string, string[]>();
     for (const f of found) byRoom.set(f.roomId, [...(byRoom.get(f.roomId) ?? []), f.id]);
     expect([...byRoom.values()].map((v) => v.length).sort()).toEqual([2, 3]);
@@ -116,10 +125,7 @@ describe("the lobby", () => {
 
     // The rooms really have those rosters.
     for (const [room, members] of byRoom) {
-      const c = new GameClient(server, members[0]);
-      clients.push(c);
-      await c.connect(room, await server.wsTicket(members[0], room));
-      expect(c.all("SYNC_STATE")[0].match.playersTotal).toBe(members.length);
+      expect(connected.get(room)?.all("SYNC_STATE")[0].match.playersTotal).toBe(members.length);
     }
   }, 40_000);
 
