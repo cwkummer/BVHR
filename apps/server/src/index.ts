@@ -54,6 +54,8 @@ export type Env = MatchConfigEnv &
     TICKET_LIMITER: RateLimit;
     /** Optional override of the duel round length in milliseconds (see `duelConfigFromEnv`); integration tests use it. */
     DUEL_ROUND_MS?: string;
+    /** Optional override of how long late duel choices still count, in milliseconds (see `duelConfigFromEnv`); load tests use it. */
+    DUEL_ACTION_GRACE_MS?: string;
   };
 
 /** The room (Durable Object) for match `matchId`, placed near the match's region. */

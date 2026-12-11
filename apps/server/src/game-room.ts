@@ -648,13 +648,18 @@ export class GameRoom extends DurableObject<Env> {
     return entry ? { id: entry.playerId, username: entry.username, stats: entry, hpHalf: entry.hpHalf } : null;
   }
 
+  /** The duel settings: the defaults, or what `DUEL_ROUND_MS` and `DUEL_ACTION_GRACE_MS` say. */
+  private duelConfig() {
+    return duelConfigFromEnv(this.env.DUEL_ROUND_MS, this.env.DUEL_ACTION_GRACE_MS);
+  }
+
   /**
    * Stores a new duel (round 1 starts now) and marks both participants as in it, then sends each of them
    * `BATTLE_STARTED`. The alarm resolves each round at its deadline.
    */
   private startBattle(p1: Duelist, p2: Duelist, buildingId: number, now: number) {
     this.stats.duels++;
-    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const config = this.duelConfig();
     const fighters = createDuelFighters(p1, p2, config);
     const battle = {
       id: crypto.randomUUID(),
@@ -693,7 +698,7 @@ export class GameRoom extends DurableObject<Env> {
     const battle = battleForAction(this.sql, p.battleId);
     if (battle?.status !== "ACTIVE") return;
     // A choice made just before the timer ran out may arrive a moment after it: it still counts (see `ACTION_GRACE_MS`).
-    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const config = this.duelConfig();
     if (msg.round !== battle.round || !isActionOnTime(Date.now(), battle.roundEndsAt, config)) return;
     setAction(this.sql, battle.id, battle.player1Id === p.playerId, msg.action);
   }
@@ -706,7 +711,7 @@ export class GameRoom extends DurableObject<Env> {
   private async advanceDuelLocked(battleId: string) {
     const battle = battleById(this.sql, battleId);
     const now = Date.now();
-    const config = duelConfigFromEnv(this.env.DUEL_ROUND_MS);
+    const config = this.duelConfig();
     const resolveAt = battle ? roundResolveAt(battle.roundEndsAt, config) : 0;
     if (battle?.status !== "ACTIVE" || resolveAt > now) return;
 
@@ -947,7 +952,7 @@ export class GameRoom extends DurableObject<Env> {
     await this.alarms.schedule(
       earliestTime([
         // A duel's round is resolved once its grace for late choices has passed.
-        nextRound === null ? undefined : roundResolveAt(nextRound, duelConfigFromEnv(this.env.DUEL_ROUND_MS)),
+        nextRound === null ? undefined : roundResolveAt(nextRound, this.duelConfig()),
         // The next traveller to arrive.
         finished ? undefined : (nextTrip ?? undefined),
         // A running match ends at its time limit, but not while a duel is still being played.
@@ -976,7 +981,7 @@ export class GameRoom extends DurableObject<Env> {
       this.lastLivenessCheck = now;
       this.dropSilentSockets(now);
     }
-    const dueBattles = dueBattleIds(this.sql, now - duelConfigFromEnv(this.env.DUEL_ROUND_MS).ACTION_GRACE_MS);
+    const dueBattles = dueBattleIds(this.sql, now - this.duelConfig().ACTION_GRACE_MS);
 
     await Promise.allSettled(dueBattles.map((id) => this.battleQueue.run(id, () => this.advanceDuelLocked(id))));
 

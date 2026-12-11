@@ -34,7 +34,7 @@ export function useBattleServer() {
     server = await startServer(
       IDS.map((id) => ({ id, username: id[0].toUpperCase() + id.slice(1) })),
       {
-        vars: { DUEL_ROUND_MS: String(ROUND) },
+        vars: { DUEL_ROUND_MS: String(ROUND), DUEL_ACTION_GRACE_MS: "250" }, // production's grace period, which the late-choice tests rely on
       },
     );
   }, 120_000);

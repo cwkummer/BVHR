@@ -1,9 +1,9 @@
 # Integration tests
 
 These tests drive a **real** Worker, `GameRoom` Durable Object and local D1 over HTTP and WebSockets, the
-same way the browser client does. Each test file boots its own `wrangler dev` against a throwaway database, with 300 ms duel rounds
-(`DUEL_ROUND_MS`) instead of the production 2.75 seconds (plus a 0.25 second grace period for late choices)
-(`support/server.ts`), so it starts from an empty database, never touches your `.wrangler` dev state, and needs
+same way the browser client does. Each test file boots its own `wrangler dev` against a throwaway database, with every timer at a tenth of
+its production length (`support/pace.ts`, set in `support/server.ts`): 275 ms duel rounds (`DUEL_ROUND_MS`) with a 25 ms grace period for late
+choices (`DUEL_ACTION_GRACE_MS`), 500 ms trip steps and trips announced after 100 ms. The load test's fast pace uses the same timers. Each test file starts from an empty database, never touches your `.wrangler` dev state, and needs
 no network access, secrets or Google account (session tokens are signed with a test secret).
 
 ```

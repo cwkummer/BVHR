@@ -110,6 +110,18 @@ describe("duels for the room", () => {
     }
   });
 
+  test("the grace period can be changed with DUEL_ACTION_GRACE_MS, alone or with the round length; bad values are ignored", () => {
+    expect(duelConfigFromEnv(undefined, "25").ACTION_GRACE_MS).toBe(25);
+    expect(duelConfigFromEnv(undefined, "25").ROUND_MS).toBe(DUEL_CONFIG.ROUND_MS);
+    expect(duelConfigFromEnv(undefined, "0").ACTION_GRACE_MS).toBe(0);
+    expect(duelConfigFromEnv("275", "25")).toMatchObject({ ROUND_MS: 275, ACTION_GRACE_MS: 25 });
+    expect(duelConfigFromEnv("bad", "25")).toMatchObject({ ROUND_MS: DUEL_CONFIG.ROUND_MS, ACTION_GRACE_MS: 25 });
+    expect(DUEL_CONFIG.ACTION_GRACE_MS).toBe(250);
+    for (const bad of [undefined, "", "abc", "-1", "5001", "1.5"]) {
+      expect(duelConfigFromEnv(undefined, bad).ACTION_GRACE_MS).toBe(DUEL_CONFIG.ACTION_GRACE_MS);
+    }
+  });
+
   test("toBattleState sends the stored duel and only the viewer's own choice", () => {
     const row = {
       id: "battle-1",

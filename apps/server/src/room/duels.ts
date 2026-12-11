@@ -12,13 +12,26 @@ import { createFighter, type DuelStats, type Fighter, resolveRound } from "../du
 const MIN_ROUND_MS = 50;
 const MAX_ROUND_MS = 60_000;
 
+/** Largest grace period `DUEL_ACTION_GRACE_MS` may set (0 is allowed: late choices then never count). */
+const MAX_GRACE_MS = 5_000;
+
 /**
- * The duel config with the round length overridden by the optional `DUEL_ROUND_MS` environment variable
- * (whole milliseconds from 50 to 60,000). Anything else, or nothing, keeps the default in `DUEL_CONFIG`.
+ * The duel config with the round length and the grace period for late choices overridden by the optional
+ * `DUEL_ROUND_MS` (whole milliseconds from 50 to 60,000) and `DUEL_ACTION_GRACE_MS` (whole milliseconds from 0 to
+ * 5,000) environment variables. Anything else, or nothing, keeps the default in `DUEL_CONFIG`; each is checked alone.
  */
-export function duelConfigFromEnv(raw: string | undefined, base: DuelConfig = DUEL_CONFIG): DuelConfig {
+export function duelConfigFromEnv(
+  raw: string | undefined,
+  graceRaw?: string,
+  base: DuelConfig = DUEL_CONFIG,
+): DuelConfig {
   const ms = raw === undefined ? NaN : Number(raw);
-  return Number.isInteger(ms) && ms >= MIN_ROUND_MS && ms <= MAX_ROUND_MS ? { ...base, ROUND_MS: ms } : base;
+  const grace = graceRaw === undefined || graceRaw === "" ? NaN : Number(graceRaw);
+  return {
+    ...base,
+    ...(Number.isInteger(ms) && ms >= MIN_ROUND_MS && ms <= MAX_ROUND_MS ? { ROUND_MS: ms } : {}),
+    ...(Number.isInteger(grace) && grace >= 0 && grace <= MAX_GRACE_MS ? { ACTION_GRACE_MS: grace } : {}),
+  };
 }
 
 /** When a round that ends (for the players) at `roundEndsAt` is resolved: after the grace for late choices. */

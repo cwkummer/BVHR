@@ -43,6 +43,20 @@ export function moveToward(map: BuildingMap, from: number, target: number, rng: 
   return closest[rng.nextInt(closest.length)];
 }
 
+/** Minutes into a match when half of the bots (chosen at random) start hunting, and when all of them do. */
+export const HUNT_HALF_AFTER_MS = 5 * 60_000;
+export const HUNT_ALL_AFTER_MS = 10 * 60_000;
+
+/**
+ * Whether a bot hunts (heads for other players to start duels) `elapsedMs` into the match: never before the five-minute
+ * mark; after it only the bots that drew `inHalf`; after the ten-minute mark all of them. `scale` shrinks both times
+ * (the load test's fast pace).
+ */
+export function isHunting(elapsedMs: number, inHalf: boolean, scale = 1): boolean {
+  if (elapsedMs >= HUNT_ALL_AFTER_MS * scale) return true;
+  return inHalf && elapsedMs >= HUNT_HALF_AFTER_MS * scale;
+}
+
 /** What a match's bots have heard about everybody's trips (shared by the bots of one match). */
 export class World {
   /** Each player's newest announced trip, by player id. */
@@ -82,11 +96,12 @@ export class World {
   }
 
   /**
-   * The building of the nearest other player (fewest steps from `from`, ties broken at random), for a bot that wants a
-   * duel; null when nobody is known to be anywhere but `from` itself.
+   * The building of the nearest other player who has arrived somewhere by `now` (fewest steps from `from`, ties broken
+   * at random), for a bot that wants a duel; null when nobody is known to be anywhere but `from` itself. A player still
+   * on a trip is not chased: two hunters that each went to where the other was heading would swap places for ever.
    */
-  nearestOpponent(selfId: string, from: number, rng: RandomSource): number | null {
-    const found = this.destinations(selfId).filter((d) => d.building !== from);
+  nearestOpponent(selfId: string, from: number, rng: RandomSource, now: number): number | null {
+    const found = this.destinations(selfId).filter((d) => d.building !== from && d.arrivesAt <= now);
     if (found.length === 0) return null;
     const best = Math.min(...found.map((d) => stepsBetween(this.map, from, d.building)));
     const nearest = found.filter((d) => stepsBetween(this.map, from, d.building) === best);

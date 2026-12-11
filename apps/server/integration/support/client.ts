@@ -78,6 +78,8 @@ export class GameClient {
   ended = false;
   /** Whether a GAME_OVER message has arrived (kept as it comes, so the load test can poll every room cheaply). */
   gameOver = false;
+  /** Players still in the match, as the room last said (SYNC_STATE, MATCH_UPDATE); null until the first sync. */
+  playersAlive: number | null = null;
   /** Called with every message after the client has taken it in (the load test's bots share what they hear). */
   tap: ((m: ServerMessage) => void) | null = null;
   /** When each message in `messages` arrived (the same index), in ms since the epoch. */
@@ -184,8 +186,12 @@ export class GameClient {
         this.selfId = m.selfId;
         this.battle = m.battle;
         this.self = m.self;
+        this.playersAlive = m.match.playersAlive;
         break;
       }
+      case "MATCH_UPDATE":
+        this.playersAlive = m.playersAlive;
+        break;
       case "SELF_UPDATE":
         this.self = m.self;
         break;

@@ -93,7 +93,7 @@ The room is the authoritative game server for one match. It is created by the lo
   numbers in `shared/duel-config.ts`). A duel runs in **rounds of 2.75 seconds** (`ROUND_MS`; `DUEL_ROUND_MS`
   overrides it). In each round both players choose **Attack** or **Flee**; the client shows a bar that empties over
   the round. A choice made just before the bar empties needs time to reach the server, so the room accepts choices for
-  a further 0.25 seconds (`ACTION_GRACE_MS`) before it resolves the round: a round takes 3 seconds from one start to
+  a further 0.25 seconds (`ACTION_GRACE_MS`; `DUEL_ACTION_GRACE_MS` overrides it) before it resolves the round: a round takes 3 seconds from one start to
   the next. The client measures the connection (the ping round trip) and ends the bar early, and locks the buttons,
   only for a connection slower than the grace covers (over 250 ms each way). A player who has not chosen when the
   time is up **attacks**. The room resolves the round at its deadline:

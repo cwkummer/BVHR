@@ -3,7 +3,16 @@ import { describe, expect, test } from "bun:test";
 import { buildingMapOfSize, stepsBetween } from "shared/building-map";
 import type { Trip } from "shared/protocol";
 import { seededRandom } from "../src/duel/random";
-import { moveToward, pickMove, ring, stepsToMove, World } from "./support/bot-moves";
+import {
+  HUNT_ALL_AFTER_MS,
+  HUNT_HALF_AFTER_MS,
+  isHunting,
+  moveToward,
+  pickMove,
+  ring,
+  stepsToMove,
+  World,
+} from "./support/bot-moves";
 
 const map = buildingMapOfSize(80);
 
@@ -66,8 +75,34 @@ describe("what bots know of other players", () => {
   test("the nearest other player's building is chosen, and nobody known gives null", () => {
     const rng = seededRandom(3);
     const world = new World(map);
-    expect(world.nearestOpponent("me", 0, rng)).toBeNull();
+    expect(world.nearestOpponent("me", 0, rng, 10_000)).toBeNull();
     world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 30, 1), trip("b", 12, 1), trip("c", 0, 1)] });
-    expect(world.nearestOpponent("me", 0, rng)).toBe(12); // c is in the bot's own building: nothing to go to
+    expect(world.nearestOpponent("me", 0, rng, 10_000)).toBe(12); // c is in the bot's own building: nothing to go to
+  });
+
+  test("a player still on a trip is not chased, only one who has arrived", () => {
+    const rng = seededRandom(3);
+    const world = new World(map);
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 12, 1_000), trip("b", 30, 6_000)] }); // a arrives at 6,000; b at 11,000
+    expect(world.nearestOpponent("me", 0, rng, 5_000)).toBeNull(); // both still travelling
+    expect(world.nearestOpponent("me", 0, rng, 7_000)).toBe(12); // a has arrived, b has not
+    expect(world.nearestOpponent("me", 0, rng, 12_000)).toBe(12); // both arrived: the nearer one
+  });
+});
+
+describe("when bots hunt", () => {
+  test("nobody hunts before five minutes, half of the bots hunt from then, and all of them from ten minutes", () => {
+    expect(isHunting(HUNT_HALF_AFTER_MS - 1, true)).toBe(false);
+    expect(isHunting(HUNT_HALF_AFTER_MS, true)).toBe(true);
+    expect(isHunting(HUNT_HALF_AFTER_MS, false)).toBe(false);
+    expect(isHunting(HUNT_ALL_AFTER_MS - 1, false)).toBe(false);
+    expect(isHunting(HUNT_ALL_AFTER_MS, false)).toBe(true);
+  });
+
+  test("a scale shrinks both times (the fast pace)", () => {
+    expect(isHunting(5_999, true, 0.02)).toBe(false); // 300 s x 0.02 = 6 s
+    expect(isHunting(6_000, true, 0.02)).toBe(true);
+    expect(isHunting(6_000, false, 0.02)).toBe(false);
+    expect(isHunting(12_000, false, 0.02)).toBe(true); // 600 s x 0.02 = 12 s
   });
 });

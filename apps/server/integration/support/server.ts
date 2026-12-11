@@ -10,14 +10,15 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mintSessionToken, mintWsTicket } from "../../src/auth";
+import { FAST_PACE } from "./pace";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const SECRET = "integration-test-secret-0123456789abcdef"; // must satisfy the 32-character minimum
 const DB_NAME = "rpg-global-db-dev";
-/** Duel round length used by the test server (production default: 3 seconds). */
-export const ROUND_MS = 300;
-/** How long one step of a trip takes on the test server (production: 5 seconds). */
-export const STEP_MS = 300;
+/** Duel round length used by the test server (a tenth of production's 2.75 seconds). */
+export const ROUND_MS = FAST_PACE.roundMs;
+/** How long one step of a trip takes on the test server (a tenth of production's 5 seconds). */
+export const STEP_MS = FAST_PACE.stepMs;
 
 export type SeedUser = {
   id: string;
@@ -102,14 +103,16 @@ export async function startServer(
       `JWT_SECRET:${SECRET}`,
       "--var",
       "GOOGLE_CLIENT_ID:integration-test",
-      // A match starts one second after two players have queued (production: 15 seconds), duel rounds are
-      // short (production: 3 seconds), a trip step takes 0.3 s (production: 5), trips are announced after 50 ms (production: 1 second) and players start in the buildings
-      // 0, 1, 2… in roster order (production: random ones); a test can override any of them.
+      // A match starts one second after two players have queued (production: 15 seconds). The other timers are a
+      // tenth of production's (see `support/pace.ts`): rounds, the grace period for late choices, trip steps and the
+      // trip announcement batch. Players start in the buildings 0, 1, 2… in roster order (production: random ones).
+      // A test can override any of them.
       ...Object.entries({
         MATCH_START_WAIT_SECONDS: "1",
         DUEL_ROUND_MS: String(ROUND_MS),
+        DUEL_ACTION_GRACE_MS: String(FAST_PACE.graceMs),
         MATCH_TRAVEL_STEP_MS: String(STEP_MS),
-        MATCH_TRIP_ANNOUNCE_MS: "50",
+        MATCH_TRIP_ANNOUNCE_MS: String(FAST_PACE.tripAnnounceMs),
         MATCH_ORDERED_START: "1",
         ...options.vars,
       }).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
