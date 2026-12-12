@@ -1,4 +1,4 @@
-# BVHR
+# BHVR
 
 Bun monorepo for a multiplayer match game. `apps/client` is React 19, Tailwind 4 and Vite. `apps/server` is a Cloudflare Worker (Hono) with Durable Objects: one `Lobby` per region and one `GameRoom` per match. State lives in D1 (global) and Durable Object SQLite (per room), both through Drizzle. `shared` holds types and constants used by both apps. Tooling is TypeScript 7, Biome (version pinned), wrangler and Bun (versions pinned in `package.json` and CI).
 

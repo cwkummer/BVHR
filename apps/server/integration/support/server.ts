@@ -74,7 +74,7 @@ export async function startServer(
 ): Promise<TestServer> {
   const pace = options.pace ?? FAST_PACE;
   useClientPace(pace);
-  const stateDir = mkdtempSync(join(tmpdir(), "bvhr-it-"));
+  const stateDir = mkdtempSync(join(tmpdir(), "bhvr-it-"));
   // wrangler refuses to start when the configured static-assets directory is missing, as on a fresh checkout
   // or in CI where the client has not been built. These tests never request a static file, so an empty one is fine.
   mkdirSync(join(SERVER_DIR, "../client/dist"), { recursive: true });

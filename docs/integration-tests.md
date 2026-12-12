@@ -69,7 +69,7 @@ Files do not interfere with each other: each starts its own Worker on its own fr
 
 Every test file boots its own server with `startServer()` in `support/server.ts`, in `beforeAll`, and stops it in `afterAll`. In order, `startServer` does this:
 
-1. Creates a temporary directory for state (`/tmp/bvhr-it-*`).
+1. Creates a temporary directory for state (`/tmp/bhvr-it-*`).
 2. Makes an empty `apps/client/dist` directory if it is missing, because `wrangler` refuses to start without its static-assets folder. Tests never request a static file.
 3. Applies the D1 migrations to a fresh local database in that directory.
 4. Inserts the users you pass in (the seeded players).

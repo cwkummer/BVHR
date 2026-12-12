@@ -14,7 +14,7 @@ import {
 } from "./support/usage-log";
 
 describe("usage log", () => {
-  const dir = mkdtempSync(join(tmpdir(), "bvhr-usage-"));
+  const dir = mkdtempSync(join(tmpdir(), "bhvr-usage-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
   test("reads a process line whose name holds spaces and brackets", () => {

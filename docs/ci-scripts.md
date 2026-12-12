@@ -77,7 +77,7 @@ A successful run looks like this:
 Branch CI for 1862bcde9d73b1e081cb0eb2badbc489e44e22f7:
   Integration tests: success  2026-12-12T00:01:48Z -> 2026-12-12T00:03:46Z
   Typecheck and unit tests: success  2026-12-12T00:01:48Z -> 2026-12-12T00:02:23Z
-To https://github.com/cwkummer/BVHR
+To https://github.com/cwkummer/BHVR
    7b76d89..1862bcd  1862bcd -> main
 Main CI for 1862bcde9d73b1e081cb0eb2badbc489e44e22f7:
 Typecheck and unit tests: success  2026-12-12T00:04:10Z -> 2026-12-12T00:04:13Z
