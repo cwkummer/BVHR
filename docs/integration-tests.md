@@ -203,7 +203,7 @@ Other helpers in the same file: `post(server, path, userId, body?)` for HTTP cal
 - **Always give a timeout and a label** to `waitUntil`, so a failure says what never happened.
 - **Assert on both sides:** what the players were told, and what the database holds (`server.db.query(...)`).
 - **Use a fresh set of users for each test**, as above.
-- **Do not depend on random buildings.** Tests start with `MATCH_ORDERED_START=1`, so player 1 is in building 0, player 2 in building 1, and so on.
+- **Do not depend on where players start in production** (spread evenly, a random player on each spot). Tests start with `MATCH_ORDERED_START=1`, so player 1 is in building 0, player 2 in building 1, and so on.
 - **Override a timer for one file** with `startServer(users, { vars: { DUEL_ROUND_MS: "800" } })` when a scripted client needs more time in a round (the battle files do this).
 - **Mind the slow close detection in Bun.** Bun's WebSocket client reports a server-initiated close after about 10 seconds (Chromium: about 2 seconds), so tests that wait for a close code allow for that.
 - **Keep files reasonably short.** A file's time is the sum of its tests, and the whole run is about as long as the slowest file.

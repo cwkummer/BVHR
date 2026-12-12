@@ -159,7 +159,7 @@ The server's own timers (steps, rounds, forfeits) are scaled in `pace.ts` the sa
 - **Keeping games running:** `matches` games run at once. When one ends, a new batch is launched until `total` have been played. `lead` lets a replacement batch be joining before the game it replaces ends, so the number of running games does not dip.
 - **Noticing the end:** every 100 ms a watcher checks whether anyone in a room has seen `GAME_OVER`.
 - **Leaving:** when `leaveWhenOut` is on, a bot that is out calls `/api/match/leave` straight away, as a real player does, which also frees the user for the next batch.
-- **Starting buildings are random** (`MATCH_ORDERED_START=0`), as in production. The ordered start used by most integration tests is switched off here.
+- **Starting buildings are spread evenly across the map** (`MATCH_ORDERED_START=0`), as in production: with 20 players, four rows of five, two cells apart, with a random player on each spot. The ordered start used by most integration tests is switched off here.
 
 ## What the tests check afterwards
 

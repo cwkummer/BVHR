@@ -89,10 +89,10 @@ The room is the authoritative game server for one match. It is created by the lo
 - **Real time.** It uses hibernatable WebSockets. There is no game loop: everything is driven by the room alarm
   (trip arrivals, duel rounds, forfeits).
 - **The map.** There are 4 buildings per player in the match, on a square-ish grid (`shared/building-map.ts`);
-  labels are a row letter and a column number (A1, B3, …). Each player starts in a random, different building. A
+  labels are a row letter and a column number (A1, B3, …). Each player starts in a different building, spread evenly across the map (a random player on each spot). A
   player in a building (not in a duel or on a trip) sends `TRAVEL {to}` to go to any other building. A trip takes
   5 seconds per step, where a step is one cell in any of the 8 directions (`MATCH_TRAVEL_STEP_MS` shortens it and
-  `MATCH_ORDERED_START=1` puts players in buildings 0, 1, 2… instead of random ones; both are for tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
+  `MATCH_ORDERED_START=1` puts players in buildings 0, 1, 2… instead of the even spread; both are for tests). There is no fighting in transit and no changing course. Everyone sees the travellers (name, route,
   departure and arrival time); players inside buildings are invisible, and each client only knows its own building,
   trip and HP. A reconnecting client gets only the trips in progress. The room announces trips (`TRIPS_STARTED`)
   in batches, once per second (`MATCH_TRIP_ANNOUNCE_MS`, 0 to announce at once), so that a busy room sends each
@@ -447,7 +447,7 @@ The client is built into `apps/client/dist` and served by the same Worker, so on
 - **Not yet tested:** a real Cloudflare deployment (continent routing and Durable Object location hints have only
   run locally), real Google sign-in, and a real D1 outage. These are covered by mocks and local simulations only.
 - **Gameplay:** there are no rewards, and gear doesn't change yet (gear bonuses are stored, all 0). Any two players in a building
-  battle automatically, without a consent step. Players start in random buildings. While a player is away (up to the
+  battle automatically, without a consent step. Players start in buildings spread evenly across the map. While a player is away (up to the
   forfeit limit) their character stays on the map and can be fought.
 - **Client tests:** unit and render tests cover the screens, the duel screen, the room hook, the API client and the building map. The `App` shell itself (sign-in, session handling, and the wiring of the screens) has no automated
   test, though its decisions live in tested pieces (`screen-text.ts`, `useLobbyPoll`, `JoinErrorScreen`, `SignOutConfirm`); it is

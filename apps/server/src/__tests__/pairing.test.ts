@@ -2,10 +2,10 @@
  * Who fights whom inside a building, and where players start and flee to.
  */
 import { describe, expect, test } from "bun:test";
-import { buildingMapFor, neighbours } from "shared/building-map";
+import { buildingMapFor, buildingMapOfSize, neighbours, stepsBetween } from "shared/building-map";
 import { seededRandom } from "../duel/random";
 import { type Occupant, pairWaitingPlayers } from "../room/pairing";
-import { fleeDestinations, startingBuildings } from "../room/travel";
+import { fleeDestinations, spreadBuildings, startingBuildings } from "../room/travel";
 
 const occ = (id: string, buildingId: number, arrivedAt: number, over: Partial<Occupant> = {}): Occupant => ({
   id,
@@ -87,7 +87,9 @@ describe("starting buildings", () => {
     }
   });
 
-  test("the same seed gives the same starts, another seed another", () => {
+  test("the starts are the same spots whatever the seed, with the players on them in a seed's order", () => {
+    const spots = (seed: number) => [...startingBuildings(map, 20, seededRandom(seed), false)].sort((a, b) => a - b);
+    expect(spots(3)).toEqual(spots(4));
     expect(startingBuildings(map, 20, seededRandom(3), false)).toEqual(
       startingBuildings(map, 20, seededRandom(3), false),
     );
@@ -96,12 +98,48 @@ describe("starting buildings", () => {
     );
   });
 
-  test("every building is used about equally often over many matches", () => {
-    const small = buildingMapFor(2); // 8 buildings, 2 players
-    const hits = new Array(small.count).fill(0);
-    for (let seed = 1; seed <= 4000; seed++)
-      for (const b of startingBuildings(small, 2, seededRandom(seed), false)) hits[b]++;
-    for (const h of hits) expect(Math.abs(h - 1000)).toBeLessThan(150);
+  test("20 players on the 80-building map stand in four rows of five, two cells apart", () => {
+    const rows = [1, 3, 5, 7];
+    const cols = [0, 2, 4, 6, 8];
+    const expected = rows.flatMap((r) => cols.map((c) => r * map.cols + c));
+    expect(spreadBuildings(map, 20)).toEqual(expected);
+  });
+
+  test("every building is within two steps of a start, and no two starts are next to each other", () => {
+    const starts = spreadBuildings(map, 20);
+    for (let b = 0; b < map.count; b++)
+      expect(Math.min(...starts.map((s) => stepsBetween(map, s, b)))).toBeLessThanOrEqual(2);
+    for (const a of starts)
+      for (const b of starts) if (a !== b) expect(stepsBetween(map, a, b)).toBeGreaterThanOrEqual(2);
+  });
+
+  test("any number of players on any map size gets distinct buildings on the map", () => {
+    for (let perPlayer = 1; perPlayer <= 8; perPlayer++) {
+      for (let players = 2; players <= 20; players++) {
+        const m = buildingMapOfSize(players * perPlayer);
+        const starts = spreadBuildings(m, players);
+        expect(starts).toHaveLength(players);
+        expect(new Set(starts).size).toBe(players);
+        for (const b of starts) {
+          expect(b).toBeGreaterThanOrEqual(0);
+          expect(b).toBeLessThan(m.count);
+        }
+      }
+    }
+  });
+
+  test("two players start far apart", () => {
+    const small = buildingMapFor(2); // 8 buildings in a 3 by 3 grid
+    const [a, b] = spreadBuildings(small, 2);
+    expect(stepsBetween(small, a, b)).toBeGreaterThanOrEqual(2);
+  });
+
+  test("each player gets each spot about equally often over many matches", () => {
+    const hits = new Array(map.count).fill(0);
+    for (let seed = 1; seed <= 2000; seed++) hits[startingBuildings(map, 20, seededRandom(seed), false)[0]]++;
+    const used = spreadBuildings(map, 20);
+    for (const spot of used) expect(Math.abs(hits[spot] - 100)).toBeLessThan(45);
+    expect(hits.reduce((n, h) => n + h, 0)).toBe(2000);
   });
 
   test("the ordered test layout puts players in buildings 0, 1, 2…", () => {

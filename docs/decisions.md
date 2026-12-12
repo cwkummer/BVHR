@@ -139,6 +139,14 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Why:** asked for so that wandering bots do not walk into a building where a player is about to arrive, which leaves duels to the hunters and to chance meetings. Its effect on how long matches last has not been measured yet.
 - **Where:** `support/bot-moves.ts` (`pickMove`, `World.headedTo`), `support/bot.ts`.
 
+### Players start spread evenly across the map
+
+- **Date:** 2026-12-12.
+- **Decision:** the room places the players in distinct buildings spread evenly over the map instead of distinct buildings chosen at random. The players are split into rows as evenly as the grid allows, the rows are spaced evenly down the map, and the players of a row are spaced evenly along it. For 20 players on the 80-building map that is four rows of five, two cells apart. The spots are the same in every match; which player stands on which spot is random. `MATCH_ORDERED_START=1` (buildings 0, 1, 2…, used by tests) is unchanged.
+- **Why:** asked for, so that a match starts with the players spread over the map rather than possibly clumped. This is a server rule, so it applies to real matches too. Its effect on how long matches last has not been measured yet.
+- **Alternative not taken:** an even spread with a random building inside each region would keep the layout different from match to match. It was not chosen; the spots are the same every match.
+- **Where:** `apps/server/src/room/travel.ts` (`startingBuildings`, `spreadBuildings`), `apps/server/src/__tests__/pairing.test.ts`.
+
 ### Bots know only what the room announces
 
 - **Decision:** a bot sees trips (and who was killed), not players standing in buildings.
