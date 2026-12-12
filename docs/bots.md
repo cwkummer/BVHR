@@ -116,7 +116,7 @@ If the bot is already in the target's building, or no one is known, it moves lik
 A hunter standing in a building that someone is heading for stays and waits for them, instead of leaving and likely missing them.
 
 - It waits **until a duel starts**. The first arrival starts one at once, so waiting for the others adds nothing. It does not leave when the announced arrival time is reached: the room completes the arrival a few milliseconds later, and a hunter that left at that moment would be gone before the duel could start.
-- It waits at most **11 seconds** (`pace.incomingWaitMs`; 1.1 seconds at the fast pace) counted from its own arrival in the building. A trip of two steps takes 10 seconds, so 11 seconds covers the longest trip and the arrival.
+- It waits at most **11 seconds** (`pace.incomingWaitMs`; 1.1 seconds at the fast pace) counted from the moment it hears of the incoming player (the first one it hears of; later ones do not extend it). A trip of two steps takes 10 seconds, so 11 seconds covers the longest trip and the arrival.
 - **This wait replaces the regular wait. It never adds to it.** A hunter in a building with nobody heading its way uses the regular wait (the one in five, four in five rule). A hunter with someone heading its way uses the incoming wait. The two are never added together.
 
 The state for this (`arrivedAt`, `leaveAt`, `holdUntil`, cleared by `forgetBuilding()`) is deliberately small and is reset whenever the bot leaves the building or enters a duel.

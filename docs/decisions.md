@@ -128,7 +128,7 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 ### A hunter waits for the duel, not for the announced arrival time
 
 - **Date:** 2026-12-12.
-- **Decision:** a hunter in a building that somebody is heading for stays until a duel starts, for at most 11 s (1.1 s at the fast pace) counted from its own arrival. It no longer leaves when the announced arrival time is reached. This supersedes the wait in the entry above ("the first arrival", 10.1 s); the rest of that entry stands.
+- **Decision:** a hunter in a building that somebody is heading for stays until a duel starts, for at most 11 s (1.1 s at the fast pace) counted from the moment it hears of the incoming player (it was first counted from the hunter's own arrival, changed the same day). It no longer leaves when the announced arrival time is reached. This supersedes the wait in the entry above ("the first arrival", 10.1 s); the rest of that entry stands.
 - **Why:** a bot trace of the slowest games showed 27 waits, and in all but a few the hunter left in the same tenth of a second as the announced arrival. The room completes an arrival a few milliseconds after its announced time (3 to 9 ms at the median, "trip arrival reached the player" in the load report), so a hunter that leaves at that moment is gone before the duel can start, and the two keep missing each other. The longest trip takes 10 s, so 11 s covers it and the arrival.
 - **Where:** `support/bot.ts`, `support/pace.ts` (`incomingWaitMs`).
 

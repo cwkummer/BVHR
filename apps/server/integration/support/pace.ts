@@ -26,7 +26,7 @@ export type Pace = {
   finalizeRetryMs: number;
   /** How often a player waiting in the lobby asks whether a match is ready. */
   lobbyPollMs: number;
-  /** The longest a hunter waits in a building, from its own arrival, for the duel with a player who is on the way there. */
+  /** The longest a hunter waits in a building, from when it hears of a player on the way there, for the duel with them. */
   incomingWaitMs: number;
 };
 
