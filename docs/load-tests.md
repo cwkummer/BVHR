@@ -125,6 +125,8 @@ Both then print a report. This is the end of a real report from `test:load:match
 
 The report also lists message counts per type, storage statements and D1 statements per game.
 
+`time at 4 players`, `time at 3 players` and `time at 2 players` give, per game, how long it lasted from the first moment a player heard that 4, 3 or 2 or fewer were left until the game was seen over (p50, p95 and max, to the 100 ms of the runner's watcher). Each value is in seconds of the run and in minutes as the real pace counts them. They are the figures to read for hunters taking long to find each other: the per-second log averages across games and hides one slow game. Games never seen at a count (a duel took the game straight past it, or it ended another way) are counted separately. The counts are `TRACKED_COUNTS` in `support/bot-matches.ts`.
+
 ## Per-game statistics
 
 The full-match test also turns on `MATCH_STATS=1` (off by default and usable in any environment). Each room then logs one `[match-stats]` line as it ends, with the messages sent and received, the Durable Object storage rows read and written, and the trips, duels and rounds. Every D1 statement logs a `[d1] read` or `[d1] write` line. The report shows the per-game averages.

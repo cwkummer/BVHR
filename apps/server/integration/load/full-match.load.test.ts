@@ -43,6 +43,7 @@ import {
   botUsers,
   expectMatchesFinished,
   startBotMatches,
+  TRACKED_COUNTS,
   unexpectedCloseCodes,
 } from "../support/bot-matches";
 import { type GameClient, post, waitUntil } from "../support/client";
@@ -166,7 +167,7 @@ describe.skipIf(!enabled)(
           droppers: DROPPERS,
           clients,
         });
-        const { rooms, roomStart } = run;
+        const { rooms, roomStart, roomAtCount, roomEnd } = run;
         const matchStart = run.startedAt;
         let steadyFrom = 0; // when MATCHES games were first running at once
         const sampled: number[] = []; // games running, once a second, while new batches were still being launched
@@ -232,6 +233,18 @@ describe.skipIf(!enabled)(
             return (Math.min(...times) - (roomStart.get(members[0].roomId) ?? matchStart)) / 1000;
           })
           .sort((a, b) => a - b);
+        // How long each game lasted from the first time a player heard 4, 3 or 2 or fewer were left (to 0.1 s).
+        const timeAt = (n: number) =>
+          [...(roomAtCount.get(n) ?? [])]
+            .map(([id, at]) => ((roomEnd.get(id) ?? at) - at) / 1000)
+            .sort((a, b) => a - b);
+        const timeAtLine = (n: number) => {
+          const secs = timeAt(n);
+          const label = `time at ${n} players:`.padEnd(30);
+          if (secs.length === 0) return `  ${label}no game was seen at ${n} players`;
+          return `  ${label}per game, p50 ${withProduction(percentile(secs, 0.5))}, p95 ${withProduction(percentile(secs, 0.95))}, max ${withProduction(secs.at(-1) ?? 0)}; ${rooms.size - secs.length} of ${rooms.size} games never seen at ${n}`;
+        };
+        const withProduction = (s: number) => `${s.toFixed(1)} s (${(s / PACE.scale / 60).toFixed(1)} min)`;
         // What the rooms and D1 counted themselves (MATCH_STATS=1), averaged over the matches.
         const all = server.logs();
         type RoomSummary = Record<
@@ -278,6 +291,7 @@ describe.skipIf(!enabled)(
           `  rounds resolved (per client): ${late.length}; lateness p50 ${percentile(late, 0.5)} ms, p95 ${percentile(late, 0.95)} ms, max ${late.at(-1)} ms`,
           `  trip arrival reached the player: ${arrivals.length} trips; lateness p50 ${percentile(arrivals, 0.5)} ms, p95 ${percentile(arrivals, 0.95)} ms, max ${arrivals.at(-1)} ms`,
           `  length of a match:            p50 ${percentile(matchSeconds, 0.5).toFixed(0)} s, p95 ${percentile(matchSeconds, 0.95).toFixed(0)} s, max ${matchSeconds.at(-1)?.toFixed(0)} s`,
+          ...TRACKED_COUNTS.map(timeAtLine),
           `  test process timer lag:       p50 ${percentile(lags, 0.5).toFixed(0)} ms, p95 ${percentile(lags, 0.95).toFixed(0)} ms, max ${(lags.at(-1) ?? 0).toFixed(0)} ms (the bots' own load)`,
           `  per game, counted by the rooms (${summaries.length} matches, averaged):`,
           `    messages sent to players:     ${avg("wsSent")}   received from players (pings excluded): ${avg("wsReceived")}`,

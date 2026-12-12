@@ -68,6 +68,9 @@ export type BotMatchesOptions = {
   clients: GameClient[];
 };
 
+/** The player counts whose time to the end of the game is recorded for each match. */
+export const TRACKED_COUNTS = [4, 3, 2];
+
 export type BotMatchesSnapshot = {
   /** Games with their whole roster in, not over. */
   running: number;
@@ -85,6 +88,10 @@ export type BotMatches = {
   rooms: Map<string, GameClient[]>;
   /** When each match's roster was complete (epoch ms). */
   roomStart: Map<string, number>;
+  /** For each count in `TRACKED_COUNTS`: when a player first heard that many or fewer were left in each match (epoch ms, to the watcher's 100 ms). */
+  roomAtCount: Map<number, Map<string, number>>;
+  /** When each match was first seen over (epoch ms, to the watcher's 100 ms). */
+  roomEnd: Map<string, number>;
   startedAt: number;
   snapshot(): BotMatchesSnapshot;
   /** Batches launched so far. */
@@ -99,6 +106,8 @@ export type BotMatches = {
 export function startBotMatches(o: BotMatchesOptions): BotMatches {
   const rooms = new Map<string, GameClient[]>();
   const roomStart = new Map<string, number>();
+  const roomAtCount = new Map<number, Map<string, number>>(TRACKED_COUNTS.map((n) => [n, new Map()]));
+  const roomEnd = new Map<string, number>();
   const roomOver = new Set<string>();
   const worlds = new Worlds(); // what each match's bots have heard of everybody's trips
   const startedAt = Date.now();
@@ -162,7 +171,10 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
   const watcher = setInterval(() => {
     for (const [id, members] of rooms) {
       if (roomOver.has(id) || members.length < o.players) continue;
+      const left = Math.min(...members.map((c) => c.playersAlive ?? o.players));
+      for (const [n, at] of roomAtCount) if (left <= n && !at.has(id)) at.set(id, Date.now());
       if (members.some((c) => c.gameOver)) {
+        roomEnd.set(id, Date.now());
         roomOver.add(id);
         inFlight--;
       }
@@ -170,7 +182,17 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
     launch();
   }, 100);
   launch();
-  return { rooms, roomStart, startedAt, snapshot, launched: () => launched, done, stop: () => clearInterval(watcher) };
+  return {
+    rooms,
+    roomStart,
+    roomAtCount,
+    roomEnd,
+    startedAt,
+    snapshot,
+    launched: () => launched,
+    done,
+    stop: () => clearInterval(watcher),
+  };
 }
 
 /**
