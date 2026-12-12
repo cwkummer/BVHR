@@ -220,3 +220,10 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Decision:** the rules for how changes are made (which checks run without asking, what needs approval, one commit per change with its docs, pushing the branch, fast-forwarding `main` after a green branch run, one pre-approved CI fix, asking before remote deploys and migrations) are kept in one working-rules file at the repo root.
 - **Why:** they were being restated in conversation. One file is the single place to read and change them. Docs are updated in the same commit as the change so the repo never describes behaviour it no longer has.
 - **Where:** the working-rules file at the repo root.
+
+### The CI scripts stop when GitHub requests fail
+
+- **Date:** 2026-12-12.
+- **Decision:** `ci:watch` and `ci:ship` retry a failed GitHub request twice (three tries, five seconds apart), then print `gh`'s message and exit 1. `ci:ship` also exits 1 if its push to `main` is refused, and waits at most a minute for the `main` run to register.
+- **Why:** after the repository was renamed, `origin` still held the old name and every request failed. The scripts took each failure for "not finished yet" and waited indefinitely, with no output.
+- **Where:** `scripts/ci-watch.sh`, `scripts/ship-main.sh`, `docs/ci-scripts.md`, `docs/troubleshooting.md`.

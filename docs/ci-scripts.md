@@ -116,5 +116,9 @@ Read `/tmp/ci-ship.out` when the job ends. Or run it as a background task and re
 
 ## Exit status
 
-- `ci:watch` exits 0 once the checks have completed, whatever their results. Read the printed lines to see whether any failed. It exits 2 if no sha is given.
-- `ci:ship` takes a short or a full sha, and resolves it to the full one before it compares anything. It exits 1 if it stopped before pushing and 2 if no sha is given or the sha is not a commit. After a push, its status comes from the last line: 0 when `origin/main` equals the commit, 1 if it does not.
+- `ci:watch` exits 0 once the checks have completed, whatever their results. Read the printed lines to see whether any failed. It exits 1 if GitHub requests keep failing (see below) and 2 if no sha is given.
+- `ci:ship` takes a short or a full sha, and resolves it to the full one before it compares anything. It exits 1 if it stopped before pushing, if GitHub requests keep failing (see below) or if the push to `main` is refused, and 2 if no sha is given or the sha is not a commit. After a push, its status comes from the last line: 0 when `origin/main` equals the commit, 1 if it does not.
+
+### When GitHub requests fail
+
+Both scripts try a failed GitHub request three times, five seconds apart. If it still fails they print `gh`'s message and exit 1, so a background run ends instead of waiting for an answer that never comes. A renamed or transferred repository is the usual cause: see [troubleshooting.md](troubleshooting.md#ci-scripts). `ci:ship` also waits up to a minute for the `main` run to appear after its push. If none does (the push changed nothing), it says so and shows the runs that exist.

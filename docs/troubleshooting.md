@@ -33,3 +33,7 @@ Problems you may meet while setting up or running the project locally, and what 
 **A load test fails on round lateness.** Many matches on one local core make rounds late. Raise `LOAD_MAX_P95_MS` for big runs (for example 3000 for 50 matches); local numbers say little about Cloudflare. See [load-tests.md](load-tests.md).
 
 **`bun run lint` fails on a storage or D1 call.** Direct Cloudflare storage and D1 calls are banned outside `apps/server/src/cf-async.ts`, so a forgotten `await` is caught. Use its helpers, and wrap Drizzle D1 queries in `d1Query` (see "Async Cloudflare calls" in the [README](../README.md#async-cloudflare-calls)).
+
+## CI scripts
+
+**`ci:watch` or `ci:ship` prints "GitHub request for <repo> failed" and exits 1.** The script could not get an answer from the GitHub API three times in a row; the line after it is `gh`'s own message. If the message says the repository was renamed or transferred, `origin` still has the old name: run `git remote set-url origin https://github.com/<owner>/<new-name>`, or set `REPO=owner/name` for one run. Otherwise check `gh auth status`. A checkout that is restored or recreated can bring back the old URL, so look at `git remote -v` when this appears after a rename.
