@@ -5,6 +5,7 @@ import type { Trip } from "shared/protocol";
 import { seededRandom } from "../src/duel/random";
 import {
   HUNT_ALL_AFTER_MS,
+  HUNT_ALL_WHEN_ALIVE,
   HUNT_HALF_AFTER_MS,
   isHunting,
   moveToward,
@@ -144,6 +145,15 @@ describe("when bots hunt", () => {
     expect(isHunting(HUNT_HALF_AFTER_MS, false)).toBe(false);
     expect(isHunting(HUNT_ALL_AFTER_MS - 1, false)).toBe(false);
     expect(isHunting(HUNT_ALL_AFTER_MS, false)).toBe(true);
+  });
+
+  test("all bots hunt, at any time, once three or fewer players are left", () => {
+    expect(isHunting(0, false, 1, 4)).toBe(false);
+    expect(isHunting(0, false, 1, 3)).toBe(true);
+    expect(isHunting(1_000, false, 0.1, 2)).toBe(true);
+    expect(isHunting(0, false, 1, null)).toBe(false); // a bot that does not yet know how many are left
+    expect(isHunting(HUNT_HALF_AFTER_MS - 1, true, 1, 4)).toBe(false); // the five-minute half still waits for its time
+    expect(HUNT_ALL_WHEN_ALIVE).toBe(3);
   });
 
   test("a scale shrinks both times (the fast pace)", () => {

@@ -147,6 +147,13 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Alternative not taken:** an even spread with a random building inside each region would keep the layout different from match to match. It was not chosen; the spots are the same every match.
 - **Where:** `apps/server/src/room/travel.ts` (`startingBuildings`, `spreadBuildings`), `apps/server/src/__tests__/pairing.test.ts`.
 
+### Every bot hunts once three or fewer players are left
+
+- **Date:** 2026-12-12.
+- **Decision:** a bot hunts when the match is down to three players or fewer (as that bot knows it), whatever the time and whether or not it drew into the half that hunts from five minutes. The time rules (half of the bots from 5 minutes, all from 10 minutes) are unchanged.
+- **Why:** in the load runs the last two players sometimes wandered for 10 to 18 s at the fast pace (about 2 to 3 production minutes) before the 10-minute mark made them hunters, and met within 4 to 6 s once they did. Hunting from three left removes most of that wandering. The effect on match length has not been measured yet.
+- **Where:** `support/bot-moves.ts` (`isHunting`, `HUNT_ALL_WHEN_ALIVE`), `support/bot.ts`.
+
 ### Bots know only what the room announces
 
 - **Decision:** a bot sees trips (and who was killed), not players standing in buildings.

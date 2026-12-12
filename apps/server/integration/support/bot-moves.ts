@@ -56,13 +56,17 @@ export function moveToward(map: BuildingMap, from: number, target: number, rng: 
 /** Minutes into a match when half of the bots (chosen at random) start hunting, and when all of them do. */
 export const HUNT_HALF_AFTER_MS = 5 * 60_000;
 export const HUNT_ALL_AFTER_MS = 10 * 60_000;
+/** Every bot hunts, whatever the time, once this many players or fewer are left in its match. */
+export const HUNT_ALL_WHEN_ALIVE = 3;
 
 /**
  * Whether a bot hunts (heads for other players to start duels) `elapsedMs` into the match: never before the five-minute
- * mark; after it only the bots that drew `inHalf`; after the ten-minute mark all of them. `scale` shrinks both times
- * (the load test's fast pace).
+ * mark; after it only the bots that drew `inHalf`; after the ten-minute mark all of them; and at any time all of them
+ * once `playersAlive` (as the bot knows it, null when it does not yet) is `HUNT_ALL_WHEN_ALIVE` or fewer. `scale`
+ * shrinks both times (the load test's fast pace).
  */
-export function isHunting(elapsedMs: number, inHalf: boolean, scale = 1): boolean {
+export function isHunting(elapsedMs: number, inHalf: boolean, scale = 1, playersAlive: number | null = null): boolean {
+  if (playersAlive !== null && playersAlive <= HUNT_ALL_WHEN_ALIVE) return true;
   if (elapsedMs >= HUNT_ALL_AFTER_MS * scale) return true;
   return inHalf && elapsedMs >= HUNT_HALF_AFTER_MS * scale;
 }

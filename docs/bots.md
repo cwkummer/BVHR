@@ -90,8 +90,9 @@ When a bot hunts it heads for another player instead of wandering:
 
 - **From the 5-minute mark** (30 seconds at the fast pace), each bot still playing has a **one in two chance** of starting to hunt. The draw is made once per bot, at the start, from its own seeded random source (`seed ^ 0x5bd1e995`), so it does not depend on when the bot happens to look.
 - **From the 10-minute mark** (60 seconds at the fast pace), **every bot hunts.**
+- **Once three or fewer players are left in the match, every bot hunts**, at any time (`HUNT_ALL_WHEN_ALIVE`). A bot knows how many are left from the match updates it receives; until it has heard, it uses the times above.
 
-`isHunting` in `bot-moves.ts` holds these two times.
+`isHunting` in `bot-moves.ts` holds these rules.
 
 ### What a hunter knows
 
