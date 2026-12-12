@@ -40,7 +40,7 @@ describe("bot moves", () => {
     expect(pickMove(buildingMapOfSize(2), 0, seededRandom(1))).toBe(1);
   });
 
-  test("moving toward a target ends within two steps of it or closer than before", () => {
+  test("moving toward a target goes straight there within two steps, and otherwise always two steps closer", () => {
     const rng = seededRandom(9);
     expect(moveToward(map, 0, 11, rng)).toBe(11); // two steps away: go straight there
     for (let i = 0; i < 500; i++) {
@@ -48,8 +48,11 @@ describe("bot moves", () => {
       const target = rng.nextInt(map.count);
       const to = moveToward(map, from, target, rng);
       const before = stepsBetween(map, from, target);
-      if (before > 0) expect([1, 2]).toContain(stepsBetween(map, from, to));
-      if (before > 2) expect(stepsBetween(map, to, target)).toBeLessThan(before);
+      if (before > 0 && before <= 2) expect(to).toBe(target);
+      if (before > 2) {
+        expect(stepsBetween(map, from, to)).toBe(2);
+        expect(stepsBetween(map, to, target)).toBeLessThan(before);
+      }
     }
   });
 });

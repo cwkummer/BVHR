@@ -118,6 +118,13 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Rejected:** waiting for the last arrival; adding 1.5 s of slack after the arrival; adding the incoming wait to the regular wait.
 - **Where:** `support/bot-moves.ts` (`nearestOpponent`, `incomingTo`), `support/bot.ts`, `support/pace.ts` (`incomingWaitMs`).
 
+### A hunter always moves two steps toward a distant player
+
+- **Date:** 2026-12-12.
+- **Decision:** when the player a hunter is heading for is more than two steps away, the hunter always takes a two-step move (the one that ends closest to that player). A target within two steps is still reached directly. Wanderers keep one step 80% and two steps 20%.
+- **Why:** in load runs the last two players took up to 24 to 41 s at the fast pace (4 to 7 production minutes) to meet while the Worker was nearly idle. With one-step moves most of the time, a distant target takes many hops, each with a dwell in a building, so longer moves should shorten the search. The effect has not been measured yet.
+- **Where:** `support/bot-moves.ts` (`moveToward`).
+
 ### Bots know only what the room announces
 
 - **Decision:** a bot sees trips (and who was killed), not players standing in buildings.

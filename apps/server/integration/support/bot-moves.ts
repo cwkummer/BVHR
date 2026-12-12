@@ -31,13 +31,14 @@ export function pickMove(map: BuildingMap, from: number, rng: RandomSource): num
 }
 
 /**
- * The building to go to in order to get closer to `target`: one or two steps (80/20) from `from`, of those the ones
- * that end closest to the target; a target within two steps is simply the answer.
+ * The building to go to in order to get closer to `target`: always two steps from `from`, of those the ones that end
+ * closest to the target; a target within two steps is simply the answer. (A target more than two steps away always
+ * has a building exactly two steps from `from` on the way to it, so the choice is never empty.)
  */
 export function moveToward(map: BuildingMap, from: number, target: number, rng: RandomSource): number {
   const away = stepsBetween(map, from, target);
   if (away <= 2) return target;
-  const choices = ring(map, from, stepsToMove(rng));
+  const choices = ring(map, from, 2);
   const best = Math.min(...choices.map((b) => stepsBetween(map, b, target)));
   const closest = choices.filter((b) => stepsBetween(map, b, target) === best);
   return closest[rng.nextInt(closest.length)];

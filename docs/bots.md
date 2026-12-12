@@ -107,7 +107,7 @@ _Why this limit:_ a real client has the same information. Giving bots a view of 
 `nearestOpponent` picks the known player **fewest steps away** (ties broken at random) and returns that player's building, or, for a player on a trip, the building it is heading to, because that is where it will be. `moveToward` then travels there:
 
 - a target within two steps is the destination,
-- otherwise the bot takes a one-step (80%) or two-step (20%) move that ends closest to the target.
+- otherwise the bot always takes a two-step move, choosing among the buildings two steps away the ones that end closest to the target (ties at random). A wanderer still moves one step 80% of the time and two steps 20% of the time.
 
 If the bot is already in the target's building, or no one is known, it moves like a wanderer.
 
