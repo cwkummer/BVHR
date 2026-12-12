@@ -4,10 +4,11 @@
 # commit to `main`, then watches the `main` CI and confirms `origin/main` equals the commit. Never forces or merges.
 # Skipped jobs on `main` count as green: the workflow skips what the branch run already passed.
 # Needs the `gh` CLI (REST only). Meant to run as a background task. Set REPO=owner/name to override the repository.
-SHA="$1"
-[ -n "$SHA" ] || { echo "usage: sh scripts/ship-main.sh <sha>" >&2; exit 2; }
+[ -n "$1" ] || { echo "usage: sh scripts/ship-main.sh <sha>" >&2; exit 2; }
 dir=$(cd "$(dirname "$0")" && pwd)
 cd "$dir/.." || exit 1
+# The final check compares full hashes, so a short one is resolved first.
+SHA=$(git rev-parse --verify --quiet "$1^{commit}") || { echo "$1 is not a commit in this repository." >&2; exit 2; }
 repo="${REPO:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
 pause() { timeout "$1" tail -f /dev/null; }
 checks() { gh api "repos/$repo/commits/$SHA/check-runs" --jq "$1"; }

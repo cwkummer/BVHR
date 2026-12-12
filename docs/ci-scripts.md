@@ -117,4 +117,4 @@ Read `/tmp/ci-ship.out` when the job ends. Under Claude Code, start the command 
 ## Exit status
 
 - `ci:watch` exits 0 once the checks have completed, whatever their results. Read the printed lines to see whether any failed. It exits 2 if no sha is given.
-- `ci:ship` exits 1 if it stopped before pushing and 2 if no sha is given. After a push, its status comes from the last line: 0 when `origin/main` equals the commit, 1 if it does not.
+- `ci:ship` takes a short or a full sha, and resolves it to the full one before it compares anything. It exits 1 if it stopped before pushing and 2 if no sha is given or the sha is not a commit. After a push, its status comes from the last line: 0 when `origin/main` equals the commit, 1 if it does not.
