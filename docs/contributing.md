@@ -16,7 +16,7 @@ Match the checks to what changed, and say in the commit or the review which you 
 
 | What changed                                              | Run                                                                                                                             |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Documentation only (`README.md`, `docs/`, `CLAUDE.md`)    | `bun run lint`                                                                                                                  |
+| Documentation only (`README.md`, `docs/`, the rules file) | `bun run lint`                                                                                                                  |
 | Test support or bots (`apps/server/integration/support/`) | `bun run lint`, `bun run typecheck`, and the pure test files you touched (`bot-moves`, `bot-trace`, `usage-log` need no server) |
 | Server code (`apps/server/src/`)                          | `bun run lint`, `bun run typecheck`, `bun run test`, `bun run test:do`, both Worker dry runs (below)                            |
 | Shared code (`shared/`)                                   | all of the above, plus the client build                                                                                         |

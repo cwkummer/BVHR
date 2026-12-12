@@ -212,11 +212,11 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Date:** 2026-12-12.
 - **Decision:** before pushing, run the checks that apply to the change (a docs-only change needs lint; server code needs lint, typecheck, unit and Durable Object tests and the dry runs; and so on) and say which were skipped and why. CI still runs everything. The table is in `docs/contributing.md`.
 - **Why:** running every check for a change that cannot affect them costs time and tells nothing.
-- **Where:** `docs/contributing.md`, `CLAUDE.md`.
+- **Where:** `docs/contributing.md`, and the working-rules file at the repo root.
 
-### Working rules are in `CLAUDE.md`
+### Working rules are in one file at the repo root
 
 - **Date:** 2026-12-12.
-- **Decision:** the rules for how changes are made (which checks run without asking, what needs approval, one commit per change with its docs, pushing the branch, fast-forwarding `main` after a green branch run, one pre-approved CI fix, asking before remote deploys and migrations) are kept in `CLAUDE.md` at the repo root.
+- **Decision:** the rules for how changes are made (which checks run without asking, what needs approval, one commit per change with its docs, pushing the branch, fast-forwarding `main` after a green branch run, one pre-approved CI fix, asking before remote deploys and migrations) are kept in one working-rules file at the repo root.
 - **Why:** they were being restated in conversation. One file is the single place to read and change them. Docs are updated in the same commit as the change so the repo never describes behaviour it no longer has.
-- **Where:** `CLAUDE.md`.
+- **Where:** the working-rules file at the repo root.

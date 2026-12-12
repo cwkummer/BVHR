@@ -112,7 +112,7 @@ Both scripts wait with `timeout N tail -f /dev/null` and never use `sleep`. To s
 bun run ci:ship "$(git rev-parse HEAD)" > /tmp/ci-ship.out 2>&1 &
 ```
 
-Read `/tmp/ci-ship.out` when the job ends. Under Claude Code, start the command as a background task instead and the result arrives as a notification.
+Read `/tmp/ci-ship.out` when the job ends. Or run it as a background task and read the result when it finishes.
 
 ## Exit status
 
