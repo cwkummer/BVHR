@@ -1,4 +1,5 @@
 ---
+
 name: session-handoff
 description: "Produce a copy-paste handoff block at the end of a session so the user can start a new session anywhere and carry straight on without re-explaining. Trigger on 'session-handoff', 'handoff', 'save this session', 'wrap this up', 'update the handoff', or any request to capture where a piece of work got to. Also trigger on the resume side when the user pastes a block starting with CONTINUE FROM HANDOFF, or says 'catch me up', 'pick up where we left off', 'continue from the handoff'. Use this even when the request sounds casual, like 'right, let us stop here' or 'where were we on this?'. Output is text only, never a file. Works in Claude Code, Claude desktop, and Cowork."
 ---

@@ -12,6 +12,20 @@ out (there is no spectating), and the last player standing wins.
 
 ---
 
+## Documentation
+
+This README describes the system and how to run it. The detail lives in `docs/`:
+
+| Document                                                 | What it covers                                                                                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| [`docs/integration-tests.md`](docs/integration-tests.md) | The integration suite: how it works, how to run a file, how to write a test, the list of test files, and debugging.                  |
+| [`docs/bots.md`](docs/bots.md)                           | The scripted bots used by the load tests and one integration test, and why they act the way they do.                                 |
+| [`docs/load-tests.md`](docs/load-tests.md)               | The load tests: scripts, settings, examples, the report and the usage log.                                                           |
+| [`docs/ci-scripts.md`](docs/ci-scripts.md)               | Watching CI from the command line and fast-forwarding `main` once the branch CI is green.                                            |
+| [`docs/decisions.md`](docs/decisions.md)                 | The log of decisions that shape the code, the tests and the workflow, with the reason for each. Add to it when you decide something. |
+
+---
+
 ## Architecture
 
 ```
@@ -40,7 +54,7 @@ Cloudflare Worker  ─ apps/server/src/index.ts (Hono)
    `/api/auth/google`. The Worker verifies it (RS256, Google's JWKS), creates the user on first sign-in and
    returns a **2-hour session JWT** (HS256). Sessions cannot be revoked, so they are short; the client renews an
    expired one silently with Google. The session is kept in `localStorage`, so every tab shares it.
-2. **Join.** `/api/join` says where the player belongs, and the client polls it every few seconds while waiting:
+2. **Join.** `/api/join` says where the player belongs, and the client polls it every second while waiting:
    - **a match** (with a **20-second WebSocket ticket bound to that match**) if the player is assigned to one;
    - **the results** of a match that has ended, until the player chooses "Back to lobby" (`/api/match/leave`);
    - **`choose_stats`** if the player is in neither: they pick their stats for the game (below) and join the lobby
@@ -308,23 +322,17 @@ To see two players, use a second browser profile with another Google account.
 The load tests (`apps/server/integration/load/`) are off unless `LOAD_TEST=1` is set, which the `test:load` scripts do.
 `test:load:match` plays matches to the end with bots that travel, fight, flee and drop and reconnect, and checks that every
 match ends with each player placed once, that no socket closes unexpectedly, that rounds resolve close to their deadline
-and that the Worker logs no crash (`LOAD_PLAYERS`, `LOAD_MATCHES`, `LOAD_TOTAL` (more matches than run at once: a new one is queued as each ends, `LOAD_LEAD` batches ahead), `LOAD_MAX_P95_MS`). With many matches at once the local Worker
-runs out of its one core and rounds resolve late (50 matches: about half a second at the median), which says little about
-production, where each match has its own Durable Object. `test:load:lobby` has a crowd queue and poll like the
-real client (`LOAD_QUEUE`, `LOAD_ARRIVAL`) and checks that everyone is matched exactly once, that D1 agrees with what the
-players were told, that no request fails and that polls stay fast (`LOAD_MAX_P95_MS`; `LOAD_START_WAIT` sets how long a
-not-full queue waits). `test:load:crowd` is the same test with 1000 players arriving over 5 seconds. Both tests also write a log with one line a second (the games running and joining, or the requests made, then the Worker's CPU as a percentage of one core and its memory, and the test process's own) to `apps/server/load-logs/<test>-<date and time>.log`, which git ignores; `LOAD_LOG=<path>` chooses another file and `LOAD_LOG=off` turns it off (it reads `/proc`, so Linux only), and the report ends with the averages and peaks. The match test also turns on `MATCH_STATS=1` (off by default, usable in any environment): each room then logs one
-`[match-stats]` line as it ends (messages sent and received, Durable Object storage rows read and written, trips, duels and
-rounds) and every D1 statement logs a `[d1] read` or `[d1] write` line, and the report shows the per-game averages. In a
-50-match run on one machine a 20-player game averaged about 2,900 messages sent to players, 370 received, 6,000 Durable
-Object rows read, 1,400 rows written and 107 D1 reads and 42 D1 writes; the bots play about 7 times faster than real
-players, so a real game costs less. Local numbers only compare one change with another; they say little about
-Cloudflare's real latency.
+and that the Worker logs no crash. `test:load:lobby` has a crowd queue and poll like the real client and checks that
+everyone is matched exactly once, that D1 agrees with what the players were told, that no request fails and that polls stay
+fast. Both write a usage log with one line a second, and both print a report. Local numbers only compare one change with
+another; they say little about Cloudflare's real latency. The settings, scripts, examples, report format and the
+per-game statistics are in [`docs/load-tests.md`](docs/load-tests.md), and why the bots act as they do is in
+[`docs/bots.md`](docs/bots.md).
 
 Integration tests need no network, secrets or Google account. They cover connections and rosters, travel between buildings (trip timing, who can see whom), live duel rounds (default attack, flee),
 per-lobby stat choice, lobby and match flow and rate limits. See
-[`apps/server/integration/README.md`](apps/server/integration/README.md) for details and for running a single
-file.
+[`docs/integration-tests.md`](docs/integration-tests.md) for how they work, how to run a single file, how to write a test
+and how to debug a failure.
 
 Run the unit tests from the repository root: `bunfig.toml` there preloads a fake DOM before React loads, which the
 component tests need so that typing into a text field works. (The integration tests run from `apps/server`.)
@@ -337,7 +345,9 @@ match ending by forfeit or by its time limit, and a result that waits in the roo
 once. Duel rounds and socket traffic are covered by the integration tests instead.
 
 CI (`.github/workflows/ci.yml`) runs the lint, typecheck, unit tests, Durable Object tests, a client build, a Worker dry run
-for dev and for prod (`wrangler deploy --dry-run`), and the integration tests on every push.
+for dev and for prod (`wrangler deploy --dry-run`), and the integration tests on every push. On `main`, a job that this commit
+already passed on a branch is skipped. `bun run ci:watch <sha>` and `bun run ci:ship <sha>` watch CI from the
+command line and fast-forward `main` when the branch CI is green; see [`docs/ci-scripts.md`](docs/ci-scripts.md).
 
 ---
 
