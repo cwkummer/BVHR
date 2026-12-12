@@ -113,7 +113,7 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 ### Hunters go to where a player is heading, and wait for the first arrival
 
 - **Date:** 2026-12-11, commit `9da97a4`.
-- **Decision:** a hunter heads for the nearest player it knows of. For a player on a trip, that is the trip's destination. A hunter in a building that somebody is heading for waits for the first arrival only, for at most 10.1 s (1.1 s at the fast pace). This wait replaces the regular wait and is never added to it.
+- **Decision:** a hunter heads for the nearest player it knows of. For a player on a trip, that is the trip's destination. A hunter in a building that somebody is heading for waits for the first arrival only, for at most 10.1 s (1.1 s at the fast pace; changed on 2026-12-12, see below). This wait replaces the regular wait and is never added to it.
 - **Why:** a diagnostic run showed slow endings with most survivors on trips at once, each chasing a position another had just left. An arrival starts a duel at once, so waiting for later arrivals adds nothing. A trip of two steps takes 10 s, so 10.1 s covers it.
 - **Rejected:** waiting for the last arrival; adding 1.5 s of slack after the arrival; adding the incoming wait to the regular wait.
 - **Where:** `support/bot-moves.ts` (`nearestOpponent`, `incomingTo`), `support/bot.ts`, `support/pace.ts` (`incomingWaitMs`).
@@ -124,6 +124,13 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Decision:** when the player a hunter is heading for is more than two steps away, the hunter always takes a two-step move (the one that ends closest to that player). A target within two steps is still reached directly. Wanderers keep one step 80% and two steps 20%.
 - **Why:** in load runs the last two players took up to 24 to 41 s at the fast pace (4 to 7 production minutes) to meet while the Worker was nearly idle. With one-step moves most of the time, a distant target takes many hops, each with a dwell in a building, so longer moves should shorten the search. The effect has not been measured yet.
 - **Where:** `support/bot-moves.ts` (`moveToward`).
+
+### A hunter waits for the duel, not for the announced arrival time
+
+- **Date:** 2026-12-12.
+- **Decision:** a hunter in a building that somebody is heading for stays until a duel starts, for at most 11 s (1.1 s at the fast pace) counted from its own arrival. It no longer leaves when the announced arrival time is reached. This supersedes the wait in the entry above ("the first arrival", 10.1 s); the rest of that entry stands.
+- **Why:** a bot trace of the slowest games showed 27 waits, and in all but a few the hunter left in the same tenth of a second as the announced arrival. The room completes an arrival a few milliseconds after its announced time (3 to 9 ms at the median, "trip arrival reached the player" in the load report), so a hunter that leaves at that moment is gone before the duel can start, and the two keep missing each other. The longest trip takes 10 s, so 11 s covers it and the arrival.
+- **Where:** `support/bot.ts`, `support/pace.ts` (`incomingWaitMs`).
 
 ### Bots know only what the room announces
 

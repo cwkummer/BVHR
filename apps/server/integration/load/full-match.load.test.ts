@@ -26,7 +26,7 @@
  * The bots travel one step (80%) or two steps (20%) at a time, wait in each building for 1 to 2 s (one time in five) or 3 to 8 s,
  * fight (one choice in ten is Flee), and three of them drop their connection and come back (30 s into a match and 2 s later, at the fast pace; 5 minutes in and 20 s later, at the production pace). Five minutes into a match
  * each bot still playing has a one in two chance of turning aggressive, and ten minutes in all of them are: they head for the nearest player they have heard of, where that player is or, for one on a trip,
- * where it is heading, to start a duel; a hunter in a building that somebody is heading for waits for the first of them, for 10.1 s (1.1 s at the fast pace) at most (they only
+ * where it is heading, to start a duel; a hunter in a building that somebody is heading for waits there until a duel starts, for 11 s (1.1 s at the fast pace) at most (they only
  * know of trips, as the room announces nothing else). At the fast pace every one of these times is a tenth as long. The test checks that every match ends with everyone
  * placed once, that nothing closes a socket unexpectedly, that no round resolves far later than its deadline and
  * that the Worker logs no crash, then prints a report. Numbers from a local run only compare one change with

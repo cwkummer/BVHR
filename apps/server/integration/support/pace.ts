@@ -26,7 +26,7 @@ export type Pace = {
   finalizeRetryMs: number;
   /** How often a player waiting in the lobby asks whether a match is ready. */
   lobbyPollMs: number;
-  /** The longest a hunter waits in a building for a player who is on the way there. */
+  /** The longest a hunter waits in a building, from its own arrival, for the duel with a player who is on the way there. */
   incomingWaitMs: number;
 };
 
@@ -61,8 +61,8 @@ export const paceAt = (scale: number): Pace => ({
   livenessCheckMs: Math.max(MIN_LIVENESS_CHECK_MS, Math.round(5_000 * scale)),
   finalizeRetryMs: Math.round(5_000 * scale),
   lobbyPollMs: Math.max(MIN_LOBBY_POLL_MS, Math.round(1_000 * scale)),
-  // 10.1 s at the real pace (a trip of two steps takes 10 s) and 1.1 s at a tenth of it (a trip of two steps takes 1 s).
-  incomingWaitMs: scale >= 1 ? 10_100 : Math.round(11_000 * scale),
+  // 11 s at the real pace and 1.1 s at a tenth of it: a trip of two steps takes 10 s (1 s), and the rest covers the arrival.
+  incomingWaitMs: Math.round(11_000 * scale),
 });
 
 /** A tenth of production: 500 ms steps, 275 ms rounds with a 25 ms grace period, trips announced after 100 ms, 3 s to connect and 6 s away, a ping every second, a check for silent sockets every second and 3 s of silence allowed. */

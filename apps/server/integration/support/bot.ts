@@ -3,7 +3,7 @@
  * buildings, fight, and a few drop their connection and come back. Five minutes into a match each bot still playing has a
  * one in two chance of turning aggressive, and ten minutes in all of them are: they head for the
  * nearest player they have heard of, where that player is or, for one on a trip, where it is heading, to start a duel; and
- * a hunter in a building that somebody is heading for waits for the first of them, for 10.1 s (1.1 s at the fast pace) at most (they only know of trips, as the room announces nothing else).
+ * a hunter in a building that somebody is heading for waits there until a duel starts, for 11 s (1.1 s at the fast pace) at most (they only know of trips, as the room announces nothing else).
  * Every time here is for the real pace and is multiplied by `pace.scale`, so a server running at a tenth of production
  * (see `pace.ts`) gets bots that are a tenth as patient.
  */
@@ -121,9 +121,9 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
       continue;
     }
     // In a building: stay a while, as somebody may arrive and fight, then go one or two steps. A hunter that somebody is
-    // heading towards stays until the first of them arrives (an arrival starts a duel at once, so it need not wait for
-    // the others), for at most `pace.incomingWaitMs` (10.1 s, or 1.1 s at the fast pace); that wait replaces the regular one,
-    // it does not add to it.
+    // heading towards stays until a duel starts (an arrival starts one at once), for at most `pace.incomingWaitMs` (11 s,
+    // or 1.1 s at the fast pace) from its own arrival, and does not leave at the moment the announced arrival is due, as
+    // the room completes the arrival a little after that time; that wait replaces the regular one, it does not add to it.
     const now = Date.now();
     const hunts = hunting();
     if (arrivedAt === null) {
@@ -135,7 +135,7 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     const incoming = hunts ? world.incomingTo(c.selfId, here, now) : null;
     if (incoming !== null) {
       const first = holdUntil === null;
-      holdUntil = Math.max(holdUntil ?? 0, Math.min(incoming, arrivedAt + pace.incomingWaitMs));
+      holdUntil = Math.max(holdUntil ?? 0, arrivedAt + pace.incomingWaitMs);
       if (first) emit({ kind: "hold", building: here, untilMs: Math.max(0, holdUntil - now) });
     }
     const left = (holdUntil ?? leaveAt ?? now) - now;

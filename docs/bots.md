@@ -115,8 +115,8 @@ If the bot is already in the target's building, or no one is known, it moves lik
 
 A hunter standing in a building that someone is heading for stays and waits for them, instead of leaving and likely missing them.
 
-- It waits for the **first** arrival only. An arrival starts a duel at once, so waiting for the others adds nothing.
-- It waits at most **10.1 seconds** (`pace.incomingWaitMs`; 1.1 seconds at the fast pace) counted from its own arrival in the building. A trip of two steps takes 10 seconds, so 10.1 seconds covers the longest trip with a little to spare.
+- It waits **until a duel starts**. The first arrival starts one at once, so waiting for the others adds nothing. It does not leave when the announced arrival time is reached: the room completes the arrival a few milliseconds later, and a hunter that left at that moment would be gone before the duel could start.
+- It waits at most **11 seconds** (`pace.incomingWaitMs`; 1.1 seconds at the fast pace) counted from its own arrival in the building. A trip of two steps takes 10 seconds, so 11 seconds covers the longest trip and the arrival.
 - **This wait replaces the regular wait. It never adds to it.** A hunter in a building with nobody heading its way uses the regular wait (the one in five, four in five rule). A hunter with someone heading its way uses the incoming wait. The two are never added together.
 
 The state for this (`arrivedAt`, `leaveAt`, `holdUntil`, cleared by `forgetBuilding()`) is deliberately small and is reset whenever the bot leaves the building or enters a duel.
@@ -141,7 +141,7 @@ Everything a bot chooses at random comes from a seeded generator (`seededRandom`
 | Wait in a building (four times in five) | 3 to 8 s   | 0.3 to 0.8 s |
 | Half the bots start hunting             | 5 min      | 30 s         |
 | All bots hunt                           | 10 min     | 1 min        |
-| Waiting for an incoming player, at most | 10.1 s     | 1.1 s        |
+| Waiting for an incoming player, at most | 11 s       | 1.1 s        |
 | A dropper closes its connection         | 5 min      | 30 s         |
 | A dropper stays away                    | 20 s       | 2 s          |
 | Bot gives up (safety limit)             | 24 min     | 2.4 min      |
