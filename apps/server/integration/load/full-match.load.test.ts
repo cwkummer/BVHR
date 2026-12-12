@@ -281,7 +281,11 @@ describe.skipIf(!enabled)(
         const lines = [
           "",
           `Load report: ${TOTAL} match(es), ${MATCHES} at a time, x ${PLAYERS} players, seed ${SEED}`,
-          `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, max ${Math.max(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / Math.max(1, sampled.length)).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`,
+          `  games running at once:        ${MATCHES} wanted; reached after ${steadyFrom === 0 ? "never" : `${((steadyFrom - matchStart) / 1000).toFixed(0)} s`}; ${
+            sampled.length === 0
+              ? "no batch was launched after that, so there is nothing to sample"
+              : `then, until the last batch was launched (${sampled.length} samples a second apart), min ${Math.min(...sampled)}, max ${Math.max(...sampled)}, average ${(sampled.reduce((a, n) => a + n, 0) / sampled.length).toFixed(1)}, below ${MATCHES} for ${sampled.filter((n) => n < MATCHES).length} of them`
+          }`,
           `  time to play (all matches):   ${(playedMs / 1000).toFixed(1)} s`,
           `  games ended:                  ${milestones((x) => `${x.ended}`)}; first ended after ${(series.find((x) => x.ended > 0)?.seconds ?? 0).toFixed(0)} s`,
           `  players left per running game: ${milestones((x) => x.avgAlive.toFixed(1))}; average over the run ${(aliveSamples.reduce((a, x) => a + x.avgAlive, 0) / Math.max(1, aliveSamples.length)).toFixed(1)}, lowest ${Math.min(...aliveSamples.map((x) => x.avgAlive)).toFixed(1)}`,
