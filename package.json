@@ -16,6 +16,8 @@
     "test:load:match:production": "cd apps/server && LOAD_TEST=1 LOAD_PACE=production LOAD_MATCHES=20 LOAD_TOTAL=120 LOAD_MAX_P95_MS=5000 bun test ./integration/load/full-match.load.test.ts --timeout 10800000",
     "test:load:lobby": "cd apps/server && LOAD_TEST=1 bun test ./integration/load/lobby.load.test.ts --timeout 900000",
     "test:load:crowd": "cd apps/server && LOAD_TEST=1 LOAD_QUEUE=1000 LOAD_ARRIVAL=5 bun test ./integration/load/lobby.load.test.ts --timeout 900000",
+    "ci:watch": "sh scripts/ci-watch.sh",
+    "ci:ship": "sh scripts/ship-main.sh",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "typecheck": "(cd shared && bun run typecheck) && (cd apps/server && bun run typecheck) && (cd apps/client && bun run typecheck)",
@@ -38,6 +40,8 @@
   "_comment_scripts": {
     "dev": "Runs dev scripts concurrently across all workspace packages.",
     "test": "Runs the fast unit tests (apps/server/src); needs no running services.",
+    "ci:watch": "Usage: bun run ci:watch <sha>. Waits for every CI check on a commit, then prints each job's result and times (plus failing test names and errors for failed jobs). Run it as a background task after a push.",
+    "ci:ship": "Usage: bun run ci:ship <sha>. Waits for the branch CI of a commit; only if all checks succeeded and main can be fast-forwarded, pushes the commit to main, then watches the main CI and confirms origin/main matches. Run it as a background task.",
     "lint": "Biome lint and format check across the repo; also bans direct Cloudflare storage and D1 calls outside apps/server/src/cf-async.ts.",
     "lint:fix": "Applies Biome formatting and safe lint fixes.",
     "test:do": "Runs the Durable Object tests in apps/server/do-tests inside the Workers runtime (vitest).",
