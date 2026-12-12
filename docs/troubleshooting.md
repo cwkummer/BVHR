@@ -26,6 +26,8 @@ Problems you may meet while setting up or running the project locally, and what 
 
 **`bun run test:do` fails to start.** The Durable Object tests need Node 22.19 or newer, and `@cloudflare/vitest-plugin` must bundle a workerd at least as new as `compatibility_date`. After raising the date or updating Wrangler, update the plugin too.
 
+**Every match in a test freezes at once.** The per-second log shows Worker memory dropping by about half and Worker CPU falling to 0, and the test fails with `match … to finish`. A file under `apps/server/src/` or `shared/` was changed during the run: `wrangler dev` reloads the Worker on any source change, even a comment, which restarts every room. Do not edit those files while an integration or load test runs, and run the test again.
+
 **An integration file passes alone but fails in the full run.** Usually load: run fewer at once with `INTEGRATION_JOBS=2 bun run test:integration`. A boot failure ("did not become healthy in time") is often a stale `wrangler` process, a port clash or too little memory.
 
 **A load test fails on round lateness.** Many matches on one local core make rounds late. Raise `LOAD_MAX_P95_MS` for big runs (for example 3000 for 50 matches); local numbers say little about Cloudflare. See [load-tests.md](load-tests.md).

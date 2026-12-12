@@ -253,7 +253,8 @@ Not covered: a real D1 outage on Cloudflare and real Google sign-in.
    - Two tests sharing a user, so the second finds the player still in a match.
    - A fixed `sleep` that is too short on a slow machine.
    - A client that was not closed, so the next test sees its messages.
-7. **A boot failure** (`wrangler dev did not become healthy in time` or `exited early`) includes the Worker's output. Common causes are a stale `wrangler` process using resources, a port clash, or running out of memory with too many files at once.
+7. **Everything stopped at once mid-test?** A file under `apps/server/src/` or `shared/` was probably saved during the run. `wrangler dev` reloads the Worker on any source change, which restarts every room. Do not edit those files while tests run.
+8. **A boot failure** (`wrangler dev did not become healthy in time` or `exited early`) includes the Worker's output. Common causes are a stale `wrangler` process using resources, a port clash, or running out of memory with too many files at once.
 
 ## Related documents
 

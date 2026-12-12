@@ -155,5 +155,5 @@ Each line has the numbers the test supplies first (for the full-match test: game
 
 - Ask first. In this repository load tests are run only with the owner's approval, because they take minutes and use the CPU.
 - Run them as a background task and read the report at the end.
-- Do not edit repository files while a run is going.
+- Do not edit repository files while a run is going, above all anything under `apps/server/src/` or `shared/`. `wrangler dev` watches the Worker's source and reloads it when a file changes, even a comment. Every room is restarted at once, the bots stop hearing from their matches, and the run fails with `match … to finish` after the bots time out. In the per-second log it shows as Worker memory dropping by about half and Worker CPU falling to 0 with every game still "running".
 - Compare runs only with the same settings, and on the same machine.
