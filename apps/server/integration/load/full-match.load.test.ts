@@ -18,6 +18,8 @@
  *   LOAD_SEED      seed for the bots' choices (default 1), to repeat a run
  *   LOAD_PACE      "production" plays at the real pace (5 s per travel step, 2.75 s rounds, matches run to the 20-minute
  *                  limit, so 120 matches at 20 a time take about two hours); default is fast pacing: every timer at a tenth of its production length (500 ms per step, 275 ms rounds with a 25 ms grace period, 2-minute matches)
+ *   LOAD_TRACE     "all" makes the bots report their moves for the whole match, not only once four or fewer players
+ *                  are left (default). The saved trace still covers the three games that spent longest at two players
  *   LOAD_BUILDINGS_PER_PLAYER  buildings on the map for every player (default 4, as in the game)
  *   LOAD_TICK_MS   MATCH_ALARM_TICK_MS for the run (default: the Worker's own default, 0 = no coalescing)
  *   LOAD_MAX_P95_MS  the 95th-percentile round lateness the test accepts (default 1000; with many matches on one local
@@ -46,7 +48,7 @@ import {
   TRACKED_COUNTS,
   unexpectedCloseCodes,
 } from "../support/bot-matches";
-import { formatTrace } from "../support/bot-trace";
+import { formatTrace, TRACE_ALIVE } from "../support/bot-trace";
 import { type GameClient, post, waitUntil } from "../support/client";
 import { FAST_PACE, paceAt } from "../support/pace";
 import { startServer, type TestServer } from "../support/server";
@@ -76,6 +78,7 @@ const MATCH_TIMEOUT_MS = botTimeoutMs(PACE);
 const MAX_P95_LATE_MS = intEnv("LOAD_MAX_P95_MS", 1_000, 1, 600_000);
 /** Bots that drop their connection once and reconnect. */
 const DROPPERS = Math.min(3, PLAYERS - 1);
+const TRACE_ALL = process.env.LOAD_TRACE === "all";
 
 const users = botUsers(PLAYERS * TOTAL, "load");
 let server: TestServer;
@@ -166,6 +169,7 @@ describe.skipIf(!enabled)(
           leaveWhenOut: LEAVE_WHEN_OUT,
           seed: SEED,
           droppers: DROPPERS,
+          traceAlive: TRACE_ALL ? PLAYERS : undefined,
           clients,
         });
         const { rooms, roomStart, roomAtCount, roomEnd, roomTrace } = run;
@@ -253,7 +257,7 @@ describe.skipIf(!enabled)(
         const traceText = slowest
           .map((g) =>
             formatTrace(
-              `Game ${g.id}: ${g.seconds.toFixed(1)} s (${(g.seconds / PACE.scale / 60).toFixed(1)} min) from two players left to the end; times count from the moment two were left`,
+              `Game ${g.id}: ${g.seconds.toFixed(1)} s (${(g.seconds / PACE.scale / 60).toFixed(1)} min) from two players left to the end; ${TRACE_ALL ? "the whole match is recorded" : `moves are recorded from ${TRACE_ALIVE} players left`}; times count from the moment two were left`,
               roomTrace.get(g.id) ?? [],
               g.at,
               new Map(),

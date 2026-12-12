@@ -50,6 +50,8 @@ export type BotOptions = {
   matchStart: number;
   /** Told what the bot does once four or fewer players are left (see `bot-trace.ts`); it changes nothing the bot does. */
   trace?: (event: BotTraceEvent) => void;
+  /** The bot reports while this many players or fewer are left in its match (default `TRACE_ALIVE`). */
+  traceAlive?: number;
 };
 
 /** One bot: travels, fights, and drops once if it is a dropper. Runs until the player is out or the match is over. */
@@ -61,7 +63,7 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
   const finished = () => c.ended;
   const emit = (detail: BotTraceDetail) => {
     const alive = c.playersAlive;
-    if (options.trace && alive !== null && alive <= TRACE_ALIVE)
+    if (options.trace && alive !== null && alive <= (options.traceAlive ?? TRACE_ALIVE))
       options.trace({ at: Date.now(), player: c.userId, alive, ...detail });
   };
   const rng = seededRandom(seed);

@@ -125,7 +125,7 @@ _Why intercept and wait:_ chasing a position a player has already left is the ma
 
 ### Tracing the last players
 
-When a match is slow to end, the `trace` option of `playBot` (`support/bot.ts`, types and formatting in `support/bot-trace.ts`) tells the caller what each bot does once four or fewer players are left: where it arrived and how long it will stay, whether it is waiting for somebody heading its way, and where it leaves for, with the building it is chasing and how many steps away that is. It only reports; it draws nothing from the bot's random source, so it does not change what a bot does. `startBotMatches` collects the events per match (`roomTrace`), and the full-match load test saves the three slowest games' traces next to its report; see [load-tests.md](load-tests.md).
+When a match is slow to end, the `trace` option of `playBot` (`support/bot.ts`, types and formatting in `support/bot-trace.ts`) tells the caller what each bot does once four or fewer players are left: where it arrived and how long it will stay, whether it is waiting for somebody heading its way, and where it leaves for, with the building it is chasing and how many steps away that is. The `traceAlive` option widens that window (the load test's `LOAD_TRACE=all` records the whole match, about 900 events per game). It only reports; it draws nothing from the bot's random source, so it does not change what a bot does. `startBotMatches` collects the events per match (`roomTrace`), and the full-match load test saves the three slowest games' traces next to its report; see [load-tests.md](load-tests.md).
 
 ## Reproducibility: seeds
 

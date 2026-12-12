@@ -65,6 +65,8 @@ export type BotMatchesOptions = {
   seed: number;
   /** Bots per match that drop their connection once and come back. */
   droppers: number;
+  /** The bots report their moves while this many players or fewer are left in their match (default `TRACE_ALIVE`). */
+  traceAlive?: number;
   /** Every client created is added here, so the caller can close them all. */
   clients: GameClient[];
 };
@@ -138,7 +140,12 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
       seed: o.seed * 1000 + batch * 100 + i,
       drops: i < o.droppers,
       matchStart: Date.now(),
-      trace: (event) => roomTrace.set(c.roomId, [...(roomTrace.get(c.roomId) ?? []), event]),
+      traceAlive: o.traceAlive,
+      trace: (event) => {
+        const events = roomTrace.get(c.roomId) ?? [];
+        events.push(event);
+        roomTrace.set(c.roomId, events);
+      },
     });
     // A player who is out goes back to the lobby at once, as a real player does (the room lets them go).
     if (o.leaveWhenOut) await post(o.server, "/api/match/leave", c.userId);
