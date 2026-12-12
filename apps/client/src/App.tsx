@@ -4,7 +4,7 @@
  *  1. Google Identity Services sign-in and exchange of Google ID tokens for minimal session tokens.
  *  2. Session persistence in `localStorage`. An expired session is noticed by the first request that gets a 401.
  *  3. `/api/join`, which says where the player belongs (the lobby queue, their match, or the results of a finished
- *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every few seconds.
+ *     one), with epoch guarding and in-flight deduplication. Lobby polling repeats it every second.
  *  4. WebSocket room connection (useGameRoom), the building map (BuildingMap), the duel screen (BattleModal) and the
  *     lobby, elimination and results screens.
  */

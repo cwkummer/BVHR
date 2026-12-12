@@ -18,6 +18,10 @@ This README describes the system and how to run it. The detail lives in `docs/`:
 
 | Document                                                 | What it covers                                                                                                                       |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| [`docs/contributing.md`](docs/contributing.md)           | How a change is made: branches, one commit per change with its docs, which checks to run, CI and `main`.                             |
+| [`docs/configuration.md`](docs/configuration.md)         | Every secret, environment variable and binding the Worker and client read, with defaults and allowed values.                         |
+| [`docs/client.md`](docs/client.md)                       | The React client: its files, which screen is shown when, sessions, the match connection and its tests.                               |
+| [`docs/troubleshooting.md`](docs/troubleshooting.md)     | Common problems setting up, running and testing locally, and their fixes.                                                            |
 | [`docs/integration-tests.md`](docs/integration-tests.md) | The integration suite: how it works, how to run a file, how to write a test, the list of test files, and debugging.                  |
 | [`docs/bots.md`](docs/bots.md)                           | The scripted bots used by the load tests and one integration test, and why they act the way they do.                                 |
 | [`docs/load-tests.md`](docs/load-tests.md)               | The load tests: scripts, settings, examples, the report and the usage log.                                                           |
@@ -223,10 +227,14 @@ breaking API change fails `bun run typecheck`. The WebSocket protocol is typed i
 ```
 apps/
   client/                    React frontend (Vite)
-    src/App.tsx              sign-in, silent re-auth, join and lobby polling, screens
+    src/App.tsx              sign-in, silent re-auth, join and lobby polling, screens (see docs/client.md)
     src/api/client.ts        typed Hono RPC client
     src/hooks/useGameRoom.ts WebSocket connection, reconnect, message handling
+    src/hooks/useLobbyPoll.ts the lobby poll loop
+    src/screen-text.ts       wording shared by the screens
+    src/session-token.ts     the saved session
     src/components/          building map, duel (round timer, Attack/Flee), lobby, stat-choice and results screens, error boundaries
+    public/_headers          security headers and Content-Security-Policy for the static files
   server/                    Cloudflare Worker + Durable Object
     src/index.ts             Hono routes, auth, join, WebSocket routing
     src/lobby.ts             Lobby Durable Object (queue, countdown, starting matches)
@@ -240,8 +248,11 @@ apps/
     src/__tests__/           unit tests
     do-tests/                Durable Object tests that run inside the Workers runtime (vitest; see Testing)
     vitest.config.mts        config for those tests (bindings from wrangler.jsonc, D1 migrations applied)
-    integration/             integration tests against a real local Worker (see its README)
-    scripts/                 duel balance checks (simulation and exact probabilities)
+    integration/             integration tests against a real local Worker (see docs/integration-tests.md)
+    integration/support/     the test server, clients, bots, pace and usage log shared by integration and load tests
+    integration/load/        load tests (see docs/load-tests.md)
+    load-logs/               load-test logs, reports and bot traces (git-ignored)
+    scripts/                 duel balance checks and the parallel integration runner
     drizzle-d1/, drizzle-do/ generated migrations
     wrangler.jsonc           Worker, D1, Durable Object, rate-limit and asset config
 shared/
@@ -251,6 +262,9 @@ shared/
   duel-config.ts             duel rule numbers and stat arrays (used by server and client)
   duel-playback.ts           pure helpers for showing a duel: HP after rounds, the round timer
   username.ts                the naming rules (server enforces, client gives feedback)
+biome/                       lint rules that ban direct Cloudflare storage and D1 calls
+scripts/                     ci-watch.sh and ship-main.sh (watch CI, fast-forward main; see docs/ci-scripts.md)
+docs/                        the detailed documentation (see the table at the top)
 .github/workflows/ci.yml     lint, typecheck, unit and Durable Object tests, build, Worker dry runs, integration tests
 ```
 
@@ -304,7 +318,9 @@ bun run dev
 
 This starts Wrangler (Worker, Durable Object and local D1 on `http://localhost:8787`) and the Vite dev server
 (`http://localhost:5173`), which proxies `/api` and `/ws` to Wrangler. Open http://localhost:5173 and sign in.
-To see two players, use a second browser profile with another Google account.
+To see two players, use a second browser profile with another Google account. If something does not work, see
+[`docs/troubleshooting.md`](docs/troubleshooting.md). Every setting the Worker reads is listed in
+[`docs/configuration.md`](docs/configuration.md).
 
 ---
 
@@ -353,7 +369,7 @@ command line and fast-forward `main` when the branch CI is green; see [`docs/ci-
 
 ### Duel balance
 
-The new duel rules in `apps/server/src/duel/` (see below) have two balance checks. They compare every
+The duel rules in `apps/server/src/duel/` (see "Duels" under the `GameRoom` above) have two balance checks. They compare every
 pairing of the seven builds (5/4/3 in any order, or 4/4/4) at full gear (+7 weapon, +5 armor) with the
 targets in `apps/server/scripts/duel-targets.ts`:
 

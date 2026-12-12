@@ -236,7 +236,8 @@ Times are from a full run on a four-core machine (they vary by a few seconds).
 | `trip-announcements` | 11 s      | Batched trip announcements and what bystanders can know.                                              |
 | `rate-limit`         | 6 s       | 429 with `Retry-After`, per-client and per-user buckets.                                              |
 | `usage-log`          | 2 s       | The CPU and memory log used by the load tests.                                                        |
-| `bot-moves`          | under 1 s | Pure bot movement rules. It needs no server.                                                          |
+| `bot-moves`          | under 1 s | Pure bot movement and hunting rules. It needs no server.                                              |
+| `bot-trace`          | under 1 s | How the load test's bot trace is written. It needs no server.                                         |
 
 Not covered: a real D1 outage on Cloudflare and real Google sign-in.
 

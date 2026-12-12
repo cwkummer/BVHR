@@ -198,7 +198,7 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 
 ### The root README is the entry point; `docs/` holds the detail
 
-- **Decision:** `README.md` at the root describes the system and how to run it, and links to `docs/` for the long guides: integration tests, bots, load tests, CI scripts and this log. `apps/server/integration/README.md` only points to `docs/`.
+- **Decision:** `README.md` at the root describes the system and how to run it, and links to `docs/` for the long guides: contributing, configuration, the client, troubleshooting, integration tests, bots, load tests, CI scripts and this log (the first four added on 2026-12-12). `apps/server/integration/README.md` only points to `docs/`.
 - **Why:** there were two overlapping integration READMEs and a load-test paragraph in the root README that repeated the settings. One place per topic means one place to update.
 - **Where:** `README.md`, `docs/`.
 
@@ -206,6 +206,13 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 
 - **Decision:** update the docs with every decision and code change, and write them so a developer who has only the docs can follow them.
 - **Why:** reasons that live only in a chat are lost. This log and the docs are where they are kept.
+
+### Checks before a push match what changed
+
+- **Date:** 2026-12-12.
+- **Decision:** before pushing, run the checks that apply to the change (a docs-only change needs lint; server code needs lint, typecheck, unit and Durable Object tests and the dry runs; and so on) and say which were skipped and why. CI still runs everything. The table is in `docs/contributing.md`.
+- **Why:** running every check for a change that cannot affect them costs time and tells nothing.
+- **Where:** `docs/contributing.md`, `CLAUDE.md`.
 
 ### Working rules are in `CLAUDE.md`
 

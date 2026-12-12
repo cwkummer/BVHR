@@ -13,3 +13,5 @@ The full guide is in the `docs` folder at the repository root:
 - [`docs/bots.md`](../../../docs/bots.md): the scripted bots and why they act the way they do.
 - [`docs/load-tests.md`](../../../docs/load-tests.md): the load tests, their settings and reports.
 - [`docs/ci-scripts.md`](../../../docs/ci-scripts.md): watching CI after a push.
+- [`docs/configuration.md`](../../../docs/configuration.md): the `MATCH_*` and `DUEL_*` variables the tests set.
+- [`docs/troubleshooting.md`](../../../docs/troubleshooting.md): common local problems.

@@ -35,9 +35,9 @@ export type MatchConfig = {
    * of CPU with a 100 ms tick, and round and arrival messages came about 100 ms late.
    */
   alarmTickMs: number;
-  /** Test knob: players start in the buildings 0, 1, 2… in roster order, not in random ones. */
   /** Buildings on the map for every player in the match (a test setting; the game uses 4). */
   buildingsPerPlayer: number;
+  /** Test knob: players start in the buildings 0, 1, 2… in roster order, not spread evenly across the map. */
   orderedStart: boolean;
 };
 
