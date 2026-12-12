@@ -1,7 +1,6 @@
 # Runs on every push: lint, typecheck + unit tests, the Durable Object tests (inside the Workers runtime, under
 # vitest), a client build and Worker dry runs (dev and prod), and the integration suite against a real local Worker, Durable Object and D1 (`wrangler dev`, no Cloudflare
-# account or secrets needed). The integration suite is not repeated on `main` for a commit that already passed it on
-# a branch.
+# account or secrets needed). Neither job is repeated on `main` for a commit that already passed it on a branch.
 #
 # Recommended, deferred: automated dependency updates (Dependabot or Renovate), which would also keep the actions below
 # current. When adding them: never let them change `compatibility_date` in apps/server/wrangler.jsonc (it moves by hand
@@ -34,28 +33,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      # A commit is normally pushed to a branch first and to `main` later. When this job has already passed for this
+      # exact commit on the branch, the run on `main` would repeat it, so it is skipped there.
+      - name: Look for an earlier passing run of this commit
+        id: prior
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name == "Typecheck and unit tests" and .conclusion == "success")] | length')
+          if [ "$passed" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Typecheck and unit tests already passed for ${{ github.sha }} on another branch; not repeating them."
+          fi
+      - if: steps.prior.outputs.skip != 'true'
+        uses: actions/checkout@v7
+      - if: steps.prior.outputs.skip != 'true'
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/cache@v6
+      - if: steps.prior.outputs.skip != 'true'
+        uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
-      - run: bun run test --coverage
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun run lint
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun run typecheck
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun run test --coverage
       # vitest and the Workers plugin run on Node (22.19 or newer), which the runner image provides.
-      - run: bun run test:do
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun run test:do
       # A Vite or Tailwind break, or a Worker that no longer bundles (a bad import, a missing binding), would otherwise
       # first show up when deploying. The dry runs bundle and validate each environment without a Cloudflare account.
-      - run: bun --filter client build
+      - if: steps.prior.outputs.skip != 'true'
+        run: bun --filter client build
       - name: Worker dry run (dev)
+        if: steps.prior.outputs.skip != 'true'
         working-directory: apps/server
         run: bunx wrangler deploy --dry-run --env=""
       - name: Worker dry run (prod)
+        if: steps.prior.outputs.skip != 'true'
         working-directory: apps/server
         run: bunx wrangler deploy --dry-run --env prod
 
