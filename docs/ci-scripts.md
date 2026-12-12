@@ -10,7 +10,7 @@ Two shell scripts in `scripts/` watch CI for a commit after a push. Both only re
 ## Before you start
 
 - `gh` must be installed and logged in with access to the repository.
-- The repository comes from the `origin` remote. To use another one, set `REPO=owner/name` before the command.
+- The repository comes from `repository` in `package.json` (`github:owner/name`), so a stale `origin` URL cannot break the GitHub requests. If that field is missing, it comes from the `origin` remote. To use another repository, set `REPO=owner/name` before the command. After renaming the repository, update `repository` in `package.json`.
 - Use the full commit sha of the commit you pushed: `git rev-parse HEAD`.
 
 ## Watching CI: `ci:watch`

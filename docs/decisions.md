@@ -227,3 +227,10 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Decision:** `ci:watch` and `ci:ship` retry a failed GitHub request twice (three tries, five seconds apart), then print `gh`'s message and exit 1. `ci:ship` also exits 1 if its push to `main` is refused, and waits at most a minute for the `main` run to register.
 - **Why:** after the repository was renamed, `origin` still held the old name and every request failed. The scripts took each failure for "not finished yet" and waited indefinitely, with no output.
 - **Where:** `scripts/ci-watch.sh`, `scripts/ship-main.sh`, `docs/ci-scripts.md`, `docs/troubleshooting.md`.
+
+### The CI scripts take the repository name from package.json
+
+- **Date:** 2026-12-12.
+- **Decision:** `ci:watch` and `ci:ship` read the repository from `repository` in `package.json` (`github:owner/name`), then fall back to the `origin` remote. `REPO=owner/name` still overrides both. Renaming the repository means updating that field.
+- **Why:** a recreated checkout brought back the old `origin` URL after the rename, and every request through it failed. The name in `package.json` is committed with the code, so it cannot drift per checkout.
+- **Where:** `package.json`, `scripts/ci-watch.sh`, `scripts/ship-main.sh`, `docs/ci-scripts.md`, `docs/troubleshooting.md`.

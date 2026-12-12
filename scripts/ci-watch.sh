@@ -2,11 +2,14 @@
 # Usage: sh scripts/ci-watch.sh <sha>
 # Waits until every check run on a commit has completed (or been cancelled), then prints each job's result with its
 # start and end times. For failed jobs it also prints the failing test names and error lines from the job log.
-# Needs the `gh` CLI (REST only). Meant to run as a background task after a push. The repository comes from the
-# `origin` remote; set REPO=owner/name to override. Exits 1 if GitHub requests keep failing (three tries).
+# Needs the `gh` CLI (REST only). Meant to run as a background task after a push. The repository comes from `repository`
+# in package.json, else the `origin` remote; set REPO=owner/name to override. Exits 1 if GitHub requests keep failing (three tries).
 sha="$1"
 [ -n "$sha" ] || { echo "usage: sh scripts/ci-watch.sh <sha>" >&2; exit 2; }
-repo="${REPO:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
+# The repository: REPO if set, else "repository" in package.json (so a stale or recreated origin URL cannot break the
+# GitHub requests), else the origin remote.
+repo="${REPO:-$(sed -n 's/^[[:space:]]*"repository"[[:space:]]*:[[:space:]]*"github:\([^"]*\)".*/\1/p' package.json 2>/dev/null | head -1)}"
+repo="${repo:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
 pause() { timeout "$1" tail -f /dev/null; }
 # One GitHub API query on the commit's check runs. A failed request is tried three times, five seconds apart, and then
 # ends the script with gh's message (a renamed repository, a lost login), instead of waiting for an answer that never comes.

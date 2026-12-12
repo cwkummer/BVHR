@@ -1,6 +1,7 @@
 {
   "name": "my-rpg-game",
   "private": true,
+  "repository": "github:cwkummer/BHVR",
   "workspaces": [
     "apps/*",
     "shared"
