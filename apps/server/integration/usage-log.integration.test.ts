@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { descendants, logPath, parseStat, startUsageLog } from "./support/usage-log";
+import { descendants, logPath, parseStat, reportPath, saveReport, startUsageLog } from "./support/usage-log";
 
 describe("usage log", () => {
   const dir = mkdtempSync(join(tmpdir(), "bvhr-usage-"));
@@ -35,6 +35,17 @@ describe("usage log", () => {
     expect(logPath("full-match", "/srv", { LOAD_LOG: "off" })).toBe("");
     expect(logPath("full-match", "/srv", { LOAD_LOG: join(dir, "a.log") })).toBe(join(dir, "a.log"));
     expect(logPath("lobby", "/srv", {})).toMatch(/^\/srv\/load-logs\/lobby-\d{8}-\d{6}\.log$/);
+  });
+
+  test("the report is saved next to the log, under the same name, and not at all without a log", () => {
+    expect(reportPath("/srv/load-logs/full-match-20260101-000000.log")).toBe(
+      "/srv/load-logs/full-match-20260101-000000-report.txt",
+    );
+    expect(reportPath("/tmp/custom")).toBe("/tmp/custom-report.txt");
+    const usage = { file: join(dir, "run.log") } as Parameters<typeof saveReport>[0];
+    expect(saveReport(usage, "line one\nline two\n\n")).toBe(join(dir, "run-report.txt"));
+    expect(readFileSync(join(dir, "run-report.txt"), "utf8")).toBe("line one\nline two\n");
+    expect(saveReport(null, "ignored")).toBeNull();
   });
 
   test("writes a header and one line a second with the CPU and memory of the process", async () => {

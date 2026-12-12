@@ -4,7 +4,7 @@
  * it does nothing.
  *
  * Every load test writes this file by default, to `apps/server/load-logs/<test>-<date and time>.log` (ignored by git).
- * `LOAD_LOG=<path>` picks another file and `LOAD_LOG=off` turns it off. CPU is a percentage of one core, so 100 is one busy
+ * `LOAD_LOG=<path>` picks another file and `LOAD_LOG=off` turns it off. The end-of-run report is saved next to the log (`saveReport`). CPU is a percentage of one core, so 100 is one busy
  * core and a Worker that uses two cores shows 200. `worker_cpu_pct` counts every thread of the Worker; `worker_main_cpu_pct`
  * only its main thread (where workerd's event loop runs), so the log shows how close the Worker is to its one-thread limit.
  */
@@ -200,6 +200,19 @@ export function startUsageLog(options: {
       };
     },
   };
+}
+
+/** Where a run's report goes: next to its log, with the same name and `-report.txt` in place of `.log`. */
+export function reportPath(logFile: string): string {
+  return `${logFile.replace(/\.log$/, "")}-report.txt`;
+}
+
+/** Saves the end-of-run report next to the usage log. Returns the file, or null when there is no log (`LOAD_LOG=off`, or no `/proc`). */
+export function saveReport(usage: UsageSummary | null, report: string): string | null {
+  if (!usage) return null;
+  const file = reportPath(usage.file);
+  writeFileSync(file, `${report.trim()}\n`);
+  return file;
 }
 
 /** One line for the end-of-run report. */

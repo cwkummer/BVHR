@@ -24,7 +24,7 @@ import { resolve } from "node:path";
 import { seededRandom } from "../../src/duel/random";
 import { DEFAULT_STATS, sleep } from "../support/client";
 import { startServer, type TestServer } from "../support/server";
-import { describeUsage, startUsageLog } from "../support/usage-log";
+import { describeUsage, reportPath, saveReport, startUsageLog } from "../support/usage-log";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const enabled = process.env.LOAD_TEST === "1";
@@ -161,23 +161,24 @@ describe.skipIf(!enabled)(`load: ${QUEUE} players queueing over ${ARRIVAL_S} s`,
       const sizes = [...rooms.values()].map((m) => m.length);
       const bySize = new Map<number, number>();
       for (const s of sizes) bySize.set(s, (bySize.get(s) ?? 0) + 1);
-      console.log(
-        [
-          "",
-          `Lobby load report: ${QUEUE} players over ${ARRIVAL_S} s, seed ${SEED}`,
-          `  total time:                  ${(totalMs / 1000).toFixed(1)} s`,
-          describeUsage(usage),
-          `  requests:                    ${samples.length} (${(samples.length / (totalMs / 1000)).toFixed(0)} per second), ${bad.length} failed`,
-          `  request time:                p50 ${percentile(times, 0.5).toFixed(0)} ms, p95 ${percentile(times, 0.95).toFixed(0)} ms, p99 ${percentile(times, 0.99).toFixed(0)} ms, max ${(times.at(-1) ?? 0).toFixed(0)} ms`,
-          `  time to be matched:          p50 ${percentile(waits, 0.5)} ms, p95 ${percentile(waits, 0.95)} ms, max ${waits.at(-1)} ms`,
-          `  matches made:                ${rooms.size} (sizes: ${[...bySize]
-            .sort((a, b) => b[0] - a[0])
-            .map(([s, n]) => `${n} x ${s}`)
-            .join(", ")})`,
-          `  players never matched:       ${unmatched.length}`,
-          "",
-        ].join("\n"),
-      );
+      const report = [
+        "",
+        `Lobby load report: ${QUEUE} players over ${ARRIVAL_S} s, seed ${SEED}`,
+        `  total time:                  ${(totalMs / 1000).toFixed(1)} s`,
+        describeUsage(usage),
+        `  requests:                    ${samples.length} (${(samples.length / (totalMs / 1000)).toFixed(0)} per second), ${bad.length} failed`,
+        `  request time:                p50 ${percentile(times, 0.5).toFixed(0)} ms, p95 ${percentile(times, 0.95).toFixed(0)} ms, p99 ${percentile(times, 0.99).toFixed(0)} ms, max ${(times.at(-1) ?? 0).toFixed(0)} ms`,
+        `  time to be matched:          p50 ${percentile(waits, 0.5)} ms, p95 ${percentile(waits, 0.95)} ms, max ${waits.at(-1)} ms`,
+        `  matches made:                ${rooms.size} (sizes: ${[...bySize]
+          .sort((a, b) => b[0] - a[0])
+          .map(([s, n]) => `${n} x ${s}`)
+          .join(", ")})`,
+        `  players never matched:       ${unmatched.length}`,
+        usage ? `  report saved to:             ${reportPath(usage.file)}` : "",
+        "",
+      ].join("\n");
+      console.log(report);
+      saveReport(usage, report);
 
       // Nothing failed or was rate-limited, and polls were quick.
       expect(bad.map((s) => s.status)).toEqual([]);

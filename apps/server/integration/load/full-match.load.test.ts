@@ -49,7 +49,7 @@ import {
 import { type GameClient, post, waitUntil } from "../support/client";
 import { FAST_PACE, paceAt } from "../support/pace";
 import { startServer, type TestServer } from "../support/server";
-import { describeUsage, startUsageLog } from "../support/usage-log";
+import { describeUsage, reportPath, saveReport, startUsageLog } from "../support/usage-log";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const enabled = process.env.LOAD_TEST === "1";
@@ -299,9 +299,11 @@ describe.skipIf(!enabled)(
           `    trips ${avg("trips")}, duels ${avg("duels")}, rounds ${avg("rounds")}, ${avg("seconds")} s from creation to the end`,
           `  per game, D1 statements:      ${(d1Reads / TOTAL).toFixed(1)} reads, ${(d1Writes / TOTAL).toFixed(1)} writes (joins, match start, the result, leaving)`,
           `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
+          usage ? `  report saved to:             ${reportPath(usage.file)}` : "",
           "",
         ];
         console.log(lines.join("\n"));
+        saveReport(usage, lines.join("\n"));
 
         // Rounds resolve close to their deadline, and the Worker did not crash or run out of resources.
         expect(late.length).toBeGreaterThan(0);

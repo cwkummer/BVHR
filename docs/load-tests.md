@@ -42,7 +42,7 @@ All settings are environment variables.
 | `LOAD_BUILDINGS_PER_PLAYER` | 4                                             | Buildings on the map for each player, 1 to 8.                                                                                             |
 | `LOAD_TICK_MS`              | the Worker's own default (0)                  | `MATCH_ALARM_TICK_MS` for the run.                                                                                                        |
 | `LOAD_MAX_P95_MS`           | 1000                                          | The 95th-percentile round lateness the test accepts. Raise it when many matches share one core (for example 3000 for 50 matches).         |
-| `LOAD_LOG`                  | `apps/server/load-logs/full-match-<time>.log` | The usage log file. `off` turns it off.                                                                                                   |
+| `LOAD_LOG`                  | `apps/server/load-logs/full-match-<time>.log` | The usage log file, which the saved report follows. `off` turns both off.                                                                 |
 
 ### Pace
 
@@ -84,14 +84,14 @@ bun run test:load:match:production
 
 ## Lobby settings
 
-| Variable          | Default                                  | Meaning                                                           |
-| ----------------- | ---------------------------------------- | ----------------------------------------------------------------- |
-| `LOAD_QUEUE`      | 300                                      | Players queueing, 2 to 1000.                                      |
-| `LOAD_ARRIVAL`    | 10                                       | Seconds over which they arrive. 0 means all at once.              |
-| `LOAD_SEED`       | 1                                        | Seed for arrival times.                                           |
-| `LOAD_START_WAIT` | 3                                        | Seconds the lobby waits before starting a match that is not full. |
-| `LOAD_MAX_P95_MS` | 2000                                     | The 95th-percentile request time the test accepts.                |
-| `LOAD_LOG`        | `apps/server/load-logs/lobby-<time>.log` | The usage log file. `off` turns it off.                           |
+| Variable          | Default                                  | Meaning                                                                   |
+| ----------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| `LOAD_QUEUE`      | 300                                      | Players queueing, 2 to 1000.                                              |
+| `LOAD_ARRIVAL`    | 10                                       | Seconds over which they arrive. 0 means all at once.                      |
+| `LOAD_SEED`       | 1                                        | Seed for arrival times.                                                   |
+| `LOAD_START_WAIT` | 3                                        | Seconds the lobby waits before starting a match that is not full.         |
+| `LOAD_MAX_P95_MS` | 2000                                     | The 95th-percentile request time the test accepts.                        |
+| `LOAD_LOG`        | `apps/server/load-logs/lobby-<time>.log` | The usage log file, which the saved report follows. `off` turns both off. |
 
 ### Examples
 
@@ -138,6 +138,8 @@ With many matches at once, the local Worker runs out of its one core and rounds 
 ## The usage log
 
 Each run writes a line a second to `apps/server/load-logs/<test>-<date and time>.log`, ignored by git. It reads `/proc`, so it only works on Linux. Set `LOAD_LOG=<path>` to choose the file, or `LOAD_LOG=off` for none.
+
+The full report that the test prints at the end is saved next to the log, with the same name and `-report.txt` in place of `.log` (for example `full-match-20261212-025214-report.txt`), and the report's last line gives its path. With `LOAD_LOG=off`, or where `/proc` is missing, no log is written and no report is saved, so redirect the output if you need it then.
 
 Each line has the numbers the test supplies first (for the full-match test: games running, joining, ended and queued, and players left per running game on average), then the Worker's CPU and memory. CPU is a percentage of one core, so 100 is one busy core and a Worker using two cores shows 200.
 
