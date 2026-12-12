@@ -207,6 +207,19 @@ export function reportPath(logFile: string): string {
   return `${logFile.replace(/\.log$/, "")}-report.txt`;
 }
 
+/** Where a run's bot trace goes: next to its log, with `-trace.txt` in place of `.log`. */
+export function tracePath(logFile: string): string {
+  return `${logFile.replace(/\.log$/, "")}-trace.txt`;
+}
+
+/** Saves the bot trace next to the usage log. Returns the file, or null when there is no log. */
+export function saveTrace(usage: UsageSummary | null, trace: string): string | null {
+  if (!usage) return null;
+  const file = tracePath(usage.file);
+  writeFileSync(file, `${trace.trim()}\n`);
+  return file;
+}
+
 /** Saves the end-of-run report next to the usage log. Returns the file, or null when there is no log (`LOAD_LOG=off`, or no `/proc`). */
 export function saveReport(usage: UsageSummary | null, report: string): string | null {
   if (!usage) return null;

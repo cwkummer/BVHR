@@ -143,6 +143,8 @@ Each run writes a line a second to `apps/server/load-logs/<test>-<date and time>
 
 The full report that the test prints at the end is saved next to the log, with the same name and `-report.txt` in place of `.log` (for example `full-match-20261212-025214-report.txt`), and the report's last line gives its path. With `LOAD_LOG=off`, or where `/proc` is missing, no log is written and no report is saved, so redirect the output if you need it then.
 
+The full-match test also saves a bot trace next to the log, as `-trace.txt` instead of `.log` (for example `full-match-20261212-025214-trace.txt`), with the same rules as the report. It covers the three games that spent longest at 2 players. For each, it lists in time order what the bots did once four or fewer players were left: where each arrived and how long it stays, whether it waits for somebody heading its way, and where it leaves for and why, with the building it chases and how many steps away it is. Times count from the moment two players were left, so earlier events are negative. Use it to see where the last players are while a game drags on; the events are described in [bots.md](bots.md).
+
 Each line has the numbers the test supplies first (for the full-match test: games running, joining, ended and queued, and players left per running game on average), then the Worker's CPU and memory. CPU is a percentage of one core, so 100 is one busy core and a Worker using two cores shows 200.
 
 - `worker_cpu_pct` counts every thread of the Worker.

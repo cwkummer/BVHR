@@ -2,7 +2,16 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { descendants, logPath, parseStat, reportPath, saveReport, startUsageLog } from "./support/usage-log";
+import {
+  descendants,
+  logPath,
+  parseStat,
+  reportPath,
+  saveReport,
+  saveTrace,
+  startUsageLog,
+  tracePath,
+} from "./support/usage-log";
 
 describe("usage log", () => {
   const dir = mkdtempSync(join(tmpdir(), "bvhr-usage-"));
@@ -46,6 +55,12 @@ describe("usage log", () => {
     expect(saveReport(usage, "line one\nline two\n\n")).toBe(join(dir, "run-report.txt"));
     expect(readFileSync(join(dir, "run-report.txt"), "utf8")).toBe("line one\nline two\n");
     expect(saveReport(null, "ignored")).toBeNull();
+    expect(tracePath("/srv/load-logs/full-match-20260101-000000.log")).toBe(
+      "/srv/load-logs/full-match-20260101-000000-trace.txt",
+    );
+    expect(saveTrace(usage, "game\n")).toBe(join(dir, "run-trace.txt"));
+    expect(readFileSync(join(dir, "run-trace.txt"), "utf8")).toBe("game\n");
+    expect(saveTrace(null, "ignored")).toBeNull();
   });
 
   test("writes a header and one line a second with the CPU and memory of the process", async () => {

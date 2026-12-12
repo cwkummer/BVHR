@@ -7,6 +7,7 @@
 import { expect } from "bun:test";
 import { CLOSE_ELIMINATED, CLOSE_MATCH_OVER, type MatchResults } from "shared/protocol";
 import { playBot, Worlds } from "./bot";
+import type { BotTraceEvent } from "./bot-trace";
 import { GameClient, post } from "./client";
 import type { Pace } from "./pace";
 import type { SeedUser, TestServer } from "./server";
@@ -92,6 +93,8 @@ export type BotMatches = {
   roomAtCount: Map<number, Map<string, number>>;
   /** When each match was first seen over (epoch ms, to the watcher's 100 ms). */
   roomEnd: Map<string, number>;
+  /** What each match's bots did once four or fewer players were left (see `bot-trace.ts`). */
+  roomTrace: Map<string, BotTraceEvent[]>;
   startedAt: number;
   snapshot(): BotMatchesSnapshot;
   /** Batches launched so far. */
@@ -108,6 +111,7 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
   const roomStart = new Map<string, number>();
   const roomAtCount = new Map<number, Map<string, number>>(TRACKED_COUNTS.map((n) => [n, new Map()]));
   const roomEnd = new Map<string, number>();
+  const roomTrace = new Map<string, BotTraceEvent[]>();
   const roomOver = new Set<string>();
   const worlds = new Worlds(); // what each match's bots have heard of everybody's trips
   const startedAt = Date.now();
@@ -134,6 +138,7 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
       seed: o.seed * 1000 + batch * 100 + i,
       drops: i < o.droppers,
       matchStart: Date.now(),
+      trace: (event) => roomTrace.set(c.roomId, [...(roomTrace.get(c.roomId) ?? []), event]),
     });
     // A player who is out goes back to the lobby at once, as a real player does (the room lets them go).
     if (o.leaveWhenOut) await post(o.server, "/api/match/leave", c.userId);
@@ -187,6 +192,7 @@ export function startBotMatches(o: BotMatchesOptions): BotMatches {
     roomStart,
     roomAtCount,
     roomEnd,
+    roomTrace,
     startedAt,
     snapshot,
     launched: () => launched,

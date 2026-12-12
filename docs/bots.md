@@ -123,6 +123,10 @@ The state for this (`arrivedAt`, `leaveAt`, `holdUntil`, cleared by `forgetBuild
 
 _Why intercept and wait:_ chasing a position a player has already left is the main way hunters failed to meet. In a diagnostic run with all matches ending, the slow tails (about five survivors for 30 seconds) had most survivors in transit at the same moment, each heading for the building another had just left. Heading for where a player is going, and standing still when someone is coming, makes two hunters converge instead of chasing each other.
 
+### Tracing the last players
+
+When a match is slow to end, the `trace` option of `playBot` (`support/bot.ts`, types and formatting in `support/bot-trace.ts`) tells the caller what each bot does once four or fewer players are left: where it arrived and how long it will stay, whether it is waiting for somebody heading its way, and where it leaves for, with the building it is chasing and how many steps away that is. It only reports; it draws nothing from the bot's random source, so it does not change what a bot does. `startBotMatches` collects the events per match (`roomTrace`), and the full-match load test saves the three slowest games' traces next to its report; see [load-tests.md](load-tests.md).
+
 ## Reproducibility: seeds
 
 Everything a bot chooses at random comes from a seeded generator (`seededRandom` in `src/duel/random.ts`). A bot's seed is `seed × 1000 + batch × 100 + position`, so every bot in every batch has its own, and the same `LOAD_SEED` repeats the choices. What does not repeat is timing: the server and the operating system schedule differently from run to run, so a seeded run is similar, not identical.

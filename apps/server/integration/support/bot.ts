@@ -7,9 +7,10 @@
  * Every time here is for the real pace and is multiplied by `pace.scale`, so a server running at a tenth of production
  * (see `pace.ts`) gets bots that are a tenth as patient.
  */
-import { buildingMapOfSize } from "shared/building-map";
+import { buildingMapOfSize, stepsBetween } from "shared/building-map";
 import { seededRandom } from "../../src/duel/random";
 import { isHunting, moveToward, pickMove, World } from "./bot-moves";
+import { type BotTraceDetail, type BotTraceEvent, TRACE_ALIVE } from "./bot-trace";
 import type { GameClient } from "./client";
 import { sleep } from "./client";
 import type { Pace } from "./pace";
@@ -47,6 +48,8 @@ export type BotOptions = {
   drops: boolean;
   /** When the bot's match started (epoch ms): the hunting and dropping times count from here. */
   matchStart: number;
+  /** Told what the bot does once four or fewer players are left (see `bot-trace.ts`); it changes nothing the bot does. */
+  trace?: (event: BotTraceEvent) => void;
 };
 
 /** One bot: travels, fights, and drops once if it is a dropper. Runs until the player is out or the match is over. */
@@ -56,6 +59,11 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
   /** The longest a bot goes without looking at its state, in case a wake-up is missed. */
   const lookMs = Math.max(100, 1_000 * scale);
   const finished = () => c.ended;
+  const emit = (detail: BotTraceDetail) => {
+    const alive = c.playersAlive;
+    if (options.trace && alive !== null && alive <= TRACE_ALIVE)
+      options.trace({ at: Date.now(), player: c.userId, alive, ...detail });
+  };
   const rng = seededRandom(seed);
   const dropAt = matchStart + dropAtMs(pace);
   let dropped = !options.drops;
@@ -117,14 +125,18 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     // the others), for at most `pace.incomingWaitMs` (10.1 s, or 1.1 s at the fast pace); that wait replaces the regular one,
     // it does not add to it.
     const now = Date.now();
+    const hunts = hunting();
     if (arrivedAt === null) {
       arrivedAt = now;
-      leaveAt = now + dwell();
+      const stay = dwell();
+      leaveAt = now + stay;
+      emit({ kind: "arrive", building: here, stayMs: stay, hunting: hunts });
     }
-    const hunts = hunting();
     const incoming = hunts ? world.incomingTo(c.selfId, here, now) : null;
     if (incoming !== null) {
+      const first = holdUntil === null;
       holdUntil = Math.max(holdUntil ?? 0, Math.min(incoming, arrivedAt + pace.incomingWaitMs));
+      if (first) emit({ kind: "hold", building: here, untilMs: Math.max(0, holdUntil - now) });
     }
     const left = (holdUntil ?? leaveAt ?? now) - now;
     if (left > 0) {
@@ -135,6 +147,14 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     const target = hunts ? world.nearestOpponent(c.selfId, here, rng) : null;
     let to = target === null ? pickMove(world.map, here, rng) : moveToward(world.map, here, target, rng);
     if (to === here) to = pickMove(world.map, here, rng);
+    emit({
+      kind: "leave",
+      building: here,
+      to,
+      target,
+      away: target === null ? null : stepsBetween(world.map, here, target),
+      hunting: hunts,
+    });
     c.send({ type: "TRAVEL", to });
     await c.waitForChange(() => c.building !== here || c.battle !== null || finished(), 3_000);
   }

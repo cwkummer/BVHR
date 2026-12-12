@@ -46,10 +46,11 @@ import {
   TRACKED_COUNTS,
   unexpectedCloseCodes,
 } from "../support/bot-matches";
+import { formatTrace } from "../support/bot-trace";
 import { type GameClient, post, waitUntil } from "../support/client";
 import { FAST_PACE, paceAt } from "../support/pace";
 import { startServer, type TestServer } from "../support/server";
-import { describeUsage, reportPath, saveReport, startUsageLog } from "../support/usage-log";
+import { describeUsage, reportPath, saveReport, saveTrace, startUsageLog, tracePath } from "../support/usage-log";
 
 const SERVER_DIR = resolve(import.meta.dir, "../..");
 const enabled = process.env.LOAD_TEST === "1";
@@ -167,7 +168,7 @@ describe.skipIf(!enabled)(
           droppers: DROPPERS,
           clients,
         });
-        const { rooms, roomStart, roomAtCount, roomEnd } = run;
+        const { rooms, roomStart, roomAtCount, roomEnd, roomTrace } = run;
         const matchStart = run.startedAt;
         let steadyFrom = 0; // when MATCHES games were first running at once
         const sampled: number[] = []; // games running, once a second, while new batches were still being launched
@@ -244,6 +245,21 @@ describe.skipIf(!enabled)(
           if (secs.length === 0) return `  ${label}no game was seen at ${n} players`;
           return `  ${label}per game, p50 ${withProduction(percentile(secs, 0.5))}, p95 ${withProduction(percentile(secs, 0.95))}, max ${withProduction(secs.at(-1) ?? 0)}; ${rooms.size - secs.length} of ${rooms.size} games never seen at ${n}`;
         };
+        // The bots' moves in the slowest games once four or fewer players were left (3 games, slowest first).
+        const slowest = [...(roomAtCount.get(2) ?? [])]
+          .map(([id, at]) => ({ id, at, seconds: ((roomEnd.get(id) ?? at) - at) / 1000 }))
+          .sort((a, b) => b.seconds - a.seconds)
+          .slice(0, 3);
+        const traceText = slowest
+          .map((g) =>
+            formatTrace(
+              `Game ${g.id}: ${g.seconds.toFixed(1)} s (${(g.seconds / PACE.scale / 60).toFixed(1)} min) from two players left to the end; times count from the moment two were left`,
+              roomTrace.get(g.id) ?? [],
+              g.at,
+              new Map(),
+            ),
+          )
+          .join("\n\n");
         const withProduction = (s: number) => `${s.toFixed(1)} s (${(s / PACE.scale / 60).toFixed(1)} min)`;
         // What the rooms and D1 counted themselves (MATCH_STATS=1), averaged over the matches.
         const all = server.logs();
@@ -304,10 +320,12 @@ describe.skipIf(!enabled)(
           `  per game, D1 statements:      ${(d1Reads / TOTAL).toFixed(1)} reads, ${(d1Writes / TOTAL).toFixed(1)} writes (joins, match start, the result, leaving)`,
           `  results: ${resultsByRoom.map((r) => `${r.placements.length} placed, winner ${r.winnerId}`).join("; ")}`,
           usage ? `  report saved to:             ${reportPath(usage.file)}` : "",
+          usage ? `  bot trace of the slowest games: ${tracePath(usage.file)}` : "",
           "",
         ];
         console.log(lines.join("\n"));
         saveReport(usage, lines.join("\n"));
+        saveTrace(usage, traceText);
 
         // Rounds resolve close to their deadline, and the Worker did not crash or run out of resources.
         expect(late.length).toBeGreaterThan(0);
