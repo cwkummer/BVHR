@@ -22,12 +22,21 @@ export function stepsToMove(rng: RandomSource): 1 | 2 {
   return rng.nextInt(10) < 8 ? 1 : 2;
 }
 
-/** A random building one or two steps from `from` (80% one step, 20% two). */
-export function pickMove(map: BuildingMap, from: number, rng: RandomSource): number {
+/**
+ * A random building one or two steps from `from` (80% one step, 20% two). Buildings in `avoid` (where other players are
+ * known to be heading) are left out while there is any other choice: first of the length drawn, then of the other
+ * length, and only when every building within two steps is in `avoid` is one of them picked. Without `avoid` the
+ * choice, and the random numbers it uses, are the same as they ever were.
+ */
+export function pickMove(map: BuildingMap, from: number, rng: RandomSource, avoid?: ReadonlySet<number>): number {
   const wanted = stepsToMove(rng);
   const choices = ring(map, from, wanted);
   const near = choices.length > 0 ? choices : [...ring(map, from, 1), ...ring(map, from, 2)];
-  return near[rng.nextInt(near.length)] ?? from;
+  const free = (list: number[]) => (avoid ? list.filter((b) => !avoid.has(b)) : list);
+  let pool = free(near);
+  if (pool.length === 0) pool = free([...ring(map, from, 1), ...ring(map, from, 2)]);
+  if (pool.length === 0) pool = near;
+  return pool[rng.nextInt(pool.length)] ?? from;
 }
 
 /**
@@ -94,6 +103,15 @@ export class World {
         out.push({ playerId, building: t.to, arrivesAt: t.arrivesAt });
     }
     return out;
+  }
+
+  /** The buildings other players are on their way to, so a bot that wants no duel can keep out of them. */
+  headedTo(selfId: string, now: number): Set<number> {
+    return new Set(
+      this.destinations(selfId)
+        .filter((d) => d.arrivesAt > now)
+        .map((d) => d.building),
+    );
   }
 
   /**

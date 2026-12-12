@@ -51,6 +51,8 @@ The loop is event-driven. It sleeps until the client hears something (a message 
 
 From a building a bot goes **one step 80% of the time and two steps 20% of the time** (`stepsToMove`). Among the buildings that far away it picks one at random (`pickMove`). If the map is too small for two steps it takes one.
 
+A **wanderer** (a bot that is not hunting) keeps out of buildings that another player is known to be heading for (`World.headedTo`: the destinations of trips whose announced arrival has not yet passed). It leaves those out of its choice. If every building at the drawn distance is one of them, it draws from the other distance, and only when every building within two steps is one of them does it pick one of them anyway. A hunter, or a hunter falling back to a random move, does not avoid anything.
+
 _Why:_ it is a rough picture of real play. Most trips are short hops, and some skip ahead. The proportions only need to be plausible and repeatable, not exact.
 
 ### Waiting in a building

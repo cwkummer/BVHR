@@ -30,6 +30,34 @@ describe("bot moves", () => {
     }
   });
 
+  test("a move keeps out of the buildings to avoid, unless nothing else is within two steps", () => {
+    const rng = seededRandom(11);
+    const one = ring(map, 40, 1);
+    const two = ring(map, 40, 2);
+    for (let i = 0; i < 300; i++) {
+      // Everything one step away is avoided: a one-step draw falls back to two steps, and never to an avoided building.
+      const to = pickMove(map, 40, rng, new Set(one));
+      expect(one).not.toContain(to);
+      expect(two).toContain(to);
+      // Only one building is avoided: it is never picked.
+      const avoided = one[i % one.length];
+      expect(pickMove(map, 40, rng, new Set([avoided]))).not.toBe(avoided);
+    }
+    // Every building within two steps is avoided: one of them is picked anyway.
+    const all = new Set([...one, ...two]);
+    expect(all.has(pickMove(map, 40, rng, all))).toBe(true);
+    // A map of two buildings has one other building: it is picked even when avoided.
+    expect(pickMove(buildingMapOfSize(2), 0, seededRandom(1), new Set([1]))).toBe(1);
+  });
+
+  test("without buildings to avoid, a move is what it always was", () => {
+    for (const from of [0, 17, 40]) {
+      const a = seededRandom(21);
+      const b = seededRandom(21);
+      for (let i = 0; i < 200; i++) expect(pickMove(map, from, a, new Set())).toBe(pickMove(map, from, b));
+    }
+  });
+
   test("a ring holds the buildings exactly that many steps away", () => {
     expect(ring(map, 0, 2).every((b) => stepsBetween(map, 0, b) === 2)).toBe(true);
     expect(ring(map, 40, 1)).toHaveLength(8);
@@ -88,6 +116,14 @@ describe("what bots know of other players", () => {
     const world = new World(map);
     world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 1, 1_000), trip("b", 30, 6_000)] }); // a arrives at 6,000; b at 11,000
     expect(world.nearestOpponent("me", 0, rng)).toBe(1); // the nearer destination, whether or not its player has arrived
+  });
+
+  test("the buildings players are heading for leave out those already reached and the bot's own", () => {
+    const world = new World(map);
+    world.observe({ type: "TRIPS_STARTED", trips: [trip("a", 7, 1_000), trip("b", 9, 3_000), trip("me", 11, 1_000)] }); // a arrives at 6,000, b at 8,000
+    expect([...world.headedTo("me", 5_000)].sort()).toEqual([7, 9]);
+    expect([...world.headedTo("me", 7_000)]).toEqual([9]); // a has arrived
+    expect(world.headedTo("me", 8_000).size).toBe(0);
   });
 
   test("a hunter waits for the first player heading for its building to arrive, not for the rest", () => {

@@ -132,6 +132,13 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Why:** a bot trace of the slowest games showed 27 waits, and in all but a few the hunter left in the same tenth of a second as the announced arrival. The room completes an arrival a few milliseconds after its announced time (3 to 9 ms at the median, "trip arrival reached the player" in the load report), so a hunter that leaves at that moment is gone before the duel can start, and the two keep missing each other. The longest trip takes 10 s, so 11 s covers it and the arrival.
 - **Where:** `support/bot.ts`, `support/pace.ts` (`incomingWaitMs`).
 
+### Wanderers keep out of buildings other players are heading for
+
+- **Date:** 2026-12-12.
+- **Decision:** a bot that is not hunting never picks a building that another player is known to be heading for, unless every building within two steps is one of those. A hunter does not avoid anything.
+- **Why:** asked for so that wandering bots do not walk into a building where a player is about to arrive, which leaves duels to the hunters and to chance meetings. Its effect on how long matches last has not been measured yet.
+- **Where:** `support/bot-moves.ts` (`pickMove`, `World.headedTo`), `support/bot.ts`.
+
 ### Bots know only what the room announces
 
 - **Decision:** a bot sees trips (and who was killed), not players standing in buildings.

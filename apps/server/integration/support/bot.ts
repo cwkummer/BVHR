@@ -147,8 +147,11 @@ export async function playBot(c: GameClient, world: World, options: BotOptions) 
     }
     forgetBuilding();
     const target = hunts ? world.nearestOpponent(c.selfId, here, rng) : null;
-    let to = target === null ? pickMove(world.map, here, rng) : moveToward(world.map, here, target, rng);
-    if (to === here) to = pickMove(world.map, here, rng);
+    // A wanderer keeps out of buildings somebody is heading for (a duel there would not be of its choosing), unless
+    // every building within two steps is one of them; a hunter does not mind.
+    const avoid = hunts ? undefined : world.headedTo(c.selfId, Date.now());
+    let to = target === null ? pickMove(world.map, here, rng, avoid) : moveToward(world.map, here, target, rng);
+    if (to === here) to = pickMove(world.map, here, rng, avoid);
     emit({
       kind: "leave",
       building: here,
