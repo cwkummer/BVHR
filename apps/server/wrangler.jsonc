@@ -27,7 +27,7 @@
     {
       "binding": "DB",
       "database_name": "rpg-global-db-dev",
-      "database_id": "REPLACE_WITH_DEV_D1_ID",
+      "database_id": "3e3a4079-203d-4b49-bae4-24acff16d415",
       "migrations_dir": "drizzle-d1/migrations"
     }
   ],

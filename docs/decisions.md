@@ -194,6 +194,14 @@ When a decision changes, add a new entry that says it replaces the old one, and 
 - **Why:** the scripts lived only in a temporary scratch folder, so nobody else could use them. `sleep` is not allowed in our shell workflow.
 - **Where:** `docs/ci-scripts.md`.
 
+### The dev D1 database id is committed
+
+- **Date:** 2026-12-12.
+- **Decision:** `apps/server/wrangler.jsonc` holds the real id of `rpg-global-db-dev` in the default (dev) environment. The prod id stays the placeholder `REPLACE_WITH_PROD_D1_ID` until the prod database is created.
+- **Why:** a deploy cannot find the database while the id is a placeholder, and a database id is an identifier, not a secret. Committing it means every checkout deploys to the same dev database. The database is in Cloudflare's WNAM (Western North America) region, created with `wrangler d1 create rpg-global-db-dev --location wnam`. A D1 database cannot be moved afterwards.
+- **Rejected:** keeping the id out of the repo with a local edit (every checkout has to repeat it and can drift), and substituting it from an environment variable at deploy time (extra code for an identifier that is not sensitive).
+- **Where:** `apps/server/wrangler.jsonc`, `README.md` (Deployment, one-time setup).
+
 ## Documentation
 
 ### The root README is the entry point; `docs/` holds the detail

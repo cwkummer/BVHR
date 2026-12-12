@@ -425,14 +425,19 @@ There are two environments in `apps/server/wrangler.jsonc`: the default (dev, Wo
 
 ### One-time setup
 
-1. **Create the D1 databases** and put their ids in `wrangler.jsonc` in place of `REPLACE_WITH_DEV_D1_ID` and
+1. **Create the D1 databases** and put their ids in `wrangler.jsonc`. The dev database
+   (`rpg-global-db-dev`) already exists and its id is committed. The prod id is still the placeholder
    `REPLACE_WITH_PROD_D1_ID`:
 
    ```sh
    cd apps/server
-   bunx wrangler d1 create rpg-global-db-dev
-   bunx wrangler d1 create rpg-global-db-prod
+   bunx wrangler d1 create rpg-global-db-prod --location wnam
    ```
+
+   The dev database was created with `--location wnam` (Western North America). A database cannot be moved to
+   another region later, so choose the region when you create it. A database id is not a secret, so it is
+   committed. If you deploy to a different Cloudflare account, create `rpg-global-db-dev` there too and replace
+   the dev id.
 2. **Set the Worker secrets** for each environment:
 
    ```sh
