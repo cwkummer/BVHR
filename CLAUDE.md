@@ -31,7 +31,7 @@ Bun monorepo for a multiplayer match game. `apps/client` is React 19, Tailwind 4
 - Maintain my privacy. Keep personal information out of data sent to third-party services. Ask my permission if unsure.
 - When running load tests at fast pacing, report results in fast pacing times with production times in parentheses.
 - After starting a background task, end your turn and handle the completion notification when it arrives, so we can keep chatting.
-- When a load test finishes, print the full report alongside any comments you have.
+- When a load test finishes, summarize relevant data from the full report and the 1s log file data along with your comments.
 
 ## CI
 
